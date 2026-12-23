@@ -5,11 +5,12 @@ finds is stored as plain numbers, so that scenes can be split and joined later w
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 from bisect import bisect_left
 from collections import deque
 from collections.abc import Iterable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -150,11 +151,14 @@ def _look(run: _Run) -> Look:
 
 
 class Survey:
-    """Is shown every picture of the film in turn and looks closer now and then, beside the reading."""
+    """Is shown every picture of the film in turn and looks closer now and then, beside the reading.
+
+    The looks need processes of their own: they consist of many small steps, of which Python does one at a time.
+    """
 
     def __init__(self, workers: int | None = None):
-        self.workers = workers or max(1, min(6, (os.cpu_count() or 2) - 1))
-        self.pool = ThreadPoolExecutor(max_workers=self.workers)
+        self.workers = max(1, min(6, (os.cpu_count() or 2) - 1)) if workers is None else workers
+        self.pool = ProcessPoolExecutor(self.workers, multiprocessing.get_context("spawn"), cv2.setNumThreads, (1,)) if self.workers else None
         self.running: deque[Future] = deque()
         self.looks: list[Look] = []
         self.run: _Run | None = None
@@ -183,6 +187,9 @@ class Survey:
         run, self.run = self.run, None
         if run is None:
             return
+        if self.pool is None:
+            self.looks.append(_look(run))
+            return
         self.running.append(self.pool.submit(_look, run))
         while len(self.running) > self.workers + 1 or self.running and self.running[0].done():
             self.looks.append(self.running.popleft().result())
@@ -191,7 +198,8 @@ class Survey:
         self._finish()
         while self.running:
             self.looks.append(self.running.popleft().result())
-        self.pool.shutdown()
+        if self.pool is not None:
+            self.pool.shutdown()
         return self.looks
 
 

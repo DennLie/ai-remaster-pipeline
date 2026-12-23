@@ -216,7 +216,7 @@ def prepare_light_deflicker(ffmpeg: str, source: Path, work_dir: Path, info: dic
         encoder = subprocess.Popen(
             [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
              "-s:v", f"{width}x{height}", "-r", f"{fps:.8f}", "-i", "pipe:0", "-an",
-             *codec_args(args.intermediate_profile, fast=True),
+             *codec_args(args.intermediate_profile),
              *container_args(str(partial), args.intermediate_profile), str(partial)],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE,
         )
@@ -311,7 +311,7 @@ def prepare_ffmpeg_deflicker(
             result = subprocess.run([
                 ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", *source_input, "-an",
                 "-vf", f"{trim},setpts=N/({fps:.8f}*TB),fps={fps:.8f}{steady}",
-                "-r", f"{fps:.8f}", *codec_args(args.intermediate_profile, fast=True), *container, str(clips[-1]),
+                "-r", f"{fps:.8f}", *codec_args(args.intermediate_profile), *container, str(clips[-1]),
             ], capture_output=True)
             if result.returncode:
                 error = result.stderr.decode("utf-8", errors="replace").strip()

@@ -476,7 +476,7 @@ def _write(ffmpeg: str, source: Path, target: Path, about: dict[str, Any], profi
     encoder = subprocess.Popen(
         [ffmpeg, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s:v", f"{width}x{height}", "-framerate", str(rate),
          "-itsoffset", f"{late:.6f}", "-i", "pipe:0", "-i", str(source), "-map", "0:v:0", "-map", "1:a?",
-         "-vf", f"setparams=range=tv{tags}{shape}", "-fps_mode", "passthrough", *codec_args(profile, fast=True),
+         "-vf", f"setparams=range=tv{tags}{shape}", "-fps_mode", "passthrough", *codec_args(profile),
          "-c:a", "copy", *container_args(str(target), profile), str(target)],
         stdin=subprocess.PIPE,
     )

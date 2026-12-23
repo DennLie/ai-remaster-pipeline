@@ -58,7 +58,7 @@ def neural_video(source, target, selected, profile, ffmpeg):
               '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']
     encode = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
               '-s', f'{width}x{height}', '-r', info['avg_frame_rate'], '-i', 'pipe:0', '-i', str(source),
-              '-map', '0:v:0', '-map', '1:a?', *codec_args(profile, fast=True), '-c:a', 'copy',
+              '-map', '0:v:0', '-map', '1:a?', *codec_args(profile), '-c:a', 'copy',
               *container_args(str(target), profile), str(target)]
     frames = 0
     with subprocess.Popen(decode, stdout=subprocess.PIPE) as decoder, subprocess.Popen(encode, stdin=subprocess.PIPE) as encoder:

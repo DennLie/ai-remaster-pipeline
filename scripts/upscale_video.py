@@ -61,8 +61,8 @@ DEFAULT_SEEDVR2_MODEL = "seedvr2_ema_3b_fp8_e4m3fn.safetensors"
 CURRENT_INTERMEDIATE_PROFILE = "high"
 
 
-def working_codec_args(*, fast: bool = False) -> list[str]:
-    return intermediate_codec_args(CURRENT_INTERMEDIATE_PROFILE, fast=fast)
+def working_codec_args() -> list[str]:
+    return intermediate_codec_args(CURRENT_INTERMEDIATE_PROFILE)
 
 
 def working_container_args(path: Path) -> list[str]:
@@ -1488,7 +1488,7 @@ def prepare_cq_chunk(
             ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{CQ_FPS:g}", "-fps_mode", "cfr",
             # A retimed last frame keeps its source duration; cfr would pad it with a duplicate.
             "-frames:v", str(model_frames),
-            *working_codec_args(fast=True), *working_container_args(partial), str(partial),
+            *working_codec_args(), *working_container_args(partial), str(partial),
         ],
         check=True,
     )
@@ -2035,7 +2035,7 @@ def split_video_chunk(ffmpeg: str, source: Path, target: Path, start_frame: int,
         f"{fps:.8f}",
         "-fps_mode",
         "cfr",
-        *working_codec_args(fast=True),
+        *working_codec_args(),
         *working_container_args(partial),
         str(partial),
     ]
@@ -2070,7 +2070,7 @@ def prepare_ltx25_chunk(
     subprocess.run(
         [
             ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}",
-            "-fps_mode", "cfr", *working_codec_args(fast=True), *working_container_args(partial), str(partial),
+            "-fps_mode", "cfr", *working_codec_args(), *working_container_args(partial), str(partial),
         ],
         check=True,
     )

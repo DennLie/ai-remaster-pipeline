@@ -990,7 +990,7 @@ def source_section_output_for(settings: dict) -> Path:
 def source_section_video_args(settings: dict) -> list[str]:
     profile = str(settings.get("cloud", {}).get("intermediate_format", "high") or "high").lower()
     profile = {"h264_standard": "low", "h264_high": "high", "hevc_high": "high", "hevc_lossless": "lossless"}.get(profile, profile)
-    return intermediate_codec_args(profile, fast=True)
+    return intermediate_codec_args(profile)
 
 def source_section_is_active(settings: dict) -> bool:
     global_settings = settings.get("global", {})

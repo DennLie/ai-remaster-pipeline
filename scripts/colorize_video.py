@@ -202,8 +202,8 @@ def processing_dimensions(width: int, height: int, processing_height: str) -> tu
 CURRENT_INTERMEDIATE_PROFILE = "high"
 
 
-def working_codec_args(*, fast: bool = False) -> list[str]:
-    return intermediate_codec_args(CURRENT_INTERMEDIATE_PROFILE, fast=fast)
+def working_codec_args() -> list[str]:
+    return intermediate_codec_args(CURRENT_INTERMEDIATE_PROFILE)
 
 
 def working_container_args(path: Path) -> list[str]:

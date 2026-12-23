@@ -1211,7 +1211,7 @@ def splice_patch_retry(first: Path, retry: Path, mask_video: Path, base, groups:
         find_ffmpeg(), "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", f"{fps:.8f}", "-i", "-",
         "-i", str(first), "-map", "0:v", "-map", "1:a?", "-c:a", "copy",
-        *intermediate_codec_args(profile, fast=True), *container_args(str(partial), profile), str(partial),
+        *intermediate_codec_args(profile), *container_args(str(partial), profile), str(partial),
     ]
     process = subprocess.Popen(command, stdin=subprocess.PIPE)
     keep = base <= 127
@@ -3149,7 +3149,7 @@ def split_chunk(ffmpeg: str, prepared: Path, chunk_path: Path, start_frame: int,
     command.extend([
         "-frames:v", str(generation_frames),
         "-r", f"{fps:.8f}", "-fps_mode", "cfr",
-        *intermediate_codec_args(intermediate_profile, fast=True),
+        *intermediate_codec_args(intermediate_profile),
     ])
     if has_audio:
         command.extend(intermediate_audio_codec_args(intermediate_profile, bitrate="192k"))
@@ -3257,7 +3257,7 @@ def _cut_in_overlap(ffmpeg: str, chunk: Path, overlap: int) -> int | None:
 
 def _same_codec_as_pieces(ffmpeg: str, source: Path, intermediate_profile: str) -> bool:
     """True when ``source`` is already in the codec that stitch pieces are encoded with."""
-    args = intermediate_codec_args(intermediate_profile, fast=True)
+    args = intermediate_codec_args(intermediate_profile)
     wanted = args[args.index("-c:v") + 1] if "-c:v" in args else ""
     wanted = {"libvpx-vp9": "vp9"}.get(wanted, wanted)
     probe = subprocess.run([ffmpeg, "-hide_banner", "-i", str(source)], capture_output=True, text=True, errors="replace")
@@ -3274,7 +3274,7 @@ def make_piece(ffmpeg: str, source: Path, target: Path, start_frame: int, frame_
     if start_frame == 0 and _same_codec_as_pieces(ffmpeg, source, intermediate_profile) and copy_head(ffmpeg, source, target, frame_count, container_args(str(target), intermediate_profile)):
         return
     vf =f"trim=start_frame={start_frame}:end_frame={start_frame + frame_count},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1"
-    subprocess.run([ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, fast=True), *container_args(str(target), intermediate_profile), str(target)], check=True)
+    subprocess.run([ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile), *container_args(str(target), intermediate_profile), str(target)], check=True)
 
 
 def make_gap_piece(ffmpeg: str, source: Path, target: Path, frame_count: int, fps: float, intermediate_profile: str = "high") -> None:
@@ -3284,7 +3284,7 @@ def make_gap_piece(ffmpeg: str, source: Path, target: Path, frame_count: int, fp
     last = max(0, int(info["frames"]) - 1)
     duration = frame_count / fps
     vf = f"trim=start_frame={last}:end_frame={last + 1},setpts=N/({fps:.8f}*TB),tpad=stop_mode=clone:stop_duration={duration:.8f},trim=end_frame={frame_count},fps={fps:.8f},setsar=1"
-    subprocess.run([ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, fast=True), *container_args(str(target), intermediate_profile), str(target)], check=True)
+    subprocess.run([ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile), *container_args(str(target), intermediate_profile), str(target)], check=True)
 
 
 def make_crossfade_piece(ffmpeg: str, first: Path, first_start: int, second: Path, frame_count: int, target: Path, fps: float, intermediate_profile: str = "high") -> None:
@@ -3294,7 +3294,7 @@ def make_crossfade_piece(ffmpeg: str, first: Path, first_start: int, second: Pat
         f"[1:v]trim=start_frame=0:end_frame={frame_count},setpts=N/({fps:.8f}*TB),format=yuv444p10le[b];"
         f"[a][b]blend=all_expr='A*(1-(N+0.5)/{frame_count})+B*((N+0.5)/{frame_count})',fps={fps:.8f},setsar=1[v]"
     )
-    subprocess.run([ffmpeg, "-y", "-i", str(first), "-i", str(second), "-filter_complex", graph, "-map", "[v]", "-an", "-frames:v", str(frame_count), "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, fast=True), *container_args(str(target), intermediate_profile), str(target)], check=True)
+    subprocess.run([ffmpeg, "-y", "-i", str(first), "-i", str(second), "-filter_complex", graph, "-map", "[v]", "-an", "-frames:v", str(frame_count), "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile), *container_args(str(target), intermediate_profile), str(target)], check=True)
 
 
 def stitch_chunks(ffmpeg: str, chunks: list[Path], ranges: list[tuple[int, int, int]], output: Path, fps: float, force: bool, intermediate_profile: str = "high") -> None:
@@ -3384,7 +3384,7 @@ def stitch_chunks(ffmpeg: str, chunks: list[Path], ranges: list[tuple[int, int, 
         joined_frames = count_video_packets(ffmpeg, partial)
         if joined_frames != total_frames:
             print(f"Joined stitch has {joined_frames} frame(s), expected {total_frames}; re-encoding the stitch instead.", flush=True)
-            run_ffmpeg_with_progress([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-vf", f"trim=end_frame={total_frames},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1", "-frames:v", str(total_frames), "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, fast=True), *container_args(str(partial), intermediate_profile), str(partial)], total_frames, "Stitch progress")
+            run_ffmpeg_with_progress([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-vf", f"trim=end_frame={total_frames},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1", "-frames:v", str(total_frames), "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile), *container_args(str(partial), intermediate_profile), str(partial)], total_frames, "Stitch progress")
         replace_with_retry(partial, output, f"Stitched outpaint video {output.name}")
 
 

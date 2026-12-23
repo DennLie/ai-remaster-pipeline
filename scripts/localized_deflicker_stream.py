@@ -246,7 +246,7 @@ def prepare_stream_localized_deflicker(
         ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s:v", f"{width}x{height}",
         "-r", f"{fps:.10g}", "-i", "pipe:0", "-an",
-        *codec_args(args.intermediate_profile, fast=True),
+        *codec_args(args.intermediate_profile),
         *container_args(str(partial), args.intermediate_profile), str(partial),
     ]
     reader = cv2.VideoCapture(str(source))

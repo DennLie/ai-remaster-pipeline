@@ -134,7 +134,7 @@ def run(source: Path, target: Path, *, method: str, preset: str, mix: int,
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source)]
     if graph:
         cmd += ["-filter_complex", graph, "-map", "[enhanced]", "-map", "0:a?",
-                "-fps_mode", "passthrough", *codec_args(profile, fast=True),
+                "-fps_mode", "passthrough", *codec_args(profile),
                 "-c:a", "copy", *container_args(str(partial), profile), str(partial)]
     else:
         cmd += ["-map", "0:v:0", "-map", "0:a?", "-c", "copy", str(partial)]

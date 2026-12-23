@@ -492,7 +492,7 @@ def render_chunk(
         output_args += ["-map", "1:a:0?", *audio_codec_args(intermediate_profile, bitrate="192k")]
     output_args += [
         "-frames:v", str(total_frames), "-fps_mode", "cfr",
-        *codec_args(intermediate_profile, fast=True), *container_args(str(partial), intermediate_profile),
+        *codec_args(intermediate_profile), *container_args(str(partial), intermediate_profile),
     ]
     writer = FrameWriter(ffmpeg, partial, width, height, fps, output_args, extra_inputs)
     # Finished frames still needed as context: plan_passes never takes more than context_frames.

@@ -31,8 +31,8 @@ def pictures(count: int, seed: int = 1, speed: float = 1.5) -> np.ndarray:
     return np.stack([cv2.getRectSubPix(wide, (WIDTH, HEIGHT), ((WIDTH - 1) / 2 + 1 + speed * number, (HEIGHT - 1) / 2)) for number in range(count)])
 
 
-def survey(film: np.ndarray) -> list[condition.Look]:
-    look = condition.Survey(2)
+def survey(film: np.ndarray, workers: int = 0) -> list[condition.Look]:
+    look = condition.Survey(workers)
     for picture in np.clip(film, 0, 255).astype(np.uint8):
         look.see(picture)
     return look.close()
@@ -89,6 +89,7 @@ class FindingsTests(unittest.TestCase):
         looks = survey(film)
         self.assertEqual([(look.at, look.count) for look in looks], [(0, 30), (30, condition.RUN), (30 + SPAN, 20)])
         self.assertEqual(list(condition.from_rows(condition.as_rows(looks)))[1].at, 30)
+        self.assertEqual(survey(film, workers=2), looks, "the same looks in the same order when several are taken at once")
 
     def test_a_piece_without_a_look_is_judged_like_the_pictures_before_it(self) -> None:
         looks = [condition.Look(0, 40, noise=5.0), condition.Look(96, 40, noise=1.0), condition.Look(192, 20, noise=4.0)]

@@ -137,7 +137,7 @@ def run(source: Path, target: Path, *, method: str = "richardson_lucy",
               "-video_size", f"{w}x{h}", "-framerate", fps, "-i", "pipe:0",
               "-i", str(source), "-map", "0:v:0", "-map", "1:a?",
               "-fps_mode", "passthrough",
-              *codec_args(profile, fast=True), "-c:a", "copy",
+              *codec_args(profile), "-c:a", "copy",
               *container_args(str(partial), profile), str(partial)]
     if dry_run:
         return {"output": str(target), "method": method, "preset": preset,

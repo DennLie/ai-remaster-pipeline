@@ -143,7 +143,7 @@ def working_film(ffmpeg: str, film: Path, folder: Path, profile: str) -> Path:
     partial = copy.with_name(f"{copy.stem}.partial.mkv")
     _run([
         ffmpeg, "-y", "-v", "error", "-i", str(film), "-map", "0:v:0", "-an", "-vf", store_colours(WORKING_COLOURS),
-        *codec_args(profile, fast=True), *container_args(str(partial), profile), str(partial),
+        *codec_args(profile), *container_args(str(partial), profile), str(partial),
     ])
     require_frames(ffmpeg, partial, frames, "The working copy")
     partial.replace(copy)
@@ -153,7 +153,7 @@ def working_film(ffmpeg: str, film: Path, folder: Path, profile: str) -> Path:
 def _segments(ffmpeg: str, film: Path, scenes: list[Scene], known: Packets, rate: Fraction, folder: Path, profile: str) -> list[Path]:
     film_format = stream_format(ffmpeg, film)
     ffv1 = film_format[0] == "ffv1"
-    encode = CUT_CODEC if ffv1 else codec_args("high" if profile == "lossless" else profile, fast=True)
+    encode = CUT_CODEC if ffv1 else codec_args("high" if profile == "lossless" else profile)
     lossless = [CUT_CODEC] if ffv1 else VP9_LOSSLESS
     parts: list[Path] = []
 

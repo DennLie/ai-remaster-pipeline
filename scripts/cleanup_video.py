@@ -505,7 +505,7 @@ def prepare_devignette(
     encoder = subprocess.Popen(
         [ffmpeg, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s:v", f"{width}x{height}",
          "-r", f"{fps:.8f}", "-i", "pipe:0", "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr",
-         *intermediate_codec_args(args.intermediate_profile, fast=True), *container_args(str(partial), args.intermediate_profile), str(partial)],
+         *intermediate_codec_args(args.intermediate_profile), *container_args(str(partial), args.intermediate_profile), str(partial)],
         stdin=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -779,7 +779,7 @@ def prepare_temporal_defect_masks(
                 ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo",
                 "-pix_fmt", "bgr24", "-s", f"{width}x{height}",
                 "-r", f"{fps:.8f}", "-i", "pipe:0", "-an",
-                *intermediate_codec_args("lossless", fast=True),
+                *intermediate_codec_args("lossless"),
                 *container_args(str(partial), "lossless"), str(partial),
             ],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -949,7 +949,7 @@ def prepare_ai_descratch_input(
         subprocess.run(
             [
                 ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}",
-                "-fps_mode", "cfr", *intermediate_codec_args(args.intermediate_profile, fast=True), *container_args(str(partial), args.intermediate_profile),
+                "-fps_mode", "cfr", *intermediate_codec_args(args.intermediate_profile), *container_args(str(partial), args.intermediate_profile),
                 str(partial),
             ],
             check=True,
@@ -971,7 +971,7 @@ def prepare_ai_descratch_input(
     encoder = subprocess.Popen(
         [
             ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}",
-            "-r", f"{fps:.8f}", "-i", "pipe:0", "-an", *intermediate_codec_args("lossless", fast=True),
+            "-r", f"{fps:.8f}", "-i", "pipe:0", "-an", *intermediate_codec_args("lossless"),
             *container_args(str(partial_mask), "lossless"), str(partial_mask),
         ],
         stdin=subprocess.PIPE,
@@ -1154,7 +1154,7 @@ def composite_ai_descratch(
     encoder = subprocess.Popen(
         [
             ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}",
-            "-r", f"{fps:.8f}", "-i", "pipe:0", "-an", *intermediate_codec_args(args.intermediate_profile, fast=True),
+            "-r", f"{fps:.8f}", "-i", "pipe:0", "-an", *intermediate_codec_args(args.intermediate_profile),
             *container_args(str(partial), args.intermediate_profile), str(partial),
         ],
         stdin=subprocess.PIPE,
@@ -1343,7 +1343,7 @@ def prepare_model_input(ffmpeg: str, source: Path, work_dir: Path, info: dict[st
     )
     subprocess.run(
         [ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}",
-         "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, fast=True), *container_args(str(partial), intermediate_profile), str(partial)],
+         "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile), *container_args(str(partial), intermediate_profile), str(partial)],
         check=True,
     )
     replace_with_retry(partial, output, "Clean Up model input")
@@ -1362,7 +1362,7 @@ def normalize_chunk(ffmpeg: str, source: Path, output: Path, width: int, height:
     )
     subprocess.run(
         [ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}",
-         "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, fast=True), *container_args(str(partial), intermediate_profile), str(partial)],
+         "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile), *container_args(str(partial), intermediate_profile), str(partial)],
         check=True,
     )
     replace_with_retry(partial, output, f"Clean Up chunk {output.name}")

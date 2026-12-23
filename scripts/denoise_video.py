@@ -109,7 +109,7 @@ def run(source: Path, target: Path, *, method: str, preset: str,
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
                "-vf", effect, "-fps_mode", "passthrough",
-               *codec_args(profile, fast=True), "-c:a", "copy",
+               *codec_args(profile), "-c:a", "copy",
                *container_args(str(partial), profile), str(partial)]
     if dry_run:
         return {"output": str(target), "method": method, "preset": preset,

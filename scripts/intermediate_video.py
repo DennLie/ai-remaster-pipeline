@@ -24,7 +24,13 @@ def canonical_profile(profile: str | None) -> str:
     return value if value in INTERMEDIATE_PROFILES else "high"
 
 
-def codec_args(profile: str | None, *, fast: bool = False) -> list[str]:
+# libvpx's realtime mode at speed 4 gives the same quality as its "good" mode at the same CRF, is even closer to the
+# original in smooth areas and fades, and writes 1.5 to 2 times as many pictures a second. From speed 5 on it searches
+# in a coarse way: faster still, but smooth areas are off by up to 3 levels. See docs/working-files-measured.md.
+_VP9_CRF = {"low": "36", "medium": "27", "high": "18"}
+
+
+def codec_args(profile: str | None) -> list[str]:
     """Return a scale-independent Matroska working codec.
 
     VP9/libvpx is used for the three lossy profiles and FFV1 v3 for lossless.
@@ -34,17 +40,15 @@ def codec_args(profile: str | None, *, fast: bool = False) -> list[str]:
     """
 
     selected = canonical_profile(profile)
-    cpu_used = "4" if fast else "2"
-    if selected == "low":
-        return ["-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline", "good", "-cpu-used", cpu_used, "-row-mt", "1", "-pix_fmt", "yuv420p10le"]
-    if selected == "medium":
-        return ["-c:v", "libvpx-vp9", "-crf", "27", "-b:v", "0", "-deadline", "good", "-cpu-used", cpu_used, "-row-mt", "1", "-pix_fmt", "yuv420p10le"]
     if selected == "lossless":
         return [
             "-c:v", "ffv1", "-level", "3", "-coder", "1", "-context", "1",
             "-g", "1", "-slicecrc", "1",
         ]
-    return ["-c:v", "libvpx-vp9", "-crf", "18", "-b:v", "0", "-deadline", "good", "-cpu-used", cpu_used, "-row-mt", "1", "-pix_fmt", "yuv420p10le"]
+    return [
+        "-c:v", "libvpx-vp9", "-crf", _VP9_CRF[selected], "-b:v", "0", "-deadline", "realtime", "-cpu-used", "4",
+        "-tile-columns", "2", "-row-mt", "1", "-pix_fmt", "yuv420p10le",
+    ]
 
 
 # ARP re-encodes every ComfyUI render into the working codec, so lossy profiles save

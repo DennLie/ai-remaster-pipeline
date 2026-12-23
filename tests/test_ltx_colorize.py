@@ -120,7 +120,7 @@ class SelectiveRerenderTests(unittest.TestCase):
             video = root / "grey.mkv"
             subprocess.run(
                 [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=s={width}x{height}:r=24", "-frames:v", str(2 * shot_frames),
-                 "-vf", "hue=s=0", *codec_args("high", fast=True), "-f", "matroska", str(video)],
+                 "-vf", "hue=s=0", *codec_args("high"), "-f", "matroska", str(video)],
                 check=True,
             )
             rows = []
@@ -136,7 +136,7 @@ class SelectiveRerenderTests(unittest.TestCase):
             def fake_render(args_, prepared, output, prompt_text, seed, start_guide, extra, w, h, fps_, frames, lora_strength=None):
                 rendered.append((seed - args.ltx_seed, lora_strength))
                 subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=green:s={w}x{h}:r=24", "-frames:v", str(frames),
-                                *codec_args("high", fast=True), "-f", "matroska", str(output)], check=True)
+                                *codec_args("high"), "-f", "matroska", str(output)], check=True)
 
             def run() -> list[tuple[int, float]]:
                 rendered.clear()
@@ -214,7 +214,7 @@ def _encode(ffmpeg: str, output: Path, colour: str, frames: int, tagged: bool) -
     tags = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"] if tagged else []
     subprocess.run(
         [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={colour}:s=96x64:r=24", "-frames:v", str(frames),
-         *tags, *codec_args("high", fast=True), "-f", "matroska", str(output)],
+         *tags, *codec_args("high"), "-f", "matroska", str(output)],
         check=True,
     )
 

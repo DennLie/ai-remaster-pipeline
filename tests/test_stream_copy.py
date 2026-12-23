@@ -20,7 +20,7 @@ from intermediate_video import codec_args  # noqa: E402
 def make_clip(ffmpeg: str, path: Path, frames: int, size: str = "64x48", colour: str = "red", extra: list[str] | None = None) -> Path:
     subprocess.run(
         [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={colour}:s={size}:r=24", "-frames:v", str(frames),
-         *(extra or []), *codec_args("high", fast=True), "-f", "matroska", str(path)],
+         *(extra or []), *codec_args("high"), "-f", "matroska", str(path)],
         check=True,
     )
     return path

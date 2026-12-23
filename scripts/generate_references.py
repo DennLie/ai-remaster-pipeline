@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse, csv, io, json, os, re, shutil
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 import cv2
@@ -283,9 +284,10 @@ def detect_shots(samples, info, args):
                 anchor = cur
                 fade_start = None
     boundaries.append(info.frame_count)
+    places = [bisect_left(samples, frame, key=lambda sample: sample.frame) for frame in boundaries]
     return [
-        Shot(idx, start, end, [sample for sample in samples if start <= sample.frame < end])
-        for idx, (start, end) in enumerate(zip(boundaries, boundaries[1:]))
+        Shot(idx, boundaries[idx], boundaries[idx + 1], samples[places[idx]:places[idx + 1]])
+        for idx in range(len(boundaries) - 1)
     ]
 
 def representative_sample(samples,start,end,fps):

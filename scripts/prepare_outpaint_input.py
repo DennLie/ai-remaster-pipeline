@@ -57,7 +57,7 @@ def find_ffmpeg(explicit: str | None) -> str:
 
 def encoder_args(args):
     if getattr(args, 'intermediate_profile', ''):
-        return intermediate_codec_args(args.intermediate_profile, fast=True)
+        return intermediate_codec_args(args.intermediate_profile)
     if args.encoder == 'prores':
         return ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le']
     return ['-c:v', 'libx264', '-crf', str(args.crf), '-preset', args.preset, '-pix_fmt', 'yuv420p']
