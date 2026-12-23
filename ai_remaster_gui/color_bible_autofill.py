@@ -311,7 +311,8 @@ def recognised_objects(
         number: space.folder / "recognised" / f"{hashlib.sha256(still.grey.read_bytes()).hexdigest()[:16]}_{asked}.json"
         for number, still in stills.items()
     }
-    missing = {path: str(stills[number].grey) for number, path in lists.items() if not path.is_file()}
+    # In colour the model finds somewhat more people than in grey.
+    missing = {path: str(stills[number].colour) for number, path in lists.items() if not path.is_file()}
     if missing:
         recognise([{"image": image, "output": str(path)} for path, image in missing.items()], labels)
     for number, path in lists.items():
