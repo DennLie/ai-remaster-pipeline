@@ -9,7 +9,7 @@ let tabEpoch = 0;
 let tabLoading = false;
 let refreshEpoch = 0;
 let refreshApplied = 0;
-let refreshInFlight = false;
+let refreshesInFlight = 0;
 let pipelineNavSignature = '';
 
 const media = path => '/media?path=' + encodeURIComponent(path);
@@ -30,13 +30,20 @@ async function api(path, opts = {}) {
 }
 
 async function refresh(force = false) {
-  if (quitting || tabLoading || (refreshInFlight && !force)) return;
-  refreshInFlight = true;
+  if (quitting || tabLoading) return;
+  refreshesInFlight += 1;
   try {
     return await _refreshInner(force);
   } finally {
-    refreshInFlight = false;
+    refreshesInFlight -= 1;
   }
+}
+
+// Background poll: skip when any refresh is already running. Refreshes that follow a user
+// action must call refresh() directly, or the page keeps showing the state from before it.
+async function pollRefresh() {
+  if (refreshesInFlight) return;
+  return refresh();
 }
 
 async function _refreshInner(force = false) {

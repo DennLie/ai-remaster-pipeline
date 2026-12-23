@@ -43,6 +43,17 @@ test('slow overlapping polls still publish progress, but cannot overwrite a newe
   assert.deepEqual(draws,['first progress','second progress','latest progress']);
 });
 
+test('background poll skips while a refresh runs, but a refresh after a user action never does',async()=>{
+  const {context,pending,draws}=setup();
+  const poll=context.pollRefresh();assert.equal(pending.length,1);
+  await context.pollRefresh();assert.equal(pending.length,1);
+  const action=context.refresh();assert.equal(pending.length,2);
+  pending[1].finish('after action');await action;
+  await context.pollRefresh();assert.equal(pending.length,2);
+  pending[0].finish('before action');await poll;
+  assert.deepEqual(draws,['after action']);
+});
+
 test('tab click immediately replaces old controls with a navigable loading shell and aborts the old request',async()=>{
   const {context,pending,app,timers}=setup();app.innerHTML='<button>Old stage action</button>';
   const noise=context.selectTab('denoise');

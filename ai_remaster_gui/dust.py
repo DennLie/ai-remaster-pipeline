@@ -833,7 +833,11 @@ def masks_for(source, o):
             uncertain_mask = np.zeros((h, w), np.uint8)
             vetoed_mask = np.zeros((h, w), np.uint8)
             combined_p = None
-            if pred_masks is not None and i < len(pred_masks):
+            # E2 reports its own per-frame abstention; every other windowed detector must
+            # abstain here even though its strategy returned a mask for the frame.
+            lacks_context = (not is_spatial and det_name != E2_DETECTOR_NAME
+                             and (i < pad or i >= n_images - pad))
+            if pred_masks is not None and i < len(pred_masks) and not lacks_context:
                 mask = pred_masks[i]
                 scratch_mask = pred_scratch[i] if pred_scratch is not None else mask.copy()
                 dust_mask = pred_dust[i] if pred_dust is not None else np.zeros((h, w), np.uint8)

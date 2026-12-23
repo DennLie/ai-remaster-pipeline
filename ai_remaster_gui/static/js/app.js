@@ -20,7 +20,7 @@ function scheduleNextRefresh() {
   if (quitting) return;
   setTimeout(async () => {
     try {
-      await refresh();
+      await pollRefresh();
     } finally {
       if (!quitting) scheduleNextRefresh();
     }
