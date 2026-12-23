@@ -299,11 +299,14 @@ def approved_entries(space: Workspace, stills: Mapping[int, ShotStill]) -> Itera
             yield Region(number, PackedMask(mask), names[ref.entity_id], "entry", ref.entity_type, ref.entity_id, ref.variant_id or "")
 
 
+_RECOGNITION = 2  # raise it when the way objects are found changes, so that kept results are made again
+
+
 def recognised_objects(
     space: Workspace, stills: Mapping[int, ShotStill], labels: list[str], recognise: Callable[[list[dict[str, str]], list[str]], None],
 ) -> Iterator[Region]:
     """Let a model mark objects in each still. Results are kept, so a second run only does new stills."""
-    asked = hashlib.sha256(json.dumps(labels).encode()).hexdigest()[:8]
+    asked = hashlib.sha256(json.dumps([_RECOGNITION, labels]).encode()).hexdigest()[:8]
     lists = {
         number: space.folder / "recognised" / f"{hashlib.sha256(still.grey.read_bytes()).hexdigest()[:16]}_{asked}.json"
         for number, still in stills.items()

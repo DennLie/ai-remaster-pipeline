@@ -110,7 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.jobs_json:
         listed = json.loads(Path(args.jobs_json).read_text(encoding="utf-8"))
         try:
-            find_objects_in_stills(listed["jobs"], listed["words"], device=args.device)
+            find_objects_in_stills(listed["jobs"], listed["words"], device=args.device, step=listed.get("step") or "objects")
         except CommercialPolicyError as exc:
             print(f"Commercial Policy Error: {exc}", file=sys.stderr)
             return 2

@@ -16,6 +16,7 @@ from unittest import mock
 
 import cv2
 import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -352,31 +353,108 @@ class PageTests(Film):
 
 
 class RecognitionTests(unittest.TestCase):
-    def clothes(self, outline: list[int]) -> tuple[list[tuple[str, np.ndarray]], list[tuple[str, str]]]:
-        """One man at 50..150 x 10..90 in a picture of 200 x 100; the answers are places in his part of it."""
+    """One man at 50..150 x 10..90 in a picture of 200 x 100, answered by a stand-in for Florence-2."""
+
+    PERSON = [5, 0, 105, 0, 105, 88, 5, 88]
+
+    def florence(self, **outlines: list[int]) -> image_segmenters.Florence2ImageSegmenter:
         backend = image_segmenters.Florence2ImageSegmenter(runner={"processor": None, "model": None})
-        asked = []
+        shapes = {"head": [40, 0, 70, 0, 70, 33, 40, 33], "hands": [5, 60, 20, 60, 20, 75, 5, 75], "person": self.PERSON, "place": self.PERSON, **outlines}
+        boxes = {"clothing": [[5, 30, 105, 88]], "human face": [[45, 5, 65, 30]], "human head": [[40, 0, 70, 33]], "human hand": [[5, 60, 20, 75]]}
 
-        def generate(image, task, text="", beams=1):
-            asked.append((task, "" if text.startswith("<loc") else text))
-            if task == "<OD>":
-                return {task: {"labels": ["man", "chair"], "bboxes": [[50, 10, 150, 90], [0, 0, 40, 40]]}}
-            if task == "<OPEN_VOCABULARY_DETECTION>":
-                return {task: {"bboxes": [[5, 30, 105, 88]], "bboxes_labels": ["clothing"]}}
-            shape = {"head": [40, 0, 70, 0, 70, 33, 40, 33], "hands": [5, 60, 20, 60, 20, 75, 5, 75]}.get(text, outline)
-            return {task: {"polygons": [[shape]], "labels": [""]}}
+        def answers(questions, beams=1):
+            self.asked += [text for _image, _task, text in questions]
+            return [{task: {"labels": ["man", "chair"], "bboxes": [[50, 10, 150, 90], [0, 0, 40, 40]]} if task == "<OD>"
+                     else {"bboxes": boxes[text]} if task == "<OPEN_VOCABULARY_DETECTION>"
+                     else {"polygons": [[shapes["place" if text.startswith("<loc") else text]]], "labels": [""]}} for _image, task, text in questions]
 
-        with mock.patch.object(backend, "_generate", generate):
-            return backend.find_objects(np.zeros((100, 200, 3), dtype=np.uint8), ["clothes"]), asked
+        self.asked: list[str] = []
+        backend._answers = answers
+        return backend
 
-    def test_clothes_are_the_person_without_head_and_hands(self) -> None:
-        found, asked = self.clothes([5, 0, 105, 0, 105, 88, 5, 88])
-        [(word, mask)] = found
-        self.assertEqual((word, len(asked)), ("clothes", 5))
+    def clothes(self, **outlines: list[int]) -> list[tuple[str, np.ndarray]]:
+        return self.florence(**outlines).find_objects(np.zeros((100, 200, 3), dtype=np.uint8), ["clothes"])
+
+    def assert_only_clothes(self, mask: np.ndarray) -> None:
         self.assertEqual([bool(mask[y, x]) for x, y in ((100, 70), (100, 30), (55, 73), (20, 20))], [True, False, False, False])
 
+    def test_clothes_are_the_person_without_head_and_hands(self) -> None:
+        [(word, mask)] = self.clothes()
+        self.assertEqual((word, len(self.asked)), ("clothes", 7))
+        self.assert_only_clothes(mask)
+
     def test_an_outline_beside_the_clothes_is_no_find(self) -> None:
-        self.assertEqual(self.clothes([80, 0, 109, 0, 109, 40, 80, 40])[0], [])
+        beside = [80, 0, 109, 0, 109, 40, 80, 40]
+        self.assertEqual(self.clothes(person=beside, place=beside), [])
+
+    def test_the_background_is_not_taken_for_the_person(self) -> None:
+        """Asked for the outline at a place, the model may mark what is behind the person."""
+        behind = [0, 0, 109, 0, 109, 88, 72, 88, 72, 2, 38, 2, 38, 88, 0, 88]
+        self.assert_only_clothes(self.clothes(place=behind)[0][1])
+        self.assert_only_clothes(self.clothes(person=behind)[0][1])
+        self.assertEqual(self.clothes(person=behind, place=behind), [])
+
+    def stills(self) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """Run both steps on two stills as the program does; returns the jobs and the written lists."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        jobs = [{"image": str(Path(folder.name) / f"{name}.png"), "output": str(Path(folder.name) / f"{name}.json")} for name in "ab"]
+        for job in jobs:
+            Image.new("RGB", (200, 100)).save(job["image"])
+        with redirect_stdout(io.StringIO()):
+            image_segmenters.find_objects_in_stills(jobs, ["clothes"])
+        return jobs, [json.loads(Path(job["output"]).read_text(encoding="utf-8")) for job in jobs]
+
+    def with_sam(self, predictor) -> None:
+        """Both models installed; the registry hands out the stand-ins."""
+        registry = image_segmenters.DEFAULT_IMAGE_SEGMENTER_REGISTRY
+        models = {"florence2": self.florence, "sam21_image": lambda: image_segmenters.SAM21ImageSegmenter(predictor=predictor)}
+        for target, name, value in (
+            (registry, "availability_info", lambda name, **_options: {"available": True}), (image_segmenters, "_module_available", lambda _names: True),
+            (registry, "create", lambda name, **_options: models[name]()),
+        ):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_sam_draws_the_outlines_at_the_places_that_were_found(self) -> None:
+        predictor = mock.Mock()
+
+        def predict(box, multimask_output):
+            mask = np.zeros((1, 100, 200), dtype=np.float32)
+            x1, y1, x2, y2 = (int(value) for value in box)
+            mask[0, y1 + 2:y2 - 2, x1 + 2:x2 - 2] = 1
+            return mask, np.ones(1), None
+
+        predictor.predict.side_effect = predict
+        self.with_sam(predictor)
+        jobs, lists = self.stills()
+        self.assertEqual((predictor.set_image.call_count, [len(entries) for entries in lists]), (2, [1, 1]))
+        self.assertNotIn("person", self.asked)  # the slow questions for outlines are not asked
+        self.assert_only_clothes(np.array(Image.open(Path(jobs[0]["output"]).with_name(lists[0][0]["file"]))))
+        self.assertEqual(list(Path(jobs[0]["output"]).parent.glob("*.places")), [])
+
+    def test_a_large_hand_is_part_of_the_clothes(self) -> None:
+        backend = self.florence()
+        plain = backend._answers
+
+        def answers(questions, beams=1):
+            replies = plain(questions, beams)
+            for (_image, task, text), reply in zip(questions, replies):
+                if text == "human hand":
+                    reply[task] = {"bboxes": [[5, 60, 20, 75], [5, 35, 60, 80]]}
+            return replies
+
+        backend._answers = answers
+        [place] = backend.find_places(np.zeros((100, 200, 3), dtype=np.uint8), ["clothes"])
+        self.assertEqual((place["box"], len(place["without"])), ([50.0, 10.0, 150.0, 90.0], 3))
+
+    def test_without_a_working_sam_the_first_model_draws_the_outlines(self) -> None:
+        predictor = mock.Mock()
+        predictor.set_image.side_effect = RuntimeError("no memory")
+        self.with_sam(predictor)
+        jobs, lists = self.stills()
+        self.assert_only_clothes(np.array(Image.open(Path(jobs[1]["output"]).with_name(lists[1][0]["file"]))))
 
 
 if __name__ == "__main__":

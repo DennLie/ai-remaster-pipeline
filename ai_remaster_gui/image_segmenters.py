@@ -330,6 +330,19 @@ def _covers_the_same(first: np.ndarray, second: np.ndarray) -> bool:
     return bool((a & b).sum() > 0.6 * min(a.sum(), b.sum()))
 
 
+def _filled(outlines: Sequence[Sequence[Sequence[float]]], shape: tuple[int, int]) -> np.ndarray:
+    mask = np.zeros(shape, dtype=np.uint8)
+    for outline in (outline for group in outlines for outline in group):
+        points = np.array(outline, dtype=np.int32).reshape(-1, 2)
+        if len(points) >= 3:
+            cv2.fillPoly(mask, [points], 255)
+    return mask
+
+
+_PEOPLE = ("person", "man", "woman", "boy", "girl")
+_OUTLINE, _WHERE = "<REFERRING_EXPRESSION_SEGMENTATION>", "<OPEN_VOCABULARY_DETECTION>"
+
+
 class Florence2ImageSegmenter(BaseImageSegmenter):
     """Microsoft Florence-2 referring-expression image segmentation adapter (MIT)."""
 
@@ -368,6 +381,8 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
         dev = self._resolve_device()
         if hasattr(model, "to"):
             model = model.to(dev)
+        if dev == "cpu" and hasattr(model, "float"):
+            model = model.float()  # half precision is half as fast on a processor
         return {"processor": processor, "model": model, "device": dev}
 
     def segment_image(
@@ -436,15 +451,59 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
             self._release_gpu_memory()
 
     def _generate(self, image_rgb: np.ndarray, task: str, text: str = "", beams: int = 1) -> Any:
+        return self._answers([(image_rgb, task, text)], beams)[0]
+
+    def _answers(self, questions: Sequence[tuple[np.ndarray, str, str]], beams: int = 1) -> list[Any]:
+        """Several questions (picture, task, text) at once, which takes hardly longer than the longest one."""
         proc, model = self.runner["processor"], self.runner["model"]
-        inputs = proc(text=f"{task}{text}", images=Image.fromarray(image_rgb), return_tensors="pt")
+        inputs = proc(
+            text=[f"{task}{text}" for _image, task, text in questions],
+            images=[Image.fromarray(image) for image, _task, _text in questions], return_tensors="pt", padding=True,
+        )
         if hasattr(inputs, "to"):
             inputs = inputs.to(self.runner.get("device", "cpu"))
         generated = model.generate(**inputs, max_new_tokens=1024, num_beams=beams, do_sample=False)
+        return [
+            proc.post_process_generation(answer.replace("<pad>", ""), task=task, image_size=image.shape[1::-1])
+            for answer, (image, task, _text) in zip(proc.batch_decode(generated, skip_special_tokens=False), questions)
+        ]
+
+    def _people(self, image_rgb: np.ndarray) -> list[tuple[Sequence[float], tuple[int, int, int, int]]]:
+        """Every person large enough to have a colour of their own: the place, and the part of the picture around it."""
         height, width = image_rgb.shape[:2]
-        return proc.post_process_generation(
-            proc.batch_decode(generated, skip_special_tokens=False)[0], task=task, image_size=(width, height)
-        )
+        present = self._generate(image_rgb, "<OD>")["<OD>"]
+        people = []
+        for label, box in zip(present["labels"], present["bboxes"]):
+            left, top, right, bottom = _with_margin(box, width, height)
+            if label.strip().casefold() in _PEOPLE and right - left >= 0.03 * width and bottom - top >= 0.05 * height:
+                people.append((box, (left, top, right, bottom)))
+        return people
+
+    def find_places(self, image_rgb: np.ndarray, words: Sequence[str]) -> list[dict[str, Any]]:
+        """Where the objects are, without outlines: quick, and more reliable than this model's outlines.
+
+        For the word "clothes" these are the people, each with all heads and hands in the picture,
+        because next to somebody else the model often names the neighbour's.
+        """
+        places: list[dict[str, Any]] = []
+        with _inference_context():
+            for word in words:
+                if word.strip().casefold() != "clothes":
+                    found = self._generate(image_rgb, _WHERE, word)[_WHERE]["bboxes"]
+                    places += [{"label": word, "box": [float(value) for value in box], "without": []} for box in found]
+                    continue
+                people = self._people(image_rgb)
+                skin: list[list[float]] = []
+                for _box, (left, top, right, bottom) in people:
+                    person = image_rgb[top:bottom, left:right]
+                    parts = ("human head", "human face", "human hand")
+                    for part, answer in zip(parts, self._answers([(person, _WHERE, part) for part in parts])):
+                        for x1, y1, x2, y2 in answer[_WHERE]["bboxes"]:
+                            # A hand is small. What is larger and called one is part of the clothes.
+                            if part != "human hand" or (x2 - x1) * (y2 - y1) < 0.07 * person.shape[0] * person.shape[1]:
+                                skin.append([float(x1 + left), float(y1 + top), float(x2 + left), float(y2 + top)])
+                places += [{"label": word, "box": [float(value) for value in box], "without": skin} for box, _part in people]
+        return places
 
     def find_objects(self, image_rgb: np.ndarray, words: Sequence[str]) -> list[tuple[str, np.ndarray]]:
         """The clothes of every person (word "clothes"), and one mask for each other word."""
@@ -460,48 +519,46 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
         with _inference_context():
             for word in words:
                 if word.strip().casefold() != "clothes":
-                    keep(word, self._outlined(image_rgb, "<REFERRING_EXPRESSION_SEGMENTATION>", word))
+                    keep(word, self._outlined(image_rgb, _OUTLINE, word))
                     continue
-                present = self._generate(image_rgb, "<OD>")["<OD>"]
-                for label, box in zip(present["labels"], present["bboxes"]):
-                    if label.strip().casefold() not in ("person", "man", "woman", "boy", "girl"):
-                        continue
-                    left, top, right, bottom = _with_margin(box, width, height)
-                    if right - left >= 0.03 * width and bottom - top >= 0.05 * height:
-                        keep(word, self._clothes(image_rgb[top:bottom, left:right], box, left, top), left, top)
+                for box, (left, top, right, bottom) in self._people(image_rgb):
+                    keep(word, self._clothes(image_rgb[top:bottom, left:right], box, left, top), left, top)
         return found
 
     def _clothes(self, person: np.ndarray, box: Sequence[float], left: int, top: int) -> np.ndarray:
         """Clothes of one person: the outline within the clothes' boxes, without head and hands.
 
         Asked for the clothes directly, the model often marks the whole person or a shapeless
-        part. Where outline and boxes do not fit together, the result is empty.
+        part. Asked for the outline at a place, it sometimes marks what is behind the person, so
+        an outline counts only if a face is in it. Where nothing fits, the result is empty.
         """
         height, width = person.shape[:2]
         corners = zip(box, (left, top) * 2, (width, height) * 2)
         place = "".join(f"<loc_{min(999, max(0, int((value - start) / size * 1000)))}>" for value, start, size in corners)
-        outline = self._outlined(person, "<REGION_TO_SEGMENTATION>", place)
-        boxes = np.zeros_like(outline)
-        for x1, y1, x2, y2 in self._generate(person, "<OPEN_VOCABULARY_DETECTION>", "clothing")["<OPEN_VOCABULARY_DETECTION>"]["bboxes"]:
+        questions = [
+            (_OUTLINE, "person"), ("<REGION_TO_SEGMENTATION>", place), (_OUTLINE, "head"), (_OUTLINE, "hands"),
+            (_WHERE, "clothing"), (_WHERE, "human face"),
+        ]
+        answers = [answer[task] for answer, (task, _text) in zip(self._answers([(person, *question) for question in questions]), questions)]
+        outlines, (head, hands) = ([_filled(answer["polygons"], person.shape[:2]) for answer in part] for part in (answers[:2], answers[2:4]))
+        boxes = np.zeros((height, width), dtype=np.uint8)
+        for x1, y1, x2, y2 in answers[4]["bboxes"]:
             if (x2 - x1) * (y2 - y1) > 0.1 * height * width:
                 boxes[max(0, int(y1)):int(y2), max(0, int(x1)):int(x2)] = 255
-        clothes = cv2.bitwise_and(outline, boxes)
-        if (clothes > 0).sum() < 0.35 * (boxes > 0).sum():
-            return np.zeros_like(outline)
+        faces = [(int((y1 + y2) / 2), int((x1 + x2) / 2)) for x1, y1, x2, y2 in answers[5]["bboxes"]]
         border = np.ones((2 * max(1, height // 100) + 1,) * 2, np.uint8)
-        for part in ("head", "hands"):
-            skin = self._outlined(person, "<REFERRING_EXPRESSION_SEGMENTATION>", part)
-            if (skin > 0).sum() < 0.35 * (outline > 0).sum():  # larger: it marked the whole person
-                clothes[cv2.dilate(skin, border) > 0] = 0
-        return clothes
+        for outline in outlines:
+            clothes = cv2.bitwise_and(outline, boxes)
+            if (clothes > 0).sum() < max(1.0, 0.35 * (boxes > 0).sum()) or (faces and not any(outline[face] for face in faces)):
+                continue
+            for skin, most in ((head, 0.6), (hands, 0.35)):
+                if (skin > 0).sum() < most * (outline > 0).sum():  # larger: it marked the whole person
+                    clothes[cv2.dilate(skin, border) > 0] = 0
+            return clothes
+        return np.zeros((height, width), dtype=np.uint8)
 
     def _outlined(self, image_rgb: np.ndarray, task: str, text: str) -> np.ndarray:
-        mask = np.zeros(image_rgb.shape[:2], dtype=np.uint8)
-        for outline in (outline for group in self._generate(image_rgb, task, text)[task]["polygons"] for outline in group):
-            points = np.array(outline, dtype=np.int32).reshape(-1, 2)
-            if len(points) >= 3:
-                cv2.fillPoly(mask, [points], 255)
-        return mask
+        return _filled(self._generate(image_rgb, task, text)[task]["polygons"], image_rgb.shape[:2])
 
     def close(self) -> None:
         if self._owns_runner and isinstance(self.runner, Mapping):
@@ -1123,6 +1180,39 @@ class SAM21ImageSegmenter(BaseImageSegmenter):
             )
         finally:
             self._release_gpu_memory()
+
+    def outline_places(self, image_rgb: np.ndarray, places: Sequence[Mapping[str, Any]]) -> list[tuple[str, np.ndarray]]:
+        """The object at each place, without the parts that are named there. The picture is read once."""
+        found: list[tuple[str, np.ndarray]] = []
+        skin: dict[tuple[float, ...], np.ndarray] = {}
+
+        def outline(box: Sequence[float]) -> np.ndarray:
+            masks, _scores, _ = self.predictor.predict(box=np.asarray(box, dtype=np.float32), multimask_output=False)
+            mask = binarize_mask(np.squeeze(_to_numpy(masks)), min_mask_area=1, threshold=0.5)
+            inside = np.zeros_like(mask)
+            x1, y1, x2, y2 = _with_margin(box, mask.shape[1], mask.shape[0])
+            inside[y1:y2, x1:x2] = mask[y1:y2, x1:x2]
+            return inside
+
+        try:
+            with _inference_context():
+                self.predictor.set_image(image_rgb)
+                for place in places:
+                    x1, y1, x2, y2 = place["box"]
+                    mask = outline(place["box"])
+                    if (mask > 0).sum() < 0.1 * (x2 - x1) * (y2 - y1):
+                        continue
+                    border = np.ones((2 * max(1, int(y2 - y1) // 100) + 1,) * 2, np.uint8)
+                    for part in place["without"]:
+                        if part[0] < x2 and part[2] > x1 and part[1] < y2 and part[3] > y1:
+                            if tuple(part) not in skin:
+                                skin[tuple(part)] = outline(part)
+                            mask[cv2.dilate(skin[tuple(part)], border) > 0] = 0
+                    if mask.any() and not any(_covers_the_same(mask, other) for _label, other in found):
+                        found.append((str(place["label"]), mask))
+        finally:
+            self._release_gpu_memory()
+        return found
 
     def close(self) -> None:
         if self._owns_predictor and self.predictor is not None:
@@ -1829,21 +1919,43 @@ def run_keyframe_segmentation(
 
 def find_objects_in_stills(
     jobs: Sequence[Mapping[str, str]], words: Sequence[str], *, device: str = "auto",
-    settings: Mapping[str, Mapping[str, str]] | None = None, backend: Any = None,
+    settings: Mapping[str, Mapping[str, str]] | None = None, backend: Any = None, step: str = "",
 ) -> None:
-    """Find objects in many stills with one loaded model.
+    """Find objects in many stills, with one model loaded at a time.
 
     Each job names an ``image`` and the ``output`` list to write: a JSON file with label and mask
     file of every object. A list is written last, so one that exists is complete.
+
+    With SAM 2.1, Florence-2 only finds the places ("places") and SAM 2.1 draws the outlines
+    ("outlines"). Otherwise Florence-2 does both ("objects"), which is slower and less exact.
     """
-    name = "florence2"
+    registry = DEFAULT_IMAGE_SEGMENTER_REGISTRY
+    if step or backend is not None:
+        _run_still_step(jobs, words, step or "objects", device, settings, backend)
+        return
+    if registry.availability_info("sam21_image", settings=settings)["available"]:
+        try:
+            for part in ("places", "outlines"):
+                _run_still_step(jobs, words, part, device, settings)
+            return
+        except Exception as exc:  # the simpler way needs only the model that is there anyway
+            print(f"SAM 2.1 could not draw the outlines ({exc}). Florence-2 does it instead.", flush=True)
+            jobs = [job for job in jobs if not Path(job["output"]).is_file()]
+    _run_still_step(jobs, words, "objects", device, settings)
+
+
+def _run_still_step(
+    jobs: Sequence[Mapping[str, str]], words: Sequence[str], step: str, device: str,
+    settings: Mapping[str, Mapping[str, str]] | None, backend: Any = None,
+) -> None:
+    name = "sam21_image" if step == "outlines" else "florence2"
     registry = DEFAULT_IMAGE_SEGMENTER_REGISTRY
     registry.check_policy(name, settings=settings)
     if backend is None and not _module_available(registry.get_spec(name).probe_modules):
         env_name = env_for_model(name) or "transformers_seg"
         with tempfile.TemporaryDirectory(prefix="arp-stills-") as folder:
             listed = Path(folder) / "jobs.json"
-            listed.write_text(json.dumps({"jobs": [dict(job) for job in jobs], "words": list(words)}), encoding="utf-8")
+            listed.write_text(json.dumps({"jobs": [dict(job) for job in jobs], "words": list(words), "step": step}), encoding="utf-8")
             run_in_managed_env(
                 env_name, ROOT / "scripts" / "segment_keyframe_mask.py", ["--jobs-json", str(listed), "--device", device],
                 settings=settings, capture_output=False,
@@ -1851,15 +1963,22 @@ def find_objects_in_stills(
         return
     with backend or registry.create(name, settings=settings, device=device) as model:
         for number, job in enumerate(jobs, start=1):
-            print(f"Still {number}/{len(jobs)}: {Path(job['image']).name}", flush=True)
+            print(f"{'Outlines' if step == 'outlines' else 'Still'} {number}/{len(jobs)}: {Path(job['image']).name}", flush=True)
             listed = Path(job["output"])
+            places = listed.with_suffix(".places")
             listed.parent.mkdir(parents=True, exist_ok=True)
+            image = load_image_rgb_array(job["image"])
+            if step == "places":
+                places.write_text(json.dumps(model.find_places(image, words)) + "\n", encoding="utf-8")
+                continue
+            objects = model.outline_places(image, json.loads(places.read_text(encoding="utf-8"))) if step == "outlines" else model.find_objects(image, words)
             entries = []
-            for index, (word, mask) in enumerate(model.find_objects(load_image_rgb_array(job["image"]), words)):
+            for index, (word, mask) in enumerate(objects):
                 file = listed.with_name(f"{listed.stem}_{index:02d}.png")
                 Image.fromarray(mask, mode="L").save(file, format="PNG")
                 entries.append({"label": word, "file": file.name})
             listed.write_text(json.dumps(entries) + "\n", encoding="utf-8")
+            places.unlink(missing_ok=True)
 
 
 __all__ = [

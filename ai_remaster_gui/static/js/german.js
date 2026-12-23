@@ -231,6 +231,7 @@ const GERMAN = {
   'Worth an entry only if~': 'Lohnt sich nur, wenn die Farbe dort falsch ist oder es ein Gegenstand von oben ist, nur von einer anderen Seite.',
   'Show more': 'Mehr zeigen',
   'SAM 2.1 follows it.': 'SAM 2.1 verfolgt ihn.',
+  'SAM 2.1 is not installed. With it~': 'SAM 2.1 ist nicht installiert. Damit geht die Suche schneller und die Umrisse werden genauer.',
   'SAM 2.1 is not installed, so~': 'SAM 2.1 ist nicht installiert, darum folgt ARP der Bewegung im Bild. Das passt für ruhige Szenen; sieh dir bewegte danach an.',
   'Paint over the whole object~': 'Male in einer Szene den ganzen Gegenstand an. ARP sucht ihn in den anderen Szenen.',
   'Previous': 'Zurück',

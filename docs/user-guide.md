@@ -386,7 +386,7 @@ Pick the primary reference frame inside each shot, regenerate individual Qwen/Op
 
 An image model can make the same jacket grey in one shot and brown in the next. In the Color Bible you decide once which colour it has, and it gets that colour in every shot. ARP looks for the objects, you decide; nothing is coloured before that.
 
-1. **Find objects.** ARP looks through the stills for what is in **Look for** (clothes, vehicles and so on; add words separated by commas) and recognises the same object in other shots. This needs Florence-2, which you install once in Settings. Without it, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
+1. **Find objects.** ARP looks through the stills for what is in **Look for** (clothes, vehicles and so on; add words separated by commas) and recognises the same object in other shots. This needs Florence-2, which you install once in Settings. With SAM 2.1 installed as well, Florence-2 only finds the places and SAM 2.1 draws the outlines, which is much faster and more exact. Without Florence-2, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
 2. **Decide on colours.** Each card shows one object, the shots it is in and the colours the stills gave it. Name it, pick the right colour, untick shots where it is something else, then press **Use in … shots**. **Not useful** puts it aside. Give the same name twice to join two cards into one entry.
 3. **Make masks.** A mask tells ARP where the object is in every frame. SAM 2.1 follows it if installed; otherwise ARP follows the motion of the picture, which suits calm shots.
 4. **Colourise.** Only the shots concerned are coloured again.

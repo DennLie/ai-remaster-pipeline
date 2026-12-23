@@ -268,7 +268,8 @@ function cbAutoHtml() {
       </div>
       <p id="cbAutoFindHelp" class="cb-helper-text">${data.recognition
         ? '“clothes” means the clothes of every person. You can add things, separated by commas: clothes, car, curtain.'
-        : 'Automatic recognition is not installed (Florence-2, in Settings under model environments). Until then, paint an object in one shot; ARP finds it in the others.'}</p>
+        : 'Automatic recognition is not installed (Florence-2, in Settings under model environments). Until then, paint an object in one shot; ARP finds it in the others.'}${data.recognition && !data.tracker
+        ? ' <span>SAM 2.1 is not installed. With it the search is faster and the outlines are more exact.</span>' : ''}</p>
       ${running ? `<p class="cb-auto-progress" role="status">${esc(state.running_stage)}… <span id="cbAutoProgress">${esc(cbAutoLastLine())}</span></p>` : ''}
       ${data.notes.map(note => `<p class="cb-auto-hint">${esc(note)}</p>`).join('')}
     </section>
