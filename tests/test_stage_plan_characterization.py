@@ -99,6 +99,8 @@ def build_settings(item):
     settings["upscale"]["auto_target"] = "false"
     # The golden reference is about order and inputs. A better default repair must not change it.
     settings["dust"].update(preset="balanced", detector="farneback_3f", repair="telea")
+    settings["denoise"].update(method="off", preset="gentle")
+    settings["deflicker"].update(method="arp")
     return settings
 
 
