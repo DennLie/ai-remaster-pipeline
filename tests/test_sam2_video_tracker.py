@@ -44,6 +44,52 @@ def _create_mock_official_sam2_module() -> types.ModuleType:
 class TestSAM2InstallationVerification(unittest.TestCase):
     """Unit tests for verify_sam2_installation fail-closed sanity checks."""
 
+    def setUp(self) -> None:
+        # The mocks below stand in for sam2, so ignore whatever this machine has installed.
+        patcher = mock.patch("scripts.sam2_video_tracker._has_distribution", return_value=False)
+        self.has_distribution = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _import_from_disk(self, files: tuple[str, ...]) -> None:
+        """Put a real, importable sam2 package with these submodules on sys.path."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        package = Path(tmp.name) / "sam2"
+        for name in files:
+            target = package / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("", encoding="utf-8")
+        saved = {key: sys.modules.pop(key) for key in list(sys.modules) if key.split(".")[0] == "sam2"}
+
+        def restore() -> None:
+            for key in [key for key in sys.modules if key.split(".")[0] == "sam2"]:
+                del sys.modules[key]
+            sys.modules.update(saved)
+
+        self.addCleanup(restore)
+        path_patch = mock.patch.object(sys, "path", [tmp.name, *sys.path])
+        path_patch.start()
+        self.addCleanup(path_patch.stop)
+
+    def test_accepts_official_layout_whose_submodules_are_not_preloaded(self) -> None:
+        # Meta's sam2/__init__.py only sets up hydra; it imports none of these.
+        self._import_from_disk(("__init__.py", "build_sam.py", "sam2_video_predictor.py", "modeling/__init__.py"))
+        self.assertEqual(verify_sam2_installation("sam2.1_hiera_large.pt")["status"], "verified")
+
+    def test_rejects_package_on_disk_without_video_predictor(self) -> None:
+        self._import_from_disk(("__init__.py", "build_sam.py", "modeling/__init__.py"))
+        with self.assertRaisesRegex(RuntimeError, "Unofficial PyPI"):
+            verify_sam2_installation("sam2.1_hiera_large.pt")
+
+    def test_rejects_distributions_that_shadow_the_official_package(self) -> None:
+        for foreign, message in (("sam2", "Unofficial PyPI"), ("EdgeTAM", "EdgeTAM")):
+            self.has_distribution.side_effect = lambda name, foreign=foreign: name == foreign
+            with self.subTest(foreign=foreign), mock.patch.dict(
+                sys.modules, {"sam2": _create_mock_official_sam2_module()}
+            ):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    verify_sam2_installation("sam2.1_hiera_large.pt")
+
     def test_reject_sam3_checkpoint_names(self) -> None:
         """Verify strict rejection of SAM 3.x / non-commercial research checkpoints."""
         blocked_checkpoints = [

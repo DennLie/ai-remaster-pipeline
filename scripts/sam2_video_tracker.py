@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import gc
+import importlib.metadata
+import importlib.util
 import json
 import logging
 import math
@@ -84,6 +86,24 @@ except ImportError:
         _BYTE_TRACK_AVAILABLE = True
     except ImportError:
         BYTETracker = None  # type: ignore[misc, assignment]
+
+
+def _has_distribution(name: str) -> bool:
+    try:
+        importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
+
+
+def _sam2_provides(sam2_mod: Any, name: str) -> bool:
+    """Whether the package offers a submodule. `import sam2` alone does not load any of them."""
+    if hasattr(sam2_mod, name):
+        return True
+    try:
+        return importlib.util.find_spec(f"sam2.{name}") is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def verify_sam2_installation(checkpoint_path: Path | str | None = None) -> dict[str, str]:
@@ -159,14 +179,25 @@ def verify_sam2_installation(checkpoint_path: Path | str | None = None) -> dict[
             f"Unofficial PyPI 'sam2' fork detected at '{mod_file}'; official facebookresearch/sam2 is required."
         )
 
+    # Meta's distribution is called "SAM-2". These two also install a top-level `sam2` package,
+    # so if either is present the imported code may not be Meta's.
+    for foreign in ("sam2", "EdgeTAM"):
+        if _has_distribution(foreign):
+            label = "Unofficial PyPI 'sam2' fork" if foreign == "sam2" else "EdgeTAM's own copy of 'sam2'"
+            raise RuntimeError(
+                f"{label} detected; official facebookresearch/sam2 is required. "
+                f"Run 'pip uninstall {foreign} SAM-2', then "
+                "'pip install git+https://github.com/facebookresearch/sam2.git'."
+            )
+
     # Check for presence of hiera / video components
     has_video = (
-        hasattr(sam2_mod, "sam2_video_predictor")
+        _sam2_provides(sam2_mod, "sam2_video_predictor")
         or hasattr(sam2_mod, "build_sam2_video_predictor")
         or hasattr(sam2_mod, "SAM2VideoPredictor")
     )
-    has_builder = hasattr(sam2_mod, "build_sam")
-    has_modeling = hasattr(sam2_mod, "modeling")
+    has_builder = _sam2_provides(sam2_mod, "build_sam")
+    has_modeling = _sam2_provides(sam2_mod, "modeling")
 
     if not (has_video and (has_builder or has_modeling)):
         raise RuntimeError(
