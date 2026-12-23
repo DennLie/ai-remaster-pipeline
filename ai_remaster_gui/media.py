@@ -820,6 +820,22 @@ def safe_preview_name(path: Path) -> str:
     digest = hashlib.sha1(str(path.resolve()).encode("utf-8", errors="ignore")).hexdigest()[:16]
     return f"{stem[:64]}_{digest}"
 
+def _picture_delay(source: Path) -> float:
+    """Seconds by which the picture begins after the file does. FFmpeg jumps by the time of the file."""
+    ffprobe = local_tool("ffprobe")
+    if not ffprobe:
+        return 0.0
+    probe = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time:format=start_time", "-of", "json", str(source)],
+        check=False, capture_output=True, text=True,
+    )
+    try:
+        found = json.loads(probe.stdout)
+        return max(0.0, float(found["streams"][0]["start_time"]) - float(found["format"]["start_time"]))
+    except (ValueError, LookupError, TypeError):
+        return 0.0
+
+
 def media_clip_path(source: Path, start: float, end: float, key: str = "") -> Path:
     # A Matroska .partial.mkv cannot be previewed while its EBML header/index
     # is still being written. The finalized video is published atomically.
@@ -833,7 +849,7 @@ def media_clip_path(source: Path, start: float, end: float, key: str = "") -> Pa
     duration = max(0.041, end - start)
     stat = source.stat()
     digest = hashlib.sha1(
-        f"{source.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{start:.3f}|{end:.3f}|{key}".encode("utf-8", errors="ignore")
+        f"2|{source.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{start:.3f}|{end:.3f}|{key}".encode("utf-8", errors="ignore")
     ).hexdigest()[:20]
     target = MEDIA_CLIP_DIR / f"{safe_preview_name(source)[:80]}_{digest}.mp4"
     if target.exists() and target.stat().st_size > 0:
@@ -842,15 +858,17 @@ def media_clip_path(source: Path, start: float, end: float, key: str = "") -> Pa
     partial = target.with_suffix(".partial.mp4")
     if partial.exists():
         partial.unlink()
+    # Begin and end a little early: a rounded time must not fall behind the picture it means.
+    begin = max(0.0, start + _picture_delay(source) - 0.004) if start > 0 else 0.0
     command = [
         ffmpeg,
         "-y",
         "-ss",
-        f"{max(0.0, start):.3f}",
+        f"{begin:.6f}",
         "-i",
         str(source),
         "-t",
-        f"{duration:.3f}",
+        f"{duration - 0.004:.6f}",
         "-an",
         "-vf",
         "setpts=PTS-STARTPTS,setsar=1",
