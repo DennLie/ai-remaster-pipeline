@@ -420,8 +420,12 @@ def load_settings() -> dict[str, dict[str, str]]:
             for key, values in stored.items():
                 if key in defaults and isinstance(values, dict):
                     defaults[key].update({k: str(v) for k, v in values.items()})
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as exc:
+            # Starting with defaults would silently switch to another source; the next save
+            # would then overwrite what is left of the user's settings.
+            damaged = settings_file.with_name(settings_file.name + ".damaged")
+            settings_file.replace(damaged)
+            print(f"The settings file could not be read ({exc}). ARP starts with defaults; the old file is kept as {damaged.name}.")
     # Convenience for the initial RunPod setup requested by the desktop user.  Import only for
     # the real machine-local settings path (never tests or project bundles), and never log it.
     if settings_file.resolve(strict=False) == SETTINGS_FILE.resolve(strict=False) and not defaults["cloud"].get("runpod_api_key"):

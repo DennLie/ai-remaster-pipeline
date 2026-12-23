@@ -1,8 +1,55 @@
 from __future__ import annotations
 
 import csv
+import functools
 import io
+import os
+import shutil
+import threading
+import time
+import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
+
+_EDITING = threading.RLock()
+_Edit = TypeVar("_Edit", bound=Callable)
+
+
+def manifest_edit(function: _Edit) -> _Edit:
+    """Let one read-change-write of a shot list finish before the next starts.
+
+    The browser sends edits in parallel. Two of them reading the same old list would each
+    write it back without the other's change.
+    """
+
+    @functools.wraps(function)
+    def locked(*args, **kwargs):
+        with _EDITING:
+            return function(*args, **kwargs)
+
+    return locked  # type: ignore[return-value]
+
+
+def replace_file(path: Path, data: str | bytes) -> None:
+    """Write a file so that a reader, or a crash halfway, never sees part of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.partial")
+    try:
+        partial.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+        if path.exists():
+            shutil.copymode(path, partial)
+        for attempt in range(20):
+            try:
+                os.replace(partial, path)
+                return
+            except PermissionError:
+                # Windows refuses while a virus scanner or another reader has the target open.
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def read_manifest(path: Path) -> list[dict[str, str]]:
@@ -37,6 +84,7 @@ def manifest_source_video(path: Path) -> str:
     return ""
 
 
+@manifest_edit
 def update_manifest_row(path: Path, index: int, values: dict[str, str]) -> None:
     source_video, fieldnames, rows = read_manifest_details(path)
     if index < 0 or index >= len(rows):
@@ -48,6 +96,7 @@ def update_manifest_row(path: Path, index: int, values: dict[str, str]) -> None:
     write_manifest_details(path, source_video, fieldnames, rows)
 
 
+@manifest_edit
 def write_manifest_details(path: Path, source_video: str, fieldnames: list[str], rows: list[dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     buffer = io.StringIO(newline="")
@@ -65,8 +114,7 @@ def write_manifest_details(path: Path, source_video: str, fieldnames: list[str],
                     return
         except OSError:
             pass
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
+    replace_file(path, text)
 
 
 def read_outpaint_chunk_rows(path: Path) -> dict[int, dict[str, str]]:

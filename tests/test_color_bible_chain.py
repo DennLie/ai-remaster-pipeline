@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import colorize_video  # noqa: E402
 import qc_color_consistency  # noqa: E402
 
-from ai_remaster_gui import project_io, shot_masks, state  # noqa: E402
+from ai_remaster_gui import manifests, project_io, references, shot_masks, shot_numbering, state  # noqa: E402
 from ai_remaster_gui.color_bible_context import resolve_color_bible_context  # noqa: E402
 from ai_remaster_gui.color_bible_service import ColorBibleService  # noqa: E402
 from ai_remaster_gui.color_bible_targets import resolve_shot_targets  # noqa: E402
@@ -157,6 +157,22 @@ class ColouringTests(Film):
         _, frames = self.render(shots=2)
         self.assertLess(abs(self.redness(frames, 0)), 6)
         self.assertGreater(self.redness(frames, 1), 40)
+
+    def test_edits_made_during_the_quality_check_are_kept(self) -> None:
+        self.render()
+        check = qc_color_consistency.evaluate_shot_qc
+
+        def edit_meanwhile(*args, **kwargs):
+            manifests.update_manifest_row(self.manifest, 0, {"prompt": "typed meanwhile"})
+            return check(*args, **kwargs)
+
+        argv = ["--manifest", str(self.manifest), "--colorized-video", str(self.dir / "out.mkv"), "--masks-dir", str(self.masks),
+                "--film-id", "film", "--color-bible-db", str(self.db), "--update-manifest"]
+        with mock.patch.object(qc_color_consistency, "evaluate_shot_qc", edit_meanwhile), redirect_stdout(io.StringIO()):
+            qc_color_consistency.main(argv)
+        rows = manifests.read_manifest(self.manifest)
+        self.assertEqual(rows[0]["prompt"], "typed meanwhile")
+        self.assertTrue(all(row["qc_status"] for row in rows))
 
     def test_masks_of_a_shot_that_changed_length_are_reported_and_left_out(self) -> None:
         self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
@@ -326,6 +342,56 @@ class TrackingTests(Film):
                 [colorize_video.find_ffmpeg(None), "-i", str(clip), "-map", "0:v", "-f", "null", "-"], capture_output=True, text=True, check=True,
             )
         self.assertIn("frame=    8", probe.stderr)
+
+
+class ShotNumberTests(Film):
+    """Splitting and merging shots must not hand one shot's work to another."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.settings = {"global": {"color_bible_db": str(self.db)}, "colour": {"film_id": "film", "masks_dir": str(self.masks)}}
+        self.edits = self.dir / "intermediate" / "outpainted_references_color_edits" / "shots"
+        for number, name in ((1, "hat"), (2, "jacket")):
+            archive(name=name).save_npz(self.masks / f"film_{number}.masks.npz")
+            folder = self.edits / f"shot_{number:04d}"
+            folder.mkdir(parents=True)
+            (folder / f"edit_{name}.png").touch()
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1), (2, 2)])
+        self.service.sync_manifest("film", self.manifest)
+        for target in (mock.patch.object(references, "ROOT", self.dir), mock.patch.object(state, "APP", mock.MagicMock(log=[]))):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def masks_by_shot(self) -> dict[str, tuple[int, list[str], int]]:
+        found = {}
+        for path in sorted(self.masks.iterdir()):
+            saved = ShotMaskArchive.load_npz(path)
+            found[path.name.split(".")[0]] = (saved.frame_count, [item.name for item in saved.objects], saved.stored_mask_count())
+        return found
+
+    def ranges(self) -> list[tuple[int, int]]:
+        return sorted((item.valid_shot_range_start, item.valid_shot_range_end) for item in self.service.list_assignments("film"))
+
+    def test_split_and_merge_keep_everything_with_its_shot(self) -> None:
+        name = str(self.manifest)
+        with mock.patch.object(references, "manifest_fps", return_value=24.0):
+            shot_numbering.edit_shots(self.settings, name, lambda: references.split_manifest_shot(name, 1), split=1)
+            self.assertEqual(self.masks_by_shot(), {"film_1": (3, ["hat"], 3), "film_2": (3, ["hat"], 3), "film_3": (SHOT, ["jacket"], SHOT)})
+            self.assertEqual(self.ranges(), [(1, 2), (3, 3)])
+            self.assertTrue((self.edits / "shot_0003" / "edit_jacket.png").is_file())
+            self.assertEqual([shot.start_frame for shot in self.service.list_shots("film")], [0, 6, 9, 12])
+
+            shot_numbering.edit_shots(self.settings, name, lambda: references.merge_manifest_shots(name, 2), merged=2)
+        self.assertEqual(self.masks_by_shot(), {"film_1": (3, ["hat"], 3), "film_2": (9, ["hat", "jacket"], 9)})
+        self.assertEqual(self.ranges(), [(1, 2), (2, 2)])
+        self.assertTrue((self.edits / "merged_shot_0003" / "edit_jacket.png").is_file())
+        self.assertEqual(len(self.service.list_shots("film")), 3)
+
+    def test_moving_a_cut_moves_the_masks_of_the_film_frames(self) -> None:
+        name = str(self.manifest)
+        with mock.patch.object(references, "manifest_fps", return_value=24.0):
+            shot_numbering.edit_shots(self.settings, name, lambda: references.update_shot_boundary(name, 1, "end", 0, 10))
+        self.assertEqual(self.masks_by_shot(), {"film_1": (4, ["hat"], 4), "film_2": (8, ["hat", "jacket"], 8)})
 
 
 if __name__ == "__main__":

@@ -66,6 +66,7 @@ from .references import (
     update_shot_fade,
 )
 from .scrub_sheets import SHEETS_ROOT, sheet_status
+from .shot_numbering import edit_shots
 
 
 def redact_command_arguments(command: list[str]) -> list[str]:
@@ -892,20 +893,26 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/shot-enabled":
             self._send_result("Shot enabled save", lambda: update_manifest_row(resolve(str(data.get("manifest", ""))), int(data.get("index", 0)), {"enabled": "true" if data.get("enabled") else "false"}) or {})
         elif parsed.path == "/api/shot-merge":
-            self._send_result("Shot merge", lambda: {**merge_manifest_shots(str(data.get("manifest", "")), int(data.get("index", 0))), "state": state.APP.state("shots")})
+            def merge_shots() -> dict:
+                manifest, index = str(data.get("manifest", "")), int(data.get("index", 0))
+                return edit_shots(state.APP.settings, manifest, lambda: merge_manifest_shots(manifest, index), merged=index)
+
+            self._send_result("Shot merge", lambda: {**merge_shots(), "state": state.APP.state("shots")})
         elif parsed.path == "/api/shot-split":
-            self._send_result("Shot split", lambda: {**split_manifest_shot(str(data.get("manifest", "")), int(data.get("index", 0))), "state": state.APP.state("shots")})
+            def split_shot() -> dict:
+                manifest, index = str(data.get("manifest", "")), int(data.get("index", 0))
+                return edit_shots(state.APP.settings, manifest, lambda: split_manifest_shot(manifest, index), split=index)
+
+            self._send_result("Shot split", lambda: {**split_shot(), "state": state.APP.state("shots")})
         elif parsed.path == "/api/shot-boundary":
             def update_boundary_result():
                 manifest = str(data.get("manifest", ""))
                 index = int(data.get("index", 0))
                 edge = str(data.get("edge", ""))
-                result = update_shot_boundary(
-                    manifest,
-                    index,
-                    edge,
-                    float(data.get("time", 0)),
-                    int(data.get("frame")) if data.get("frame") is not None and str(data.get("frame")).strip() != "" else None,
+                frame = int(data.get("frame")) if data.get("frame") is not None and str(data.get("frame")).strip() != "" else None
+                result = edit_shots(
+                    state.APP.settings, manifest,
+                    lambda: update_shot_boundary(manifest, index, edge, float(data.get("time", 0)), frame),
                 )
                 return {
                     **result,

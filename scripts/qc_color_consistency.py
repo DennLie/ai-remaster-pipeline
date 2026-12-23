@@ -545,11 +545,18 @@ def main(argv: list[str] | None = None) -> int:
 
         # Write updated manifest CSV if requested
         if args.update_manifest and args.manifest is not None:
-            target_fields = list(fieldnames)
-            for col in ["qc_status", "qc_delta_e", "qc_cdc", "qc_flow_err", "qc_bleed", "qc_failure_codes"]:
-                if col not in target_fields:
-                    target_fields.append(col)
-            write_manifest_details(args.manifest, source_video, target_fields, manifest_rows)
+            # The check takes minutes, and the shot list may have been edited meanwhile: add the
+            # verdicts to the list as it is now, and only to shots that are still the same ones.
+            qc_columns = ["qc_status", "qc_delta_e", "qc_cdc", "qc_flow_err", "qc_bleed", "qc_failure_codes"]
+            source_video, current_fields, current_rows = read_manifest_details(Path(args.manifest))
+            frames = ("start", "end", "start_frame", "end_frame")
+            checked = {tuple(row.get(key, "") for key in frames): row for row in manifest_rows}
+            for row in current_rows:
+                verdict = checked.get(tuple(row.get(key, "") for key in frames))
+                if verdict:
+                    row.update({key: verdict[key] for key in qc_columns if key in verdict})
+            target_fields = current_fields + [key for key in qc_columns if key not in current_fields]
+            write_manifest_details(Path(args.manifest), source_video, target_fields, current_rows)
             print(f"[OK] Updated manifest CSV: {args.manifest}")
 
         # Write JSON report if requested

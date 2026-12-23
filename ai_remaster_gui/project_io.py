@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import zipfile
 import zlib
@@ -88,6 +89,15 @@ def project_payload(settings: dict[str, dict[str, str]]) -> dict:
 def write_project_file(path: Path, settings: dict[str, dict[str, str]]) -> None:
     payload = project_payload(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Built beside the old project, which stays whole until the new one is complete.
+    partial = path.with_name(f".{path.name}.partial")
+    try:
+        _write_project_archive(partial, payload, settings)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+def _write_project_archive(path: Path, payload: dict, settings: dict[str, dict[str, str]]) -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(PROJECT_JSON_NAME, json.dumps(payload, indent=2) + "\n")
         for asset in project_asset_paths(settings):

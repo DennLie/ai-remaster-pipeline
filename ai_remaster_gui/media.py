@@ -1106,7 +1106,9 @@ def trim_source_section(
     ]
     if has_audio:
         profile = str(settings.get("cloud", {}).get("intermediate_format", "high") or "high").lower()
-        audio_args = ["-af", "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate="320k")]
+        # Opus takes at most 256k per channel, and refuses to start above that. Old films are mono.
+        bitrate = "320k" if source_audio_channels(ffmpeg, source) > 1 else "256k"
+        audio_args = ["-af", "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate=bitrate)]
         command[command.index("-sn"):command.index("-sn")] = audio_args
     label = f"Trimming source section ({format_timecode(duration)})"
     if progress:
@@ -1199,6 +1201,18 @@ def source_section_timing(ffmpeg: str, output: Path) -> dict[str, float | None]:
     stream = streams[0] if streams else {}
     first_pts = float(packets[0]["pts_time"]) if packets and packets[0].get("pts_time") is not None else _optional_float(stream.get("start_time"))
     return {"first_pts": first_pts, "duration": _optional_float(stream.get("duration"))}
+
+def source_audio_channels(ffmpeg: str, source: Path) -> int:
+    """Channels of the audio track that has the fewest, or 1 when that cannot be read."""
+    command = [
+        ffprobe_for_ffmpeg(ffmpeg), "-v", "error", "-select_streams", "a",
+        "-show_entries", "stream=channels", "-of", "default=nw=1:nk=1", str(source),
+    ]
+    try:
+        answer = subprocess.run(command, capture_output=True, text=True, check=True).stdout.split()
+        return min(int(channels) for channels in answer)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 1
 
 def source_has_audio_stream(ffmpeg: str, source: Path) -> bool:
     try:

@@ -26,6 +26,7 @@ from common import (
     copy_to_comfy_input,
     file_fingerprint,
     find_ffmpeg,
+    frame_range_input,
     load_local_config,
     newest_output as newest_comfy_output,
     replace_with_retry,
@@ -1222,14 +1223,14 @@ def extract_shot_grayscale_frames(
 
     ffmpeg_bin = ffmpeg_exe or shutil.which("ffmpeg")
     if ffmpeg_bin:
-        vf = f"trim=start_frame={start_idx}:end_frame={end_idx},setpts=PTS-STARTPTS,scale={width}:{height}:flags=area,format=gray"
+        source_input, trim = frame_range_input(ffmpeg_bin, processing_video, start_idx, end_idx)
+        vf = f"{trim},setpts=PTS-STARTPTS,scale={width}:{height}:flags=area,format=gray"
         cmd = [
             ffmpeg_bin,
             "-y",
             "-loglevel",
             "error",
-            "-i",
-            str(processing_video),
+            *source_input,
             "-vf",
             vf,
             "-frames:v",

@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import uuid
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -47,12 +49,24 @@ def root_relative(path: Path) -> str:
         return str(path.resolve())
 
 
+_LARGE_FILE = 16 * 1024 * 1024
+_large_fingerprints: dict[tuple[str, int, int], str] = {}
+
+
 def file_fingerprint(path: Path) -> dict[str, Any]:
+    """Size, time and content hash. A large file that has not changed is read once per run:
+    every shot signs the whole film it is cut from."""
+    before = path.stat()
+    known = (str(path.resolve()), before.st_size, before.st_mtime_ns)
+    if known in _large_fingerprints:
+        return {"size": before.st_size, "mtime_ns": before.st_mtime_ns, "sha256": _large_fingerprints[known]}
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     stat = path.stat()
+    if stat.st_size >= _LARGE_FILE and (stat.st_size, stat.st_mtime_ns) == known[1:]:
+        _large_fingerprints[known] = digest.hexdigest()
     return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": digest.hexdigest()}
 
 
@@ -205,6 +219,51 @@ def is_windows() -> bool:
 def ffprobe_for(ffmpeg: str) -> str:
     path = Path(ffmpeg)
     return str(path.with_name("ffprobe.exe")) if path.suffix.lower() == ".exe" else "ffprobe"
+
+
+# Containers in which jumping to a time was measured to land on the right frame. MPEG-TS does not.
+_SEEKABLE = frozenset({".mkv", ".webm", ".mp4", ".m4v", ".mov"})
+
+
+@functools.lru_cache(maxsize=16)
+def _constant_frame_rate(ffmpeg: str, path: str, _size: int, _mtime_ns: int) -> tuple[Fraction, float] | None:
+    """Frame rate and first timestamp, or None unless frame n lies at first + n / rate throughout.
+
+    The rate a file states is no proof: a film with dropped frames states the same one.
+    """
+    probe = [ffprobe_for(ffmpeg), "-v", "error", "-select_streams", "v:0", "-of", "csv=p=0"]
+    try:
+        stated = subprocess.run([*probe, "-show_entries", "stream=r_frame_rate", path], capture_output=True, text=True, check=True)
+        rate = Fraction(stated.stdout.split()[0].strip(","))
+        packets = subprocess.run([*probe, "-show_entries", "packet=pts_time", path], capture_output=True, text=True, check=True)
+        times = sorted(float(line.split(",")[0]) for line in packets.stdout.split())
+        if rate <= 0 or any(abs((time_ - times[0]) * float(rate) - number) > 0.3 for number, time_ in enumerate(times)):
+            return None
+        return rate, times[0]
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, ZeroDivisionError):
+        return None
+
+
+def frame_range_input(ffmpeg: str, source: Path, start_frame: int, end_frame: int) -> tuple[list[str], str]:
+    """Input options (up to and including the file) and the trim filter for frames [start, end).
+
+    A trim alone decodes the film from its first frame, for each shot again. Where frames are
+    evenly spaced, jump to shortly before the shot and pick the same frames by their time.
+    """
+    whole = ["-i", str(source)], f"trim=start_frame={start_frame}:end_frame={end_frame}"
+    try:
+        stat = source.stat()
+    except OSError:
+        return whole
+    if start_frame < 100 or source.suffix.lower() not in _SEEKABLE:
+        return whole
+    timing = _constant_frame_rate(ffmpeg, str(source), stat.st_size, stat.st_mtime_ns)
+    if timing is None or start_frame / timing[0] < 3:
+        return whole
+    rate, first = timing
+    # Cut halfway between two frames, so that rounded timestamps cannot fall on the other side.
+    start, end = (first + float((frame - Fraction(1, 2)) / rate) for frame in (start_frame, end_frame))
+    return ["-copyts", "-seek_timestamp", "1", "-ss", f"{start - 2:.6f}", "-i", str(source)], f"trim=start={start:.6f}:end={end:.6f}"
 
 
 def find_ffmpeg(explicit: str | None = None) -> str:

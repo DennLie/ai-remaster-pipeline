@@ -71,10 +71,12 @@ def shot_clip(span: ShotSpan) -> Iterator[Path]:
     os.close(handle)
     clip = Path(name)
     try:
+        ffmpeg = colorizer.find_ffmpeg(None)
+        source_input, trim = colorizer.frame_range_input(ffmpeg, span.video, span.start, span.start + span.count)
         subprocess.run(
             [
-                colorizer.find_ffmpeg(None), "-y", "-loglevel", "error", "-i", str(span.video),
-                "-vf", f"trim=start_frame={span.start}:end_frame={span.start + span.count},setpts=PTS-STARTPTS",
+                ffmpeg, "-y", "-loglevel", "error", *source_input,
+                "-vf", f"{trim},setpts=PTS-STARTPTS",
                 "-an", "-c:v", "ffv1", str(clip),
             ],
             check=True, capture_output=True, text=True,

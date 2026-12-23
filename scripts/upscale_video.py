@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from comfy_api import ensure_node_types, extract_output_files, free_comfy_models, object_info, queue_prompt_with_progress, wait_for_comfy
-from common import ROOT, copy_to_comfy_input, ffprobe_for, file_fingerprint, find_ffmpeg, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, video_info, write_signature, write_split_sidecar
+from common import ROOT, copy_to_comfy_input, ffprobe_for, file_fingerprint, find_ffmpeg, frame_range_input, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, video_info, write_signature, write_split_sidecar
 from dependency_manager import (
     LTX25_CQ_ENHANCER_LORA,
     LTX25_DEV_GGUF_MODEL,
@@ -2010,12 +2010,12 @@ def split_video_chunk(ffmpeg: str, source: Path, target: Path, start_frame: int,
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
-    vf = f"trim=start_frame={start_frame}:end_frame={end_frame},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1"
+    source_input, trim = frame_range_input(ffmpeg, source, start_frame, end_frame)
+    vf = f"{trim},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1"
     command = [
         ffmpeg,
         "-y",
-        "-i",
-        str(source),
+        *source_input,
         "-vf",
         vf,
         "-an",

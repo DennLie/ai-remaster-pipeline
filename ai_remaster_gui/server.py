@@ -62,6 +62,7 @@ from .manifests import (
     manifest_source_video,
     read_manifest,
     read_manifest_details,
+    replace_file,
     read_outpaint_chunk_rows,
     update_manifest_row,
     write_manifest_details,
@@ -2255,7 +2256,7 @@ class PipelineApp:
         return values.get("outpainted_video", "") or values.get("source", "") or self.detailed_source_for_downstream()
 
     def save(self) -> None:
-        SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2) + "\n", encoding="utf-8")
+        replace_file(SETTINGS_FILE, json.dumps(self.settings, indent=2) + "\n")
 
     def remember_project_path(self) -> None:
         project_marker_file().write_text(f"{self.project_path}\n" if self.project_path else "", encoding="utf-8")

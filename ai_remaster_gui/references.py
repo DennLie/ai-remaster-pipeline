@@ -14,7 +14,7 @@ from typing import Any
 from . import state
 from .config import IMAGE_EXTS, PREVIEW_DIR, QWEN_IMAGE_EDIT_MODEL, REFERENCE_PROMPT, REFERENCE_PROMPT_SUFFIX, ROOT, SCRIPTS, comfy_output_root_for, current_config
 from .file_dialogs import browse_path
-from .manifests import manifest_source_video, read_manifest, read_manifest_details, update_manifest_row, write_manifest_details
+from .manifests import manifest_edit, manifest_source_video, read_manifest, read_manifest_details, update_manifest_row, write_manifest_details
 from .media import extract_video_frame_at, extract_video_frame_at_frame, ffprobe_info, local_tool, safe_preview_name
 from .naming import manifest_for_outpainted
 from .paths import format_timecode, rel, resolve, safe_is_file, safe_stem
@@ -346,23 +346,21 @@ def shot_rows_for_indices(manifest_text: str, indices: Iterable[int], include_pr
     return [row for row in rows if int(row.get("index", -1)) in wanted]
 
 def recent_color_references(rows: list[dict[str, str]], row_index: int, limit: int = 8) -> list[str]:
-    previous: list[tuple[int, str]] = []
-    later: list[tuple[int, str]] = []
-    for index, row in enumerate(rows):
-        for reference_index, reference in enumerate(reference_items(row)):
-            if index == row_index and reference_index == 0:
-                continue
-            candidate = reference.get("color_reference", "")
-            if not candidate or not resolve(candidate).is_file():
-                continue
-            item = (abs(index - row_index), candidate)
-            if index <= row_index:
-                previous.append(item)
-            else:
-                later.append(item)
-    ordered = [path for _distance, path in sorted(previous, key=lambda item: item[0])]
-    ordered.extend(path for _distance, path in sorted(later, key=lambda item: item[0]))
-    return ordered[:limit]
+    """Coloured stills nearest to a shot, earlier shots first, then later ones.
+
+    Searches outward and stops at ``limit``: a feature film's page asks this for every shot.
+    """
+    found: list[str] = []
+    for indices in (range(row_index, -1, -1), range(row_index + 1, len(rows))):
+        for index in indices:
+            for reference_index, reference in enumerate(reference_items(rows[index])):
+                candidate = reference.get("color_reference", "")
+                if (index == row_index and reference_index == 0) or not candidate or not resolve(candidate).is_file():
+                    continue
+                found.append(candidate)
+                if len(found) == limit:
+                    return found
+    return found
 
 def reference_edit_dir(manifest_text: str, index: int, reference_index: int = 0) -> Path:
     """One edit history per reference; reference 1 keeps the shot folder it always had."""
@@ -523,6 +521,7 @@ def reference_edit_preview_command(manifest_text: str, index: int, instruction: 
     )
     return cmd, rel(edit_output)
 
+@manifest_edit
 def set_reference_colour(manifest_text: str, index: int, reference_index: int, colour: str, previous: str) -> None:
     """Point one of a shot's references at a new colour image, remembering the one it replaces."""
     values = {"color_reference": colour, "color_reference_previous": previous}
@@ -553,6 +552,7 @@ def update_shot_ltx_strength(manifest_text: str, index: int, key: str, raw: str)
     update_manifest_row(resolve(manifest_text), index, {key: value})
     return {key: value}
 
+@manifest_edit
 def update_reference_prompt(manifest_text: str, index: int, reference_index: int, prompt: str) -> dict[str, str]:
     """One reference's own prompt. Reference 1's is the row's prompt column (the old shot prompt);
     each extra reference keeps its own, so later references no longer go out with a blank one."""
@@ -564,6 +564,7 @@ def update_reference_prompt(manifest_text: str, index: int, reference_index: int
     _write_reference_row(manifest, source_video, fieldnames, rows, index)
     return {"prompt": prompt}
 
+@manifest_edit
 def update_reference_guide_strength(manifest_text: str, index: int, reference_index: int, raw: str) -> dict[str, str]:
     """One reference frame's own LTX guide strength ('' follows the Colour tab)."""
     value = _strength_text(raw, 0.0, 1.0)
@@ -712,6 +713,7 @@ def _write_reference_row(manifest: Path, source_video: str, fieldnames: list[str
     write_manifest_details(manifest, source_video, fieldnames, rows)
 
 
+@manifest_edit
 def delete_color_reference(manifest_text: str, index: int, reference_index: int = 0) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -735,6 +737,7 @@ def delete_color_reference(manifest_text: str, index: int, reference_index: int 
     state.APP.log.append(f"Deleted colour reference {reference_index + 1} for shot {index + 1}: {target}")
     return {"deleted": ", ".join(deleted), "color_reference": target}
 
+@manifest_edit
 def install_custom_color_reference(manifest_text: str, index: int, reference_index: int = 0) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -771,6 +774,7 @@ def install_custom_color_reference(manifest_text: str, index: int, reference_ind
     state.APP.log.append(f"Installed custom color reference {reference_index + 1} for shot {index + 1}: {rel(target)}")
     return {"selected": selected, "color_reference": rel(target)}
 
+@manifest_edit
 def extract_reference_frame(manifest_text: str, index: int, seconds: float, frame: int | None = None, reference_index: int = 0, append: bool = False) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -821,10 +825,12 @@ def extract_reference_frame(manifest_text: str, index: int, seconds: float, fram
     return {**values, "reference_index": str(reference_index)}
 
 
+@manifest_edit
 def add_reference_frame(manifest_text: str, index: int, seconds: float, frame: int | None = None) -> dict[str, str]:
     return extract_reference_frame(manifest_text, index, seconds, frame, append=True)
 
 
+@manifest_edit
 def remove_additional_reference(manifest_text: str, index: int, reference_index: int) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -1205,6 +1211,7 @@ def set_row_span(row: dict[str, str], start_frame: int, end_frame: int, fps: flo
     row["end"] = format_timecode(int(row["end_frame"]) / fps)
 
 
+@manifest_edit
 def merge_manifest_shots(manifest_text: str, index: int) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -1233,6 +1240,7 @@ def merge_manifest_shots(manifest_text: str, index: int) -> dict[str, str]:
     state.APP.log.append(f"Merged shot {index + 1} with shot {index + 2}; shared reference: {rows[index].get('source_reference', '')}")
     return {"manifest": rel(manifest), "removed_reference": removed.get("source_reference", ""), "new_end": rows[index].get("end", "")}
 
+@manifest_edit
 def split_manifest_shot(manifest_text: str, index: int, seconds: float | None = None) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -1281,6 +1289,7 @@ def split_manifest_shot(manifest_text: str, index: int, seconds: float | None = 
     state.APP.log.append(f"Split shot {index + 1} at {format_timecode(split_at)}")
     return {"manifest": rel(manifest), "split": format_timecode(split_at)}
 
+@manifest_edit
 def update_shot_boundary(manifest_text: str, index: int, edge: str, seconds: float, frame: int | None = None) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
@@ -1313,6 +1322,7 @@ def update_shot_boundary(manifest_text: str, index: int, edge: str, seconds: flo
     state.APP.log.append(f"Updated shot {index + 1} {edge} boundary to frame {boundary} ({format_timecode(seconds)})")
     return {"manifest": rel(manifest), "time": format_timecode(seconds), "frame": str(boundary)}
 
+@manifest_edit
 def update_shot_fade(manifest_text: str, index: int, enabled: bool, crossfade_seconds: str) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
