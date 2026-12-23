@@ -137,6 +137,7 @@ class ChosenOnceTests(unittest.TestCase):
             mock.patch.object(app, "SETTINGS_FILE", self.folder / "settings.json"),
             mock.patch.object(film_list, "FILE", self.folder / "films.json"),
             mock.patch.object(app, "local_tool", return_value="ffmpeg"),
+            mock.patch.object(app, "manifest_for_outpainted", return_value=str(self.folder / "no_shots.csv")),
             mock.patch.object(source_frames, "_look", return_value="whole@tff@25"),
             mock.patch.dict(source_frames.FOUND, clear=True),
         ):
