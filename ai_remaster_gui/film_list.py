@@ -263,7 +263,7 @@ def _run(app: Any, data: dict[str, Any]) -> None:
     with app.lock:
         if app.queue_running or (app.process and app.process.poll() is None):
             raise ValueError("Something is already running.")
-        app.queue_running, app.queue_stop = True, False
+        app.queue_running, app.queue_stop = True, ""
         app.film_run = {"position": 0, "total": len(order), "goal": data["goal"]}
 
     def work() -> None:
@@ -286,7 +286,7 @@ def _run(app: Any, data: dict[str, Any]) -> None:
                     _note(film_id, problem)
         finally:
             app.film_run = {}
-            app.queue_running = app.queue_stop = False
+            app.queue_running, app.queue_stop = False, ""
 
     threading.Thread(target=work, daemon=True).start()
 

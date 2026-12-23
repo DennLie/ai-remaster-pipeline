@@ -17,6 +17,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from .config import ROOT, SCRIPTS
 from .paths import resolve
@@ -58,10 +59,16 @@ def compute_stamp(command: list[str], outputs: list[str], label: str, ignored_co
     `ignored_columns` are shot-list columns the phase never reads (see stage_ignored_columns).
     """
     excluded = {_identity(resolve(path)) for path in outputs if path}
-    files: dict[str, list[int]] = {}
+    files: dict[str, Any] = {}
+    film_id, color_bible, masks = (_option(command, name) for name in ("--film-id", "--color-bible-db", "--masks-dir"))
+    if film_id and color_bible and (decisions := _colour_decisions(resolve(color_bible), film_id)):
+        files["color bible"] = decisions
+    if masks:
+        prefixes = (f"{film_id}_", "shot_") if film_id else ("shot_",)
+        files["masks"] = {path.name: _stat(path) for path in sorted(resolve(masks).glob("*.npz")) if path.name.startswith(prefixes)}
     for arg in command:
         path = _input_file(arg)
-        if path is None or _identity(path) in excluded:
+        if path is None or _identity(path) in excluded or arg == color_bible:
             continue
         files[_identity(path)] = _csv_content(path, ignored_columns) if path.suffix.lower() == ".csv" else _stat(path)
         if path.suffix.lower() in SCANNED_SUFFIXES:
@@ -70,6 +77,34 @@ def compute_stamp(command: list[str], outputs: list[str], label: str, ignored_co
                     files[_identity(ref)] = _stat(ref)
     payload = json.dumps({"command": label, "files": files}, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _option(command: list[str], name: str) -> str:
+    return command[command.index(name) + 1] if name in command[:-1] else ""
+
+
+def without_film(command: list[str]) -> list[str]:
+    """The film joins the Color Bible when ARP first looks for objects. Its name alone changes no picture;
+    what is decided for it counts on its own, in _colour_decisions."""
+    if "--film-id" not in command:
+        return command
+    index = command.index("--film-id")
+    return command[:index] + command[index + 2:]
+
+
+def _colour_decisions(database: Path, film_id: str) -> Any:
+    """What the Color Bible decided for this film. The database also changes with every other film,
+    with proposals nobody has accepted yet and with each colour check, and none of that is an input."""
+    if not database.is_file():
+        return None
+    from .color_bible_service import ColorBibleService
+
+    try:
+        with ColorBibleService(db_path=database) as service:
+            decided = service.repo.list_assignments(film_id, approval_status="approved") or service.repo.list_approved_references(film_id)
+            return service.get_snapshot_hash(film_id) if decided else None
+    except Exception:  # a database that cannot be read stays an input by its size and time
+        return _stat(database)
 
 
 def stage_ignored_columns(stage_key: str) -> frozenset[str]:

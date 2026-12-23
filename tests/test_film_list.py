@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import copy
+import shutil
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from ai_remaster_gui import film_list, server
+from ai_remaster_gui import disk_space, film_list, server
 
 
 class FilmListTests(unittest.TestCase):
@@ -82,7 +84,7 @@ class FilmListTests(unittest.TestCase):
         self.app.select_source_paths([str(self.film("a/scene.mkv"))])
         with self.assertRaisesRegex(ValueError, "stores results under that name"):
             self.app.select_source_paths([str(self.film("b/scene.mp4"))])
-        self.assertTrue(self.app.settings["global"]["source"].endswith("a/scene.mkv"))
+        self.assertEqual(Path(self.app.settings["global"]["source"]), self.folder / "a/scene.mkv")
         (self.folder / "a/scene.mkv").unlink()
         self.app.select_source_paths([str(self.folder / "b/scene.mp4")])
         self.assertEqual([row["missing"] for row in self.rows()], [True, False])
@@ -154,9 +156,33 @@ class FilmListTests(unittest.TestCase):
             with mock.patch.object(server, "installed_tracker", return_value=None):
                 self.assertIn("SAM 2.1 is not installed", self.app._run_all_worker())
             with mock.patch.object(server, "installed_tracker", return_value=object()):
-                self.app.queue_stop = False
+                self.app.queue_stop = ""
                 self.assertEqual(self.app._run_all_worker(), "")
         masks.assert_called_once()
+
+    def test_a_mishap_after_a_step_does_not_leave_it_running(self) -> None:
+        with mock.patch.object(self.app, "_record_stage_compliance", side_effect=OSError("disk gone")):
+            self.assertEqual(self.app.run_and_wait("Something", "-c", "pass"), "")
+        self.assertEqual((self.app.running_stage, self.app.running_stage_key), ("", ""))
+        self.assertIn("disk gone", "\n".join(list(self.app.log)[-3:]))
+
+    def test_a_full_disk_stops_the_queue_and_says_so(self) -> None:
+        first, second = (stage for stage in server.STAGES if stage.key in {"references", "colour"})
+        usage = shutil.disk_usage(self.folder)._replace(free=int(0.5e9))
+        with mock.patch.object(disk_space.shutil, "disk_usage", return_value=usage):
+            self.assertIn("0.5 GB are left", self.app.run_stage("shots")[1])
+        with (
+            mock.patch.object(self.app, "active_stages", return_value=(first, second)),
+            mock.patch.object(self.app, "stage_is_current", return_value=False),
+            mock.patch.object(self.app, "run_stage", side_effect=lambda key: self.app.start_background_command(
+                key, [sys.executable, "-c", "import time; time.sleep(30)"])) as run,
+            mock.patch.object(self.app, "queue_running", True),
+            mock.patch.object(disk_space.shutil, "disk_usage", return_value=usage),
+        ):
+            reason = self.app._run_all_worker()
+        self.assertRegex(reason, "^Stopped. The disk is almost full: 0.5 GB")
+        run.assert_called_once_with("references")
+        self.app.queue_stop = ""
 
 
 if __name__ == "__main__":

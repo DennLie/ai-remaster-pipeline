@@ -92,6 +92,7 @@ EXPECTED_POST_ROUTES = {
     "/api/color-bible/select-film",
     "/api/color-bible/run-qc",
     "/api/colour-fix-marked",
+    "/api/reference-lead",
     "/api/free-vram",
     "/api/sam2-track-shot",
     "/api/track-shot",

@@ -164,7 +164,9 @@ def main(argv: list[str] | None = None) -> int:
             for shot, verdict in zip(shots, pool.map(partial(check, video=args.colorized_video, info=info), shots)):
                 verdicts.append(verdict)
                 reasons = " ".join(f"{item.text} (frame {shot['start'] + item.frame})" for item in verdict.findings)
-                print(f"Shot {shot['number'] + 1}/{len(shots)}: {verdict.status} {reasons}".rstrip(), flush=True)
+                print(f"Checked shot {len(verdicts)}/{len(shots)}", flush=True)
+                if reasons:
+                    print(f"Shot {shot['number'] + 1}, {verdict.status}: {reasons}", flush=True)
                 if args.record_db and service is not None and args.film_id:
                     _record(service, args.film_id, shot, verdict)
     finally:

@@ -29,6 +29,8 @@ async function api(path, opts = {}) {
   return await response.json();
 }
 
+let resultsWaiting = false;
+
 async function refresh(force = false) {
   if (quitting || tabLoading) return;
   refreshesInFlight += 1;
@@ -56,6 +58,8 @@ async function _refreshInner(force = false) {
   const nextState = await api(stateUrl());
   if(tab!==active || epoch!==tabEpoch || request<refreshApplied) return;
   refreshApplied=request;
+  // A page with videos is not rebuilt while someone watches them, but a finished run has new results to show.
+  if ((state?.running || state?.queue_running) && !nextState.running && !nextState.queue_running) resultsWaiting = true;
   state = nextState;
   const runStatus=document.getElementById('workbenchRunStatus');
   if(runStatus) {
@@ -147,7 +151,8 @@ async function _refreshInner(force = false) {
     return;
   }
 
-  if (!force && (editing || (shouldPreserveInteractiveDom(mediaActive) && !outpaintVisualChanged) || sig === lastRenderSignature)) {
+  const showResults = resultsWaiting && !editing && !videoIsPlaying();
+  if (!force && !showResults && (editing || (shouldPreserveInteractiveDom(mediaActive) && !outpaintVisualChanged) || sig === lastRenderSignature)) {
     if (active === 'global') updateOverviewDynamicStatus();
     updateOutpaintGuidePreviews();
     updateOutpaintRawPreviews();
@@ -159,6 +164,7 @@ async function _refreshInner(force = false) {
     return;
   }
 
+  resultsWaiting = false;
   drawTabs();
   draw(false);
   wireColourShotVideos();
@@ -346,6 +352,10 @@ function hasMediaOnPage() {
   return ['denoise', 'deflicker', 'enhancement', 'cleanup', 'stabilize', 'detail', 'outpaint', 'colour', 'recomp', 'audio', 'upscale', 'output'].includes(active)
     ? document.querySelectorAll('video').length > 0
     : false;
+}
+
+function videoIsPlaying() {
+  return [...document.querySelectorAll('video')].some(video => !video.paused && !video.ended);
 }
 
 function shouldPreserveInteractiveDom(mediaActive) {

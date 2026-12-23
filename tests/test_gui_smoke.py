@@ -123,6 +123,7 @@ class GuiSmokeTests(unittest.TestCase):
         # affected by whatever add_soundtrack happens to be in the loaded settings.
         app.APP.settings.setdefault("global", {})["add_soundtrack"] = "false"
         app.APP.quitting = False
+        app.APP.running_stage = app.APP.running_stage_key = ""
 
     def tearDown(self) -> None:
         app.APP.quitting = False

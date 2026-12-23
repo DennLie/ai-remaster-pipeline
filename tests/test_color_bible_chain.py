@@ -26,10 +26,12 @@ import qc_color_consistency  # noqa: E402
 
 from ai_remaster_gui import manifests, project_io, references, shot_masks, shot_numbering, state  # noqa: E402
 from ai_remaster_gui.color_bible_context import resolve_color_bible_context  # noqa: E402
+from ai_remaster_gui.color_bible_db import QCEvent  # noqa: E402
 from ai_remaster_gui.color_bible_service import ColorBibleService  # noqa: E402
 from ai_remaster_gui.color_bible_targets import resolve_shot_targets  # noqa: E402
 from ai_remaster_gui.http_handler import Handler  # noqa: E402
 from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive  # noqa: E402
+from ai_remaster_gui.stage_stamps import compute_stamp, without_film  # noqa: E402
 
 WIDTH, HEIGHT, SHOT = 64, 48, 6
 BOX = (slice(12, 36), slice(16, 48))
@@ -157,6 +159,29 @@ class ColouringTests(Film):
         _, frames = self.render(shots=2)
         self.assertLess(abs(self.redness(frames, 0)), 6)
         self.assertGreater(self.redness(frames, 1), 40)
+
+    def test_only_the_colours_and_masks_of_this_film_make_a_step_run_again(self) -> None:
+        command = [
+            "--manifest", str(self.manifest), "--film-id", "film", "--color-bible-db", str(self.db), "--masks-dir", str(self.masks),
+        ]
+
+        def stamp() -> str:
+            return compute_stamp(command, [str(self.dir / "out.mkv")], "label")
+
+        before = stamp()
+        self.assertEqual(before, compute_stamp([*command[:2], *command[4:]], [str(self.dir / "out.mkv")], "label"))
+        self.assertEqual(without_film(command), [*command[:2], *command[4:]])
+        self.service.create_film("other", "Other")
+        self.service.create_object("other", "other", "Coat")
+        self.service.record_qc_event(QCEvent(event_id="one", film_id="film", shot_id="film_1", qc_status="fail"))
+        archive(name="Coat").save_npz(self.masks / "other_1.masks.npz")
+        self.assertEqual(stamp(), before)
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
+        self.set_colour((190, 60, 60))
+        coloured = stamp()
+        self.assertNotEqual(coloured, before)
+        archive(name="Red Jacket").save_npz(self.masks / "film_1.masks.npz")
+        self.assertNotEqual(stamp(), coloured)
 
     def test_edits_made_during_the_quality_check_are_kept(self) -> None:
         self.render()

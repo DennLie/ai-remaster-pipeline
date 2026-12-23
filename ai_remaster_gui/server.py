@@ -80,6 +80,7 @@ from .denoise_review import readiness_snapshot
 from .denoise_diff_video import render_diff_preview as render_denoise_diff_preview
 from .frame_inspector import _metadata as denoise_frame_metadata
 from . import deflicker as deflicker_stage
+from . import disk_space
 from . import film_list
 from . import enhancement as enhancement_stage
 from . import stabilization as stabilization_stage
@@ -308,6 +309,7 @@ OUTPAINT_LORA_DESTINATION = f"models/loras/{DEFAULT_OUTPAINT_LORA}"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
+from reference_sets import reference_items  # noqa: E402
 import frame_masks  # noqa: E402
 import reference_luminance as reference_luma  # noqa: E402
 import chunk_plan  # noqa: E402
@@ -612,7 +614,7 @@ def remembered_project_path() -> Path | None:
 class PipelineApp:
     # A queue takes one film, or several films from the list, through their stages.
     queue_running = False
-    queue_stop = False
+    queue_stop = ""  # why the queue ends early
     film_run: dict[str, Any] = {}
 
     def __init__(self) -> None:
@@ -3828,7 +3830,7 @@ class PipelineApp:
         if not cmd:
             return ""
         return stage_stamps.compute_stamp(
-            cmd, outputs, redact_command_for_log(cmd), stage_stamps.stage_ignored_columns(stage_key),
+            cmd, outputs, redact_command_for_log(stage_stamps.without_film(cmd)), stage_stamps.stage_ignored_columns(stage_key),
         )
 
     def stage_is_current(self, stage_key: str, *, respect_run_flags: bool = True) -> bool:
@@ -4475,7 +4477,7 @@ class PipelineApp:
                 self.validate_dust_adoption()
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 return False, 'Calculate, inspect and adopt a matching Dust & Scratches repair first: ' + str(exc)
-        problem = stage_issue(self.settings, stage_key)
+        problem = stage_issue(self.settings, stage_key) or disk_space.shortage(disk_space.TO_START)
         if problem:
             return False, problem
         if stage_key == 'denoise' and not self.denoise_enabled():
@@ -5399,12 +5401,12 @@ class PipelineApp:
         with self.lock:
             if getattr(self, 'queue_running', False):
                 return False, 'Whole remaster queue is already running.'
-            self.queue_running, self.queue_stop = True, False
+            self.queue_running, self.queue_stop = True, ""
         def worker():
             try:
                 self._run_all_worker(keep_shots=keep_shots)
             finally:
-                self.queue_running = self.queue_stop = False
+                self.queue_running, self.queue_stop = False, ""
         threading.Thread(target=worker, daemon=True).start()
         return True, "Started whole remaster queue."
 
@@ -5420,6 +5422,8 @@ class PipelineApp:
 
     def wait_until_idle(self) -> bool:
         """Wait for the running command and for what ARP does with its results. True when it succeeded."""
+        if self.process is None:
+            return True
         while self.process and self.process.poll() is None:
             time.sleep(0.5)
         while self.running_stage or self.running_stage_key:
@@ -5432,7 +5436,7 @@ class PipelineApp:
         ok, message = self.start_background_command(label, [sys.executable, "-u", script, *arguments])
         if not ok:
             return message
-        return "" if self.wait_until_idle() else "Stopped." if self.queue_stop else f"{label} failed; the log says why."
+        return "" if self.wait_until_idle() else self.queue_stop or f"{label} failed; the log says why."
 
     def make_waiting_masks(self) -> str:
         """Colours chosen in the Color Bible need their masks before the film is colourised."""
@@ -5445,8 +5449,8 @@ class PipelineApp:
     def _run_all_worker(self, keep_shots: bool = False, until: str = "") -> str:
         """Run the stages in order. The answer is empty, or the reason why the queue ended early."""
         for stage in self.active_stages():
-            if getattr(self, "queue_stop", False):
-                return "Stopped."
+            if self.queue_stop:
+                return self.queue_stop
             problem = self._run_queued_stage(stage, keep_shots)
             if problem:
                 with self.lock:
@@ -5480,7 +5484,7 @@ class PipelineApp:
             return message
         if self.wait_until_idle():
             return ""
-        return "Stopped." if getattr(self, "queue_stop", False) else f"{stage.title} failed; the log says why."
+        return self.queue_stop or f"{stage.title} failed; the log says why."
 
     def ensure_pipeline_source(self) -> None:
         ensure_source_section_clip(self.settings, progress=self.console_progress)
@@ -5491,6 +5495,23 @@ class PipelineApp:
         launch_stamp: str = "",
         auto_free_vram_on_exit: bool = True,
     ) -> None:
+        """Follow the running command to its end. Whatever goes wrong here, the page must not say "running" for ever."""
+        try:
+            self._follow_process(stage_key, launch_stamp, auto_free_vram_on_exit)
+        except Exception as exc:
+            with self.lock:
+                self.log.append(f"ARP could not finish its own work after this step: {exc}")
+                self._forget_running_stage()
+
+    def _forget_running_stage(self) -> None:
+        release_keep_awake()
+        self.running_stage = ""
+        self.running_stage_key = ""
+        self.running_reference_manifest = ""
+        self.running_reference_index = None
+        self.run_started_at = 0.0
+
+    def _follow_process(self, stage_key: str, launch_stamp: str, auto_free_vram_on_exit: bool) -> None:
         assert self.process and self.process.stdout
         stop_progress, reporter = self._start_console_progress_reporter()
         try:
@@ -5527,12 +5548,7 @@ class PipelineApp:
             self.log.append(f"Process finished with exit code {code}.")
             if freed_message:
                 self.log.append(freed_message)
-            release_keep_awake()
-            self.running_stage = ""
-            self.running_stage_key = ""
-            self.running_reference_manifest = ""
-            self.running_reference_index = None
-            self.run_started_at = 0.0
+            self._forget_running_stage()
             if code == 0 and stage_key != "upscale_preview":
                 stage_cfg = self.settings.get(stage_key, {})
                 if not is_true(stage_cfg, "dry_run") and is_true(stage_cfg, "force"):
@@ -5599,6 +5615,18 @@ class PipelineApp:
         cmd.extend(["--color-bible-db", cb_ctx["db_raw"]])
         return self.start_background_command("Colour check", cmd, stage_key="")
 
+    def lead_other_stills(self, manifest: str, index: int, reference_index: int) -> tuple[bool, str]:
+        """Every other still that shows the same place or person takes over the colours of this one."""
+        rows = read_manifest(resolve(manifest))
+        items = reference_items(rows[index]) if 0 <= index < len(rows) else []
+        still = items[reference_index].get("color_reference", "") if 0 <= reference_index < len(items) else ""
+        if not still or not resolve(still).is_file():
+            return False, "This still has no colours yet."
+        return self.start_background_command(
+            "Matching the other stills",
+            [sys.executable, "-u", str(SCRIPTS / "match_stills.py"), "--manifest", manifest, "--leader", still],
+        )
+
     def fix_marked_shots(self) -> tuple[bool, str]:
         """Give every shot that the colour check marked another still where it went wrong, then colour it again."""
         manifest = str(self.settings.get("colour", {}).get("manifest") or "").strip()
@@ -5617,7 +5645,7 @@ class PipelineApp:
         with self.lock:
             if self.queue_running or self.running_stage or self.running_stage_key:
                 return False, "Another step is still running."
-            self.queue_running, self.queue_stop = True, False
+            self.queue_running, self.queue_stop = True, ""
 
         def worker() -> None:
             try:
@@ -5632,7 +5660,7 @@ class PipelineApp:
             except Exception as exc:
                 self.log.append(f"The marked shots are not finished: {exc}")
             finally:
-                self.queue_running = self.queue_stop = False
+                self.queue_running, self.queue_stop = False, ""
 
         threading.Thread(target=worker, daemon=True).start()
         return True, f"Adding {len(places)} coloured still(s), then the shots are coloured again."
@@ -5698,6 +5726,10 @@ class PipelineApp:
     def _report_console_progress(self, stop: threading.Event) -> None:
         """Keep one useful status line moving while a child process is otherwise quiet."""
         while not stop.wait(1.0):
+            if shortage := disk_space.shortage(disk_space.TO_CONTINUE):
+                self.log.append(f"Stopped. {shortage}")
+                self.stop(f"Stopped. {shortage}")
+                return
             progress = self.estimate_running_progress()
             if progress:
                 self.console_progress(progress.get("percent", 0), progress.get("label", "Running"))
@@ -5715,8 +5747,8 @@ class PipelineApp:
         if finish:
             finish()
 
-    def stop(self) -> None:
-        self.queue_stop = self.queue_running  # also between two stages, when no process is running
+    def stop(self, reason: str = "Stopped.") -> None:
+        self.queue_stop = reason if self.queue_running else ""  # also between two stages, when no process is running
         with self.lock:
             if self.process and self.process.poll() is None:
                 command = getattr(self.process, 'args', [])

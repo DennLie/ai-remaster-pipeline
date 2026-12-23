@@ -1368,6 +1368,11 @@ class Handler(BaseHTTPRequestHandler):
                 colorized_video=str(data.get("colorized_video") or ""),
             )
             self.send_json({"ok": ok, "message": msg, **({"error": msg} if not ok else {})})
+        elif parsed.path == "/api/reference-lead":
+            ok, msg = state.APP.lead_other_stills(
+                str(data.get("manifest", "")), int(data.get("index", 0)), int(data.get("reference_index", 0)),
+            )
+            self.send_json({"ok": ok, "message": msg, **({"error": msg} if not ok else {})})
         elif parsed.path == "/api/colour-fix-marked":
             ok, msg = state.APP.fix_marked_shots()
             self.send_json({"ok": ok, "message": msg, **({"error": msg} if not ok else {})})

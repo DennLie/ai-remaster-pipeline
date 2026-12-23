@@ -1266,6 +1266,7 @@ function referenceAnchorCard(manifest, row, idx, item) {
         <button type="button" onclick="useReferenceAnchorFrame('${esc(manifest)}',${idx},${referenceIndex},document.getElementById('${slider}').value,${fps})">Use Frame</button>
         <button type="button" onclick="chooseCustomReference('${esc(manifest)}',${idx},${referenceIndex})">Use Custom Image</button>
         <button type="button" onclick="regenerateReference('${esc(manifest)}',${idx},${referenceIndex})" ${state.running ? 'disabled' : ''}>${regenerating ? 'Generating...' : 'Generate Reference'}</button>
+        ${colorReady ? `<button type="button" title="Every other still that shows the same place or person takes over these colours. Revert in the editor of a still takes it back." onclick="leadOtherStills('${esc(manifest)}',${idx},${referenceIndex})" ${state.running ? 'disabled' : ''}>Use these colours in matching shots</button>` : ''}
         ${colorReady ? `<button type="button" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">Delete Colour</button>` : ''}
         ${referenceIndex > 0 ? `<button type="button" class="danger" onclick="removeAdditionalReference('${esc(manifest)}',${idx},${referenceIndex})">Remove Reference</button>` : ''}
       </div>

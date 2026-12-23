@@ -2469,6 +2469,12 @@ async function runColorQc() {
   }
 }
 
+async function leadOtherStills(manifest, index, referenceIndex) {
+  const res = await postJson('/api/reference-lead', { manifest, index, reference_index: referenceIndex });
+  if (!res.ok) return alert(res.error || 'Could not start.');
+  refresh();
+}
+
 async function fixMarkedShots() {
   const res = await postJson('/api/colour-fix-marked', {});
   if (!res.ok) return alert(res.error || 'Could not start.');

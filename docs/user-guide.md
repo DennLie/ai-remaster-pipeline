@@ -143,30 +143,38 @@ The chosen profile is passed directly into local and RunPod producers, including
 
 ## Basic Workflow
 
-1. Open the Overview tab.
-2. Choose your source material with Browse. Select one video, or select a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TIFF, or WebP). Set **Image sequence FPS** before browsing, or change it afterward to rebuild the sequence timing. Image sequences are sorted naturally by filename, converted to a 10-bit lossless FFV1 working master, and given a browser-playable preview automatically.
-3. Check the preview frames, duration, resolution, frame rate, codecs, and color/monochrome guess.
-4. Enable Clean Up when the source needs archive restoration, and Stabilize when it has gate weave, jitter, or unwanted frame rotation; both default off. Inside Clean Up, select any combination of AI DeScratch, DeVignette, and Dearchive. Leave Colorize enabled for black-and-white sources, or turn it off if you only want cleanup/stabilization/outpainting.
-5. Click Run Whole Remaster for a first pass.
-6. Use the stage tabs to inspect or rerun individual phases.
+The line **Next** at the top of every page says what to do now, and its button does it. Following it is enough for a black-and-white film:
 
-Every stage writes predictable intermediate files under `intermediate/`, manifests under `manifests/`, and final renders under `output/reassembled/`.
+1. **Choose…** a film, a clip or a single scene. On Overview you can also mark the start and end of the part you want; only that part is processed.
+2. **Prepare the film** finds the shots, makes a coloured still for each and looks for objects that need one colour throughout.
+3. **Open Color Bible** and decide which colour each object has. You can skip this with **Finish without it**.
+4. **Finish the film** makes the masks, carries the colours through the film, checks them, and puts picture, colour and sound together.
+5. **Show the result.**
 
-**Run Whole Remaster is resumable.** It walks the enabled phases in order. Each producer compares a saved signature containing its effective settings and input fingerprints, reuses matching outputs, and regenerates work whose settings, source files, masks, prompts, guides, or upstream outputs changed. Per-chunk phases retain matching chunks. A phase with **Force** enabled deliberately bypasses reuse and runs again.
+**Run only this step** does one stage at a time instead. On Overview you choose which stages a film needs: turn on Clean Up when the source needs archive restoration and Stabilize when it has gate weave or jitter. Both are off by default. Turn Colorize off if you only want to restore the film.
+
+A source is one video, or a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TIFF or WebP). Set **Image sequence FPS** before choosing the images, or change it afterwards. Image sequences are sorted by filename, converted to a 10-bit lossless FFV1 working master and given a preview automatically.
+
+Working files go to `intermediate/`, shot lists to `manifests/` and finished films to `output/reassembled/`.
+
+**Stopping and continuing.** You can stop at any time and start again later. Every stage remembers the settings and inputs it was made with, keeps what still fits and makes the rest again. **Force** on a stage makes everything of it again.
+
+**Disk space.** ARP does not start a stage with less than 5 GB free, and stops a running one below 1 GB, before files are damaged. What was finished stays.
 
 **Pipeline order:** Overview arrows and tab handles can now move all fourteen phases, including Outpainting, Shots, References, Colorization, Recomposition, Audio and Upscaling. The first complete reorder starts from your existing ordering and saves it per project. Shots/References/Recomposition have individual tab handles even though Overview groups some workflow choices. Missing predecessors or unmatched video/artifact bindings block processing rather than substituting old results or silently sorting phases back. Existing files are retained on reorder; explicit later rendering follows the backend's normal regeneration policy. See [pipeline order](video-pipeline-order.md) for valid examples, migration and validation limits.
 
 ### Commercial route
 
-The **Commercial model guard** on Overview is on by default. It refuses to start a stage whose model is not cleared. These choices pass it:
+The **Commercial model guard** is on by default. It refuses to start a stage whose model is not cleared. The presets of a new film pass it. If you selected something else, the **Next** line says so and **Use permitted methods** switches back. These choices pass:
 
 | Stage | Choose | Notes |
 |---|---|---|
 | Clean Up | DeVignette | AI DeScratch is non-commercial. Dearchive is an LTX model, see below. |
 | Stabilization, Shot Detection, Recomposition | any setting | No AI model involved. |
 | Outpainting | LTX, after the confirmations below | Blocked until then. Wan VACE and MiniMax H3 stay blocked. |
-| Reference Generation | **Method: DDColor** | The preset method, Qwen 2511, is blocked until you tick **Qwen Image Edit 2511 audited** in Settings. |
-| Colorization | **Method: OSI Masked LAB** (preset) | Segmenter **SAM 2.1** (preset) is cleared. |
+| Reference Generation | **Method: DDColor** (preset) | Qwen 2511 is blocked until you tick **Qwen Image Edit 2511 audited** in Settings. |
+| Color Bible | Florence-2 and SAM 2.1 (preset) | Both are optional; without them you paint objects by hand. |
+| Colorization | **Method: OSI Masked LAB** (preset) | |
 | Upscaling | FlashVSR or SeedVR2 | Only the model files listed in the audit. |
 
 **LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings: **Company revenue < $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. The LTX licence also requires output to be labelled as machine generated.
@@ -177,7 +185,9 @@ The guard checks which model is selected, not the content of the file on disk, a
 
 ### Overview
 
-Choose the source video, see useful media info, and run the whole pipeline.
+Choose the source, see its media info, mark the part you want and choose the stages.
+
+**Films and scenes.** ARP can hold several films, clips and scenes at once. **Add films or clips…** adds files, **Add another scene of this film** adds a second part of the open one. Click a name to open it; each keeps its own settings and shot list. Tick the ones you want, then use **Prepare selected**, decide on the colours of each film, and use **Finish selected**. A film that fails does not stop the others. **Remove** takes a film out of the list and deletes no file. Results are stored under the name of the film file, so two different films must not have the same file name.
 
 ![Overview tab](../assets/screenshots/walkthrough/arp-walkthrough-overview.jpg)
 
@@ -354,22 +364,28 @@ Pick the primary reference frame inside each shot, regenerate individual Qwen/Op
 
 **Method** offers **Qwen 2511 (local)**, **Qwen-Image-2.1 (local, non-commercial)** and **OpenAI API (cloud)**. With OpenAI, **Also send N previous images as references** (N defaults to 3, up to 9) sends the nearest colour references already made, earlier shots first, with each still so the palette stays consistent from shot to shot. Qwen 2511 is always shown the shot's own colour references for its other frames (at most two), so a new reference frame keeps the same colours; **Also send N nearby shots' references** fills any free slot. The references go in vision-only, with each one's colours described in words by Qwen3-VL: given them as plain images, 2511 copies the reference instead of colouring the frame. Every reference has its own prompt and seed. Qwen-Image-2.1 has its own two options, both on by default. **Describe each still** has Qwen3-VL (2.1's own text encoder) write two or three sentences about each still (who is in frame, their poses, the framing, the background) into the prompt, which takes about 4 s per still. **Also send N previous images as references** (default 2, at most 2) then sends the nearest colour references at 448 px. References only go with descriptions: in testing, 2.1 given references without a description of its own frame reproduced the earlier shots (people, framing) instead of colouring the still, while described stills with two 448 px references kept all eleven test shots. Each still made with references is also checked against its grey source, and one whose composition has changed is coloured again without references. Qwen-Image-2.1 runs the same 6-step turbo distill, colourises on a canvas of up to 2048×2048, returns the reference at the still's own size, and runs locally only. It is licensed for research and evaluation only (Qwen Research License), so the tab shows a warning when it is selected; do not use it for a remaster you sell or monetise unless you have a commercial licence from Alibaba. Its weights (about 17 GB) download on first use.
 
+**The same place keeps its colours.** An image model colours every still on its own, so a tree can be green in one still and orange in the next. If one still has the right colours, press **Use these colours in matching shots** on it: every other still that shows the same place or person takes them over, and stills of other places stay as they are. Only colours change, not brightness. The changed stills carry the mark **Edited**; click one and press **Revert** to get it back as it was. This works for corrected and custom images too.
+
 ![Reference Generation tab](../assets/screenshots/walkthrough/arp-walkthrough-reference-generation.jpg)
 
 ### Color Bible
 
-DDColor colours each still on its own, so the same jacket can come out grey in one shot and brown in the next. The Color Bible stores one colour per character, prop or location and pulls the object towards it in every assigned shot.
+An image model can make the same jacket grey in one shot and brown in the next. In the Color Bible you decide once which colour it has, and it gets that colour in every shot. ARP looks for the objects, you decide; nothing is coloured before that.
 
-1. On **Color Bible**, create the character, object or location.
-2. Register an approved colour still for it, with a mask that covers only that object. The mask must show the same picture as the still; another resolution is fine. A missing, empty or differently shaped mask is refused.
-3. Assign the shot ranges in which it appears.
-4. On **Colorization**, use **OSI Masked LAB** and create the shot masks. Without a mask for the object in a shot, its colour is not corrected there.
+1. **Find objects.** ARP looks through the stills for what is in **Look for** (clothes, vehicles and so on; add words separated by commas) and recognises the same object in other shots. This needs Florence-2, which you install once in Settings. Without it, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
+2. **Decide on colours.** Each card shows one object, the shots it is in and the colours the stills gave it. Name it, pick the right colour, untick shots where it is something else, then press **Use in … shots**. **Not useful** puts it aside. Give the same name twice to join two cards into one entry.
+3. **Make masks.** A mask tells ARP where the object is in every frame. SAM 2.1 follows it if installed; otherwise ARP follows the motion of the picture, which suits calm shots.
+4. **Colourise.** Only the shots concerned are coloured again.
 
-**Anchor chroma strength** sets how far the colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely. In a one-minute test with hand-made masks, the colour difference of a jacket between two shots fell from 9.7 to 2.6 at 0.75 and to 0.5 at 1. Masks from SAM 2.1 have not been measured yet.
+Look through the cards yourself: recognition misses objects, especially people who are small or in a crowd. A colour you choose here is a decision, not a historical fact.
+
+**All entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely.
 
 ### Colorization
 
 **OSI Masked LAB** is the preset and the only method the commercial guard allows without further confirmations. It carries the colours of the reference stills through the shot along the motion and leaves the brightness of the source unchanged. Colour gets less reliable the further a frame is from its reference, so add references where a pan or movement brings in new content.
+
+**Check the colours** compares the coloured film with its stills and marks every shot **Colours fine**, **Worth a look** or **Colours wrong**, with the reason and the frame. It runs by itself after colouring. **Fix marked shots** adds a coloured still where each marked shot goes wrong and colours only these shots again. The check finds grey areas and colours that no still has; whether a colour is beautiful or historically right is for you to judge.
 
 Review each shot's colour references alongside the corresponding colourized video segment. **LTX Colorizer** (LTX 2.3 Colorization IC-LoRA, Q4_K_M GGUF, fits 24 GB) uses every reference of a shot as a guide frame, plus optical-flow-warped colour-only guides every 32 frames so colour does not fade between references. Unlike the Lab-based models it can change a shade as well as a hue, so a near-white object can become dark red. Each shot can be rendered as one chunk (**LTX max chunk length**, default 15 s), and LoRA strength can be set per shot and guide strength per reference; only shots whose settings changed are rendered again. **CMNET2** preloads every reference frame for a shot into permanent memory and is the local multi-reference option. **OpenAI Cloud** also receives every reference. ColorMNet and Deep Exemplar deliberately use Reference 1 only.
 

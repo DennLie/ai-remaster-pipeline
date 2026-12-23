@@ -29,10 +29,12 @@ confirmation, then sets up `tools\dart` with its own Python 3.12 environment.
 Downloads may total several GB. Install later with `install_windows.bat -DartOnly`.
 See [DART setup and restrictions](docs/user-guide.md#dust--scratches-experimental).
 
-1. **Overview:** browse to a video or numbered image sequence and tick the stages you want.
-2. Click **Run Whole Remaster**.
-3. Review each stage's tab: fix shot boundaries, pick and regenerate colour references, then rerun just that stage.
-4. Watch the result on **Output**. Finished renders are in `output/reassembled/`.
+The line **Next** at the top of every page says what to do now, and its button does it:
+
+1. Choose a film, a clip or one scene. Several can stand side by side on **Overview**.
+2. **Prepare the film** finds the shots, colours one still for each and looks for objects that return.
+3. Decide on their colours in the **Color Bible**, or skip it. Correct a still on **Reference Generation** where you like.
+4. **Finish the film** colours it, checks the colours and puts everything together. Finished films are in `output/reassembled/`.
 
 ## Cheat-sheet
 
@@ -49,7 +51,8 @@ See [DART setup and restrictions](docs/user-guide.md#dust--scratches-experimenta
 | Upscaling | Upscales to delivery resolution | FlashVSR, SeedVR2, LTX 2.5 Pixel Spatial, LTX 2.5 CQ Enhancer | Preview faces first. Per-shot AI strength blends with Lanczos. |
 
 - **Compute:** any stage can run on a **RunPod** cloud worker instead of the local GPU (API key in Settings).
-- **Color Bible:** fixes the colours of characters, props and locations so they match across shots.
+- **Color Bible:** finds objects that return in the film. You decide on their colour once, and every shot gets it.
+- **Colour check:** marks the shots whose colours do not match their stills, and repairs them on request.
 - **Licences:** the **Commercial model guard** is on by default and blocks every model that is not cleared for commercial use. See [the commercial route](docs/user-guide.md#commercial-route).
 
 ## Why it works this way
