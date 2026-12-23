@@ -930,7 +930,7 @@ class GuiSmokeTests(unittest.TestCase):
         # display dimensions are integral; the displayed geometry remains equal.
         sar_num, sar_den = (int(part) for part in output_sar.split("/", 1))
         self.assertAlmostEqual((result["width"] * sar_num / sar_den) / result["height"], (86 * 1280 / 1281) / 48, places=2)
-        self.assertEqual(audio_streams, [{"channels": 2, "channel_layout": "stereo"}])
+        self.assertEqual(audio_streams, [{"channels": 1, "channel_layout": "mono"}])
 
     def test_cleanup_finalize_keeps_model_resolution_and_handles_no_audio_packets(self) -> None:
         ffmpeg = common.find_ffmpeg()
@@ -5460,16 +5460,17 @@ class GuiSmokeTests(unittest.TestCase):
             folder = Path(tmp_text)
             source = folder / "raw.mp4"
             target = folder / "final.mp4"
-            source.write_bytes(b"placeholder")
 
             with (
                 mock.patch.object(upscale_video.subprocess, "run") as run,
                 mock.patch.object(upscale_video, "replace_with_retry"),
+                mock.patch.object(upscale_video, "missing_frames", return_value=2),
+                mock.patch.object(upscale_video, "require_frames"),
             ):
-                upscale_video.normalize_chunk("ffmpeg", source, target, 1920, 1080, 4, 23.97602398, True)
+                upscale_video.normalize_chunk("ffmpeg", source, target, 1920, 1080, 4, 96, 23.97602398)
 
         command = run.call_args.args[0]
-        self.assertEqual(command[command.index("-vf") + 1], "trim=start_frame=4,setpts=N/(23.97602398*TB),fps=23.97602398,scale=1920:1080:flags=lanczos,setsar=1")
+        self.assertEqual(command[command.index("-vf") + 1], "trim=start_frame=4:end_frame=100,setpts=N/(23.97602398*TB),tpad=stop_mode=clone:stop=2,fps=23.97602398,scale=1920:1080:flags=lanczos,setsar=1")
         self.assertIn("-fps_mode", command)
 
     def test_upscale_mux_audio_uses_distinct_partial_output(self) -> None:
@@ -5482,6 +5483,7 @@ class GuiSmokeTests(unittest.TestCase):
             with (
                 mock.patch.object(upscale_video.subprocess, "run") as run,
                 mock.patch.object(upscale_video, "replace_with_retry") as replace,
+                mock.patch.object(upscale_video, "video_info", return_value={"frames": 60, "fps": 24.0}),
             ):
                 upscale_video.mux_audio("ffmpeg", video_source, audio_source, output)
 
@@ -5768,7 +5770,7 @@ class GuiSmokeTests(unittest.TestCase):
             folder = Path(tmp_text)
             previous_raw = folder / "raw_0000.mp4"
             previous_raw.write_bytes(b"regenerated chunk")
-            target = folder / "guide_prev_raw_0000.png"
+            target = folder / "guide_prev_raw_0000_00041.png"
             next_chunk = folder / "raw_0001.mp4"
             next_chunk.write_bytes(b"cached next chunk")
             original = np.full((3, 4, 3), 42, dtype=np.uint8)
@@ -5779,7 +5781,7 @@ class GuiSmokeTests(unittest.TestCase):
             before = common.file_fingerprint(target)
             common.write_signature(next_chunk, {"guide_fingerprint": before})
             with mock.patch("cv2.VideoCapture", return_value=FakeCapture(original)):
-                extracted = outpaint_video.extract_last_frame_as_guide(previous_raw, folder)
+                extracted = outpaint_video.extract_start_guide(previous_raw, folder, 41)
             after = common.file_fingerprint(extracted)
 
             self.assertEqual(after, before)
@@ -5789,7 +5791,7 @@ class GuiSmokeTests(unittest.TestCase):
             changed[0, 0, 0] += 1
             os.utime(previous_raw, ns=(3_000_000_000, 3_000_000_000))
             with mock.patch("cv2.VideoCapture", return_value=FakeCapture(changed)):
-                outpaint_video.extract_last_frame_as_guide(previous_raw, folder)
+                outpaint_video.extract_start_guide(previous_raw, folder, 41)
 
             changed_fingerprint = common.file_fingerprint(target)
             self.assertNotEqual(changed_fingerprint["sha256"], before["sha256"])

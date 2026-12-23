@@ -29,7 +29,7 @@ def options(values: dict) -> dict:
         window = int(values.get("window", 5))
         if str(values.get("window", 5)) != str(window) or window not in (3, 5, 7, 9):
             raise ValueError("FFmpeg window must be 3, 5, 7 or 9 frames.")
-        result["window"] = window
+        result.update(window=window, per_shot=True)     # tells these renders from older ones that ran across cuts
     return result
 
 

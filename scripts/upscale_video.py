@@ -47,7 +47,7 @@ DEFAULT_LTX25_NEGATIVE_PROMPT = (
     "changed objects, altered composition, duplicate limbs, temporal inconsistency, flicker, invented "
     "text, compression artifacts, film damage, dust, scratches"
 )
-from stream_copy import copy_head, copy_join, count_video_packets, require_frames
+from stream_copy import copy_head, copy_join, count_video_packets, missing_frames, picture_seconds, require_frames
 from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, migrate_profile_name
 
 UPSCALE_METHODS = {"flashvsr", "seedvr2", "ltx25", "ltx25cq"}
@@ -165,7 +165,7 @@ def compatible_upscale_chunk_signature(stored: dict[str, Any], expected: dict[st
     return stored_without_path == expected_without_path
 
 
-def resumable_upscale_chunk(path: Path, expected_signature: dict[str, Any], width: int, height: int) -> bool:
+def resumable_upscale_chunk(path: Path, expected_signature: dict[str, Any], width: int, height: int, frames: int) -> bool:
     from common import signature_path
 
     if not path.exists() or not signature_path(path).exists():
@@ -178,14 +178,16 @@ def resumable_upscale_chunk(path: Path, expected_signature: dict[str, Any], widt
         return False
     if not compatible_upscale_chunk_signature(stored, expected_signature):
         return False
-    return resumable_output(path, stored, width=width, height=height)
+    return resumable_output(path, stored, width=width, height=height) and video_info(path)["frames"] == frames
 
 
-def find_reusable_upscale_chunk(chunk_dir: Path, chunk_name: str, chunk_sig: dict[str, Any], output_width: int, output_height: int) -> Path | None:
+def find_reusable_upscale_chunk(
+    chunk_dir: Path, chunk_name: str, chunk_sig: dict[str, Any], output_width: int, output_height: int, frames: int
+) -> Path | None:
     for candidate in (ROOT / ".cache" / "upscale_chunks").glob(f"*/{chunk_name}"):
         if candidate.parent == chunk_dir:
             continue
-        if resumable_upscale_chunk(candidate, chunk_sig, output_width, output_height):
+        if resumable_upscale_chunk(candidate, chunk_sig, output_width, output_height, frames):
             return candidate
     return None
 
@@ -565,7 +567,8 @@ def blend_upscale_delivery(
     )
     command = [
         ffmpeg, "-y", "-i", str(source), "-i", str(ai_upscale),
-        "-filter_complex", filters, "-map", "[vout]", "-map", "0:a?", "-shortest",
+        "-filter_complex", filters, "-map", "[vout]", "-map", "0:a?",
+        "-t", picture_seconds(video_info(ai_upscale)["frames"], fps),
         "-r", f"{fps:.8f}", "-fps_mode", "cfr", *delivery_codec_args(),
         *delivery_audio_args(ffmpeg, source), "-movflags", "+faststart", str(partial),
     ]
@@ -1707,11 +1710,13 @@ def cq_enhance(args: argparse.Namespace, source: Path, info: dict[str, Any], sou
                     ),
                 }
             try:
-                if not args.force and resumable_upscale_chunk(chunk_final, chunk_sig, width, height):
+                if not args.force and resumable_upscale_chunk(chunk_final, chunk_sig, width, height, end_frame - start_frame):
                     print(f"Reuse CQ enhanced chunk: {chunk_final}", flush=True)
                     rendered[index] = chunk_final
                     continue
-                reusable = None if args.force else find_reusable_upscale_chunk(chunk_dir, chunk_final.name, chunk_sig, width, height)
+                reusable = None if args.force else find_reusable_upscale_chunk(
+                    chunk_dir, chunk_final.name, chunk_sig, width, height, end_frame - start_frame
+                )
                 if reusable:
                     shutil.copy2(reusable, chunk_final)
                     shutil.copy2(reusable.with_suffix(reusable.suffix + ".sig.json"), chunk_final.with_suffix(chunk_final.suffix + ".sig.json"))
@@ -2066,7 +2071,7 @@ def prepare_ltx25_chunk(
     write_split_sidecar(target, source, source_fingerprint)
 
 
-def normalize_ltx25_chunk(
+def normalize_chunk(
     ffmpeg: str,
     source: Path,
     target: Path,
@@ -2079,9 +2084,10 @@ def normalize_ltx25_chunk(
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
     trim_end = trim_start + keep_frames
+    missing = missing_frames(ffmpeg, source, trim_end, f"Upscaled chunk {target.name}")
     vf = (
         f"trim=start_frame={trim_start}:end_frame={trim_end},setpts=N/({fps:.8f}*TB),"
-        f"fps={fps:.8f},scale={width}:{height}:flags=lanczos,setsar=1"
+        f"tpad=stop_mode=clone:stop={missing},fps={fps:.8f},scale={width}:{height}:flags=lanczos,setsar=1"
     )
     subprocess.run(
         [
@@ -2090,48 +2096,21 @@ def normalize_ltx25_chunk(
         ],
         check=True,
     )
-    replace_with_retry(partial, target, f"LTX 2.5 normalized chunk {target.name}")
-
-
-def normalize_chunk(ffmpeg: str, source: Path, target: Path, width: int, height: int, trim_start: int, fps: float, force: bool) -> None:
-    if target.exists() and not force:
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
-    filters = []
-    if trim_start > 0:
-        filters.append(f"trim=start_frame={trim_start}")
-    filters.append(f"setpts=N/({fps:.8f}*TB)")
-    filters.append(f"fps={fps:.8f}")
-    filters.append(f"scale={width}:{height}:flags=lanczos,setsar=1")
-    command = [
-        ffmpeg,
-        "-y",
-        "-i",
-        str(source),
-        "-vf",
-        ",".join(filters),
-        "-an",
-        "-r",
-        f"{fps:.8f}",
-        "-fps_mode",
-        "cfr",
-        *working_codec_args(),
-        *working_container_args(partial),
-        str(partial),
-    ]
-    subprocess.run(command, check=True)
+    require_frames(ffmpeg, partial, keep_frames, f"Upscaled chunk {target.name}")
     replace_with_retry(partial, target, f"Upscale normalized chunk {target.name}")
 
 
 def mux_audio(ffmpeg: str, video_source: Path, audio_source: Path, output: Path) -> None:
     partial = output.with_suffix(output.suffix + ".mux.partial" + output.suffix)
+    info = video_info(video_source)
     print("Muxing original audio into upscaled video", flush=True)
     command = [
         ffmpeg,
         "-y",
         "-i",
         str(video_source),
+        "-t",
+        picture_seconds(info["frames"], info["fps"]),
         "-i",
         str(audio_source),
         "-map",
@@ -2142,7 +2121,6 @@ def mux_audio(ffmpeg: str, video_source: Path, audio_source: Path, output: Path)
         "copy",
         "-c:a",
         "copy",
-        "-shortest",
         *working_container_args(partial),
         str(partial),
     ]
@@ -2150,7 +2128,7 @@ def mux_audio(ffmpeg: str, video_source: Path, audio_source: Path, output: Path)
     replace_with_retry(partial, output, "Upscaled output")
 
 
-def stitch_chunks(ffmpeg: str, chunks: list[Path], audio_source: Path, output: Path) -> None:
+def stitch_chunks(ffmpeg: str, chunks: list[Path], audio_source: Path, output: Path, frames: int) -> None:
     if not chunks:
         raise RuntimeError("No upscale chunks were produced.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -2161,13 +2139,12 @@ def stitch_chunks(ffmpeg: str, chunks: list[Path], audio_source: Path, output: P
         print(f"Stitching upscaled chunks: {len(chunks)} chunk(s)", flush=True)
         # The chunks are already in the working codec: join their packets, re-encoding only
         # if they cannot be joined as they are.
-        expected = sum(count_video_packets(ffmpeg, chunk) for chunk in chunks)
-        if not copy_join(ffmpeg, chunks, video_partial, expected, working_container_args(video_partial)):
+        if not copy_join(ffmpeg, chunks, video_partial, frames, working_container_args(video_partial)):
             subprocess.run([
                 ffmpeg, "-y", "-reinit_filter", "0", "-f", "concat", "-safe", "0", "-i", str(list_file),
                 "-an", *working_codec_args(), *working_container_args(video_partial), str(video_partial),
             ], check=True)
-            require_frames(ffmpeg, video_partial, expected, "The joined upscale")
+            require_frames(ffmpeg, video_partial, frames, "The joined upscale")
     mux_audio(ffmpeg, video_partial, audio_source, output)
     video_partial.unlink(missing_ok=True)
 
@@ -2205,10 +2182,12 @@ def chunked_standard_upscale_run(
         if not raw_partial.exists():
             raise RuntimeError(f"{label} finished but did not create expected output: {raw_partial}")
         raw_info = video_info(raw_partial)
-        if raw_info["width"] == output_width and raw_info["height"] == output_height:
+        frames = int(info["frames"])
+        size = (raw_info["width"], raw_info["height"])
+        if size == (output_width, output_height) and count_video_packets(ffmpeg, raw_partial) == frames:
             replace_with_retry(raw_partial, final_partial, "Upscaled preview")
         else:
-            scale_video(ffmpeg, raw_partial, final_partial, output_width, output_height)
+            normalize_chunk(ffmpeg, raw_partial, final_partial, output_width, output_height, 0, frames, fps)
             raw_partial.unlink(missing_ok=True)
         print(f"Wrote upscaled chunk: {final_partial}", flush=True)
         if output.exists():
@@ -2223,6 +2202,7 @@ def chunked_standard_upscale_run(
     normalized_chunks: list[Path] = []
     digits = max(4, int(math.log10(len(ranges))) + 1)
     for index, (start_frame, end_frame, trim_start) in enumerate(ranges):
+        keep_frames = end_frame - start_frame - trim_start
         chunk_input = chunk_dir / f"input_{index:0{digits}d}_{start_frame:06d}_{end_frame:06d}.mkv"
         chunk_raw = chunk_dir / f"raw_{index:0{digits}d}_{start_frame:06d}_{end_frame:06d}.mp4"
         chunk_final = chunk_dir / f"final_{index:0{digits}d}_{start_frame:06d}_{end_frame:06d}.mkv"
@@ -2230,11 +2210,11 @@ def chunked_standard_upscale_run(
         split_fingerprint = range_fingerprint(start_frame, end_frame) if range_fingerprint else source_fingerprint
         split_video_chunk(ffmpeg, source, chunk_input, start_frame, end_frame, fps, args.force, split_fingerprint)
         chunk_sig = signature(args, chunk_input, output_width, output_height)
-        if not args.force and resumable_upscale_chunk(chunk_final, chunk_sig, output_width, output_height):
+        if not args.force and resumable_upscale_chunk(chunk_final, chunk_sig, output_width, output_height, keep_frames):
             print(f"Reuse upscaled chunk: {chunk_final}", flush=True)
             normalized_chunks.append(chunk_final)
             continue
-        reusable = None if args.force else find_reusable_upscale_chunk(chunk_dir, chunk_final.name, chunk_sig, output_width, output_height)
+        reusable = None if args.force else find_reusable_upscale_chunk(chunk_dir, chunk_final.name, chunk_sig, output_width, output_height, keep_frames)
         if reusable:
             shutil.copy2(reusable, chunk_final)
             shutil.copy2(reusable.with_suffix(reusable.suffix + ".sig.json"), chunk_final.with_suffix(chunk_final.suffix + ".sig.json"))
@@ -2242,14 +2222,14 @@ def chunked_standard_upscale_run(
             normalized_chunks.append(chunk_final)
             continue
         runner(args, chunk_input, chunk_raw, output_width, output_height)
-        normalize_chunk(ffmpeg, chunk_raw, chunk_final, output_width, output_height, trim_start, fps, True)
+        normalize_chunk(ffmpeg, chunk_raw, chunk_final, output_width, output_height, trim_start, keep_frames, fps)
         write_signature(chunk_final, chunk_sig)
         print(f"Wrote upscaled chunk: {chunk_final}", flush=True)
         chunk_raw.unlink(missing_ok=True)
         normalized_chunks.append(chunk_final)
     if output.exists():
         output.unlink()
-    stitch_chunks(ffmpeg, normalized_chunks, audio_source, output)
+    stitch_chunks(ffmpeg, normalized_chunks, audio_source, output, int(info["frames"]))
 
 
 def chunked_ltx25_run(
@@ -2302,13 +2282,13 @@ def chunked_ltx25_run(
         )
         chunk_sig = signature(args, chunk_input, output_width, output_height)
         if not args.force and resumable_upscale_chunk(
-            chunk_final, chunk_sig, generation_width, generation_height
+            chunk_final, chunk_sig, generation_width, generation_height, keep_frames
         ):
             print(f"Reuse LTX 2.5 upscaled chunk: {chunk_final}", flush=True)
             normalized_chunks.append(chunk_final)
             continue
         reusable = None if args.force else find_reusable_upscale_chunk(
-            chunk_dir, chunk_final.name, chunk_sig, generation_width, generation_height
+            chunk_dir, chunk_final.name, chunk_sig, generation_width, generation_height, keep_frames
         )
         if reusable:
             shutil.copy2(reusable, chunk_final)
@@ -2320,7 +2300,7 @@ def chunked_ltx25_run(
             normalized_chunks.append(chunk_final)
             continue
         ltx25_run(args, chunk_input, chunk_raw, generation_width, generation_height)
-        normalize_ltx25_chunk(
+        normalize_chunk(
             ffmpeg, chunk_raw, chunk_final, generation_width, generation_height,
             trim_start, keep_frames, fps,
         )
@@ -2330,7 +2310,7 @@ def chunked_ltx25_run(
         normalized_chunks.append(chunk_final)
     if output.exists():
         output.unlink()
-    stitch_chunks(ffmpeg, normalized_chunks, source, output)
+    stitch_chunks(ffmpeg, normalized_chunks, source, output, int(info["frames"]))
 
 
 def fit_dimensions(source_width: int, source_height: int, target_width: int, target_height: int) -> tuple[int, int]:
@@ -2341,21 +2321,6 @@ def fit_dimensions(source_width: int, source_height: int, target_width: int, tar
     if target_height <= 0:
         target_height = round(target_width * source_height / source_width)
     return max(2, target_width // 2 * 2), max(2, target_height // 2 * 2)
-
-
-def scale_video(ffmpeg: str, source: Path, output: Path, width: int, height: int) -> None:
-    command = [
-        ffmpeg,
-        "-y",
-        "-i",
-        str(source),
-        "-vf",
-        f"scale={width}:{height}:flags=lanczos,setsar=1",
-        *working_codec_args(),
-        *working_container_args(output),
-        str(output),
-    ]
-    subprocess.run(command, check=True)
 
 
 def pre_downscale_dimensions(output_width: int, output_height: int, flashvsr_scale: int) -> tuple[int, int]:

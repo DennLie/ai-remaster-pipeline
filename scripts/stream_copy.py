@@ -28,6 +28,21 @@ def count_video_packets(ffmpeg: str, path: Path) -> int:
         return -1
 
 
+def picture_seconds(frames: int, fps: float) -> str:
+    """Length of the picture for ffmpeg's -t: cuts sound that runs on, never a frame. -shortest can drop frames."""
+    return f"{int(frames / fps * 1_000_000) / 1_000_000:.6f}"
+
+
+def missing_frames(ffmpeg: str, render: Path, expected: int, what: str) -> int:
+    """How many frames to hold at the end of a model's render. More than one latent group means that it failed."""
+    missing = max(0, expected - count_video_packets(ffmpeg, render))
+    if missing > 8:
+        raise RuntimeError(f"{what} has only {expected - missing} of {expected} frames; it was not saved.")
+    if missing:
+        print(f"{what} is {missing} frame(s) short; its last frame is held to keep the sound in time.", flush=True)
+    return missing
+
+
 def stream_format(ffmpeg: str, path: Path) -> tuple:
     """What two clips must share for their packets to be concatenated."""
     result = subprocess.run(

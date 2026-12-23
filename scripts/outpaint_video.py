@@ -528,8 +528,10 @@ def copy_guide_image_to_comfy_input(
     return f"arp_outpaint/{target.name}"
 
 
-def extract_last_frame_as_guide(previous_raw: Path, chunk_dir: Path) -> Path:
-    """Extract the last frame of a finished raw chunk as a PNG for i2v guide conditioning.
+def extract_start_guide(previous_raw: Path, chunk_dir: Path, frame_index: int) -> Path:
+    """Extract the frame of a finished raw chunk that the next chunk starts on, for i2v guide conditioning.
+
+    The chunks overlap, so this is not the last frame: that one belongs further into the next chunk.
 
     Raw chunks are at model-safe dimensions (e.g. 1280×704), which matches the canvas
     used for the next chunk.  No resize is performed; copy_guide_image_to_comfy_input
@@ -537,16 +539,16 @@ def extract_last_frame_as_guide(previous_raw: Path, chunk_dir: Path) -> Path:
     """
     import cv2
 
-    target = chunk_dir / f"guide_prev_{safe_stem(previous_raw.name)}.png"
+    target = chunk_dir / f"guide_prev_{safe_stem(previous_raw.name)}_{frame_index:05d}.png"
     if target.exists() and target.stat().st_mtime_ns >= previous_raw.stat().st_mtime_ns:
         return target
     cap = cv2.VideoCapture(str(previous_raw))
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 1)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, total - 1))
+    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, min(frame_index, total - 1)))
     ok, frame = cap.read()
     cap.release()
     if not ok or frame is None:
-        raise RuntimeError(f"Could not extract last frame from previous chunk: {previous_raw}")
+        raise RuntimeError(f"Could not extract frame {frame_index} from previous chunk: {previous_raw}")
     target.parent.mkdir(parents=True, exist_ok=True)
 
     # Keep the existing PNG byte-for-byte when the newly decoded handoff frame has the
@@ -3938,9 +3940,9 @@ def _run_main(args: argparse.Namespace) -> int:
                 use_auto_start_guide = auto_start_guide_enabled(chunk_row)
                 if previous_raw is not None and previous_raw.exists() and use_auto_start_guide:
                     try:
-                        guide_image = extract_last_frame_as_guide(previous_raw, chunk_dir)
+                        guide_image = extract_start_guide(previous_raw, chunk_dir, start_frame - effective_ranges[-1][1])
                         auto_guide = True
-                        print(f"Chunk {chunk_index + 1}: auto-guide from last frame of chunk {chunk_index}", flush=True)
+                        print(f"Chunk {chunk_index + 1}: auto-guide from frame {start_frame} as painted by chunk {chunk_index}", flush=True)
                         if explicit_guide is not None:
                             print(f"Chunk {chunk_index + 1}: frame-0 guide overridden by previous-chunk start guide", flush=True)
                     except Exception as exc:

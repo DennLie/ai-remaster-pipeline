@@ -110,7 +110,7 @@ class DefectDetectorRegistryTests(unittest.TestCase):
 
         # Schema and descriptor inspection
         descriptions = registry.describe_all(commercial_only=True)
-        self.assertEqual(len(descriptions), 10)
+        self.assertEqual(len(descriptions), 11)
         for desc in descriptions:
             self.assertTrue(desc["commercial_cleared"])
             self.assertTrue("sensitivity" in desc["schema"] or "threshold" in desc["schema"])
@@ -350,6 +350,7 @@ class DefectDetectorRegistryTests(unittest.TestCase):
             self.assertIn(det_name, dust.DETECTORS)
         avail_names = {d["name"] for d in dust.available_detectors(commercial_only=True)}
         expected_avail = {
+            "motion_check",
             "farneback_3f",
             "dis_flow",
             "ridge",

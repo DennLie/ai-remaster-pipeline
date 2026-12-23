@@ -11,7 +11,7 @@ import frame_masks
 from common import ROOT, ensure_inherited_permissions, file_fingerprint, resolve_path, root_relative, resumable_output, safe_stem, write_signature
 from outpaint_geometry import crop_box, native_source_layout, source_placement
 from reference_luminance import ffmpeg_curve, identity_curve, reference_luminance_plan
-from stream_copy import count_video_packets
+from stream_copy import count_video_packets, picture_seconds
 
 CUSTOM_MASK_FEATHER_VERSION = 1
 
@@ -663,9 +663,8 @@ def input_args(outpainted: Path | None, source: Path, colorized: Path | None, cu
     The custom mask is a single still frame and is deliberately not passed with
     -loop 1. An endless image input keeps blend's frame sync emitting frames long
     after the video streams have ended, so the encode never terminates and the
-    output file grows without bound -- and -shortest cannot rescue it when the
-    source carries no audio track to bound the output against. Frame sync already
-    repeats the last mask frame for every video frame, which is what we want.
+    output file grows without bound. Frame sync already repeats the last mask frame for every
+    video frame, which is what we want.
     """
     inputs: list[str] = []
     if outpainted:
@@ -737,13 +736,16 @@ def run(args):
     if offsets:
         moves = ', '.join(f"{span['x']:+d},{span['y']:+d} from {span['start_seconds']:.2f}s" for span in offsets)
         print(f'Source offsets from the outpaint chunks: {moves}', flush=True)
-    cmd += ['-filter_complex', build_filter(args, bool(colorized), fps, bool(outpainted), source_size, base_size, luminance_plan, offsets, outpainted_size), '-map', '[vout]', '-map', audio_input, '-shortest', '-r', f'{fps:.8f}', '-fps_mode', 'cfr']
+    cmd += ['-filter_complex', build_filter(args, bool(colorized), fps, bool(outpainted), source_size, base_size, luminance_plan, offsets, outpainted_size), '-map', '[vout]', '-map', audio_input, '-r', f'{fps:.8f}', '-fps_mode', 'cfr']
     partial = output.with_name(f"{output.stem}.partial.{os_safe_pid()}{output.suffix}")
     cmd += encoder_args(args)
     if args.encoder == 'prores':
         cmd += ['-c:a', 'pcm_s16le']
     else:
         cmd += ['-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart']
+    expected_frames = 0 if args.dry_run else count_video_packets(ffmpeg, outpainted or source)
+    if expected_frames > 0:
+        cmd += ['-t', picture_seconds(expected_frames, fps)]
     cmd += [str(partial)]
     print(' '.join(cmd))
     if args.dry_run:
@@ -755,10 +757,9 @@ def run(args):
     if duration > 0:
         print(f'Composite frames: {max(1, int(round(duration * fps)))} at {fps:.6f} fps', flush=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    expected_frames = count_video_packets(ffmpeg, outpainted or source)
     subprocess.run(cmd, check=True)
     frames = count_video_packets(ffmpeg, partial)
-    # A frame or two may go to -shortest against the audio; anything more is a broken composite.
+    # A frame or two may go to rounding in the layers' own lengths; anything more is a broken composite.
     if expected_frames > 0 and abs(frames - expected_frames) > 2:
         partial.unlink(missing_ok=True)
         raise RuntimeError(f'The composite came out with {frames} frame(s) instead of {expected_frames}; it was not saved.')

@@ -34,10 +34,12 @@ import numpy as np
 
 try:
     import film_defect_masks as fdm
+    import film_motion_repair
     import film_scratch_ridge as fsr
     from adaptive_tiling import AdaptiveTilingConfig, AdaptiveTilingEngine
 except ImportError:
     from scripts import film_defect_masks as fdm
+    from scripts import film_motion_repair
     from scripts import film_scratch_ridge as fsr
     from scripts.adaptive_tiling import AdaptiveTilingConfig, AdaptiveTilingEngine
 
@@ -1518,6 +1520,46 @@ class Consensus5FDefectDetector(BaseDefectDetector):
         )
 
 
+class MotionCheckDetector(BaseDefectDetector):
+    """Dust, blotches and running scratches checked against the motion of the neighbouring frames."""
+
+    name = "motion_check"
+    description = "Compares each frame with its motion-aligned neighbours of the same shot and follows running scratches."
+    license_status = "Apache-2.0 / BSD-3-Clause (OpenCV + NumPy)"
+    commercial_cleared = True
+    temporal_radius = film_motion_repair.REACH
+    supported_channels = ("scratch", "dust", "uncertain")
+
+    @property
+    def schema(self) -> dict[str, dict[str, Any]]:
+        return {
+            "sensitivity": {
+                "type": "float",
+                "default": 0.65,
+                "min": 0.0,
+                "max": 1.0,
+                "description": "Detection sensitivity from 0.0 (conservative) to 1.0 (aggressive).",
+            },
+        }
+
+    def detect(
+        self,
+        frames: Sequence[np.ndarray] | np.ndarray,
+        config: Mapping[str, Any] | None = None,
+    ) -> DefectMaskResult:
+        images = normalize_frames(frames).bgr_frames
+        params = self.validate_config(config)
+        lines = film_motion_repair.survey_scratches(images)
+        found = list(film_motion_repair.find_damage(images, lines, float(params["sensitivity"])))
+        return DefectMaskResult(
+            mask=[item.dust | item.scratch for item in found],
+            scratch_mask=[item.scratch for item in found],
+            dust_mask=[item.dust for item in found],
+            uncertain_mask=[item.uncertain for item in found],
+            metadata={"detector": self.name, "config": params, "frames": len(found), "notes": [item.note for item in found]},
+        )
+
+
 class LegacyScratchDetector(BaseDefectDetector):
     """Single-frame spatial vertical scratch detector (`legacy` / `ai_scratch_mask`)."""
 
@@ -2166,6 +2208,7 @@ def build_default_registry() -> DefectDetectorRegistry:
     registry.register(DISFlowDefectDetector())
     registry.register(RidgeDefectDetector())
     registry.register(Consensus5FDefectDetector())
+    registry.register(MotionCheckDetector())
     registry.register(LegacyScratchDetector())
 
     # Neural baseline
@@ -2288,6 +2331,16 @@ class DefectDetectorPreset:
 
 
 BENCHMARK_PRESETS: dict[str, DefectDetectorPreset] = {
+    "motion_standard": DefectDetectorPreset(
+        name="motion_standard",
+        label="Recommended · Dust, Blotches and Scratches",
+        detector="motion_check",
+        repair="motion_fill",
+        license_status="Apache-2.0 / BSD-3-Clause (OpenCV + NumPy)",
+        description="Finds damage by comparing motion-aligned neighbouring frames and fills it with what those frames show.",
+        target_use_case="Any footage from a few frames to a full film; leaves the picture alone where the motion cannot be followed.",
+        evidence="Measured on synthetic damage over clean footage only; no historical ground truth.",
+    ),
     # ---------------------------------------------------------------------------
     # Baseline Canonical Presets (Preserved)
     # ---------------------------------------------------------------------------

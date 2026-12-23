@@ -36,8 +36,8 @@ from common import (
 from dependency_manager import ensure_cleanup_models
 from outpaint_video import chunk_ranges, patch_workflow, split_chunk, stitch_chunks
 from prepare_outpaint_input import probe_video
-from stream_copy import count_video_packets, stream_format
-from intermediate_video import audio_codec_args as intermediate_audio_codec_args, codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, existing_comfy_render, vhs_inputs_for_profile
+from stream_copy import count_video_packets, missing_frames, picture_seconds, stream_format
+from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, existing_comfy_render, vhs_inputs_for_profile
 import artifact_ids as aid
 from film_defect_detectors import COMMERCIAL_DETECTOR_CHOICES, get_defect_detector
 from film_defect_masks import MASK_VERSION as TEMPORAL_MASK_VERSION, defect_mask_size, temporal_defect_mask
@@ -1355,11 +1355,10 @@ def prepare_model_input(ffmpeg: str, source: Path, work_dir: Path, info: dict[st
 def normalize_chunk(ffmpeg: str, source: Path, output: Path, width: int, height: int, fps: float, frames: int, intermediate_profile: str = "high") -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
-    duration = max(1, frames) / max(fps, 0.001)
+    missing = missing_frames(ffmpeg, source, frames, f"Clean Up chunk {output.name}")
     vf = (
         f"scale={width}:{height}:flags=lanczos,trim=end_frame={frames},"
-        f"setpts=N/({fps:.8f}*TB),tpad=stop_mode=clone:stop_duration={duration:.8f},"
-        f"trim=end_frame={frames},fps={fps:.8f},setsar=1"
+        f"setpts=N/({fps:.8f}*TB),tpad=stop_mode=clone:stop={missing},fps={fps:.8f},setsar=1"
     )
     subprocess.run(
         [ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}",
@@ -1450,33 +1449,32 @@ def finalize_output(
     width, height = output_dimensions or (int(info["width"]), int(info["height"]))
     fps = float(info.get("fps") or 24.0)
     frames = int(info.get("frames") or 0)
-    duration = max(1, frames) / max(fps, 0.001)
+    missing = missing_frames(ffmpeg, generated, frames, "The processed video")
     sample_aspect_ratio = probe_sample_aspect_ratio(ffmpeg, source)
     audio_stream = first_audio_packet_stream(ffmpeg, source)
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
     vf = (
         f"scale={width}:{height}:flags=lanczos,trim=end_frame={frames},"
-        f"setpts=N/({fps:.8f}*TB),tpad=stop_mode=clone:stop_duration={duration:.8f},"
-        f"trim=end_frame={frames},fps={fps:.8f},setsar={sample_aspect_ratio}:max=100000"
+        f"setpts=N/({fps:.8f}*TB),tpad=stop_mode=clone:stop={missing},"
+        f"fps={fps:.8f},setsar={sample_aspect_ratio}:max=100000"
     )
+    inputs = ["-i", str(generated), "-t", picture_seconds(frames, fps), "-i", str(source)]
     if video_already_final(ffmpeg, generated, width, height, fps, frames, sample_aspect_ratio):
         # The stitched video is already the delivery's size, rate and length, and in the working
         # codec: only the source audio needs adding, so its packets are copied, not re-encoded.
         print("Clean Up video already matches the delivery; copying it and adding the audio.", flush=True)
-        command = [ffmpeg, "-y", "-i", str(generated), "-i", str(source), "-map", "0:v:0", "-c:v", "copy"]
+        command = [ffmpeg, "-y", *inputs, "-map", "0:v:0", "-c:v", "copy"]
     else:
         command = [
-            ffmpeg, "-y", "-i", str(generated), "-i", str(source), "-filter:v", vf,
+            ffmpeg, "-y", *inputs, "-filter:v", vf,
             "-map", "0:v:0", "-r", f"{fps:.8f}", "-fps_mode", "cfr",
             *intermediate_codec_args(intermediate_profile),
         ]
     if audio_stream is None:
         command.append("-an")
     else:
-        command.extend(["-map", f"1:{audio_stream}", "-af", "aresample=async=1:first_pts=0,apad", "-ac", "2"])
-        command.extend(intermediate_audio_codec_args(intermediate_profile, bitrate="320k"))
-        command.append("-shortest")
+        command.extend(["-map", f"1:{audio_stream}", "-c:a", "copy"])
     command.extend([*container_args(str(partial), intermediate_profile), str(partial)])
     subprocess.run(command, check=True)
     replace_with_retry(partial, output, "Clean Up output")

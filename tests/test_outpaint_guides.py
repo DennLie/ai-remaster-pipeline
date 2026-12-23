@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import chunk_plan  # noqa: E402
+import cv2  # noqa: E402
 import outpaint_video as ov  # noqa: E402
+from common import find_ffmpeg  # noqa: E402
 from comfy_api import workflow_to_prompt  # noqa: E402
 
 WORKFLOW = ROOT / "workflows" / "outpaint_ltx" / "outpaint_LTX-IC.json"
@@ -59,6 +63,21 @@ class ResolveGuideCoordsTests(unittest.TestCase):
 
     def test_negative_index_passes_through_when_frame_count_unknown(self) -> None:
         self.assertEqual(coords([{"frame_idx": -1, "image": "a"}], 0), [-1])
+
+
+class StartGuideTests(unittest.TestCase):
+    def test_start_guide_shows_the_frame_the_next_chunk_starts_on(self) -> None:
+        ranges = chunk_plan.chunk_ranges(100, 24.0, 41 / 24, 8, {})
+        (_, first, first_end), (_, second, _) = ranges[:2]
+        self.assertEqual((first, first_end, second), (0, 41, 33))
+        with tempfile.TemporaryDirectory() as folder:
+            raw = Path(folder) / "raw_0000.mkv"       # frame n of the film has the brightness 4 n
+            subprocess.run([find_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "32x32", "-r", "24", "-i", "-",
+                            "-c:v", "ffv1", str(raw)],
+                           input=b"".join(bytes([4 * n]) * 1024 for n in range(first, first_end)), check=True)
+            guide = ov.extract_start_guide(raw, Path(folder), second - first)
+            self.assertAlmostEqual(cv2.imread(str(guide)).mean(), 4 * second, delta=2)
+            self.assertAlmostEqual(cv2.imread(str(ov.extract_start_guide(raw, Path(folder), 60))).mean(), 4 * 40, delta=2)
 
 
 class SelectChunkGuidesTests(unittest.TestCase):

@@ -9,6 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import cv2
+import numpy as np
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
@@ -31,19 +34,6 @@ class StabilizeVideoTests(unittest.TestCase):
         self.assertEqual(signature["shots"], [[0, 12], [12, 24]])
         self.assertEqual(signature["identity"]["kind"], "stabilize")
 
-    def test_smoothing_is_capped_for_short_shots(self) -> None:
-        args = stabilize_video.build_parser().parse_args(["--source", "source.mp4", "--smoothing", "30"])
-        commands = []
-        with tempfile.TemporaryDirectory() as tmp_text, mock.patch.object(stabilize_video, "run", side_effect=lambda command, **kwargs: commands.append(command)):
-            stabilize_video.stabilize_shot(
-                "ffmpeg", Path("source.mp4"), Path(tmp_text), 0, 0, 9, 24.0, args, "yuv420p"
-            )
-
-        transform_command = commands[1]
-        filter_graph = transform_command[transform_command.index("-vf") + 1]
-        self.assertIn("smoothing=4", filter_graph)
-        self.assertIn("maxangle=0.05235988", filter_graph)
-
     def test_motion_guard_rejects_large_failed_global_fit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_text:
             report = Path(tmp_text) / "global_motions.trf"
@@ -57,7 +47,7 @@ class StabilizeVideoTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            reason = stabilize_video.unreliable_motion_report(report, 108)
+            reason = stabilize_video.unreliable_motion_report(stabilize_video.read_motions(report), 108)
 
         self.assertIn("71.6px", reason)
 
@@ -72,13 +62,14 @@ class StabilizeVideoTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            reason = stabilize_video.unreliable_motion_report(report, 48)
+            reason = stabilize_video.unreliable_motion_report(stabilize_video.read_motions(report), 48)
 
         self.assertEqual(reason, "")
 
     def test_unreliable_shot_is_reencoded_without_transform(self) -> None:
         args = stabilize_video.build_parser().parse_args(["--source", "source.mp4"])
         args._scene_reports = []
+        args._width, args._height = 640, 480
         commands = []
         with tempfile.TemporaryDirectory() as tmp_text:
             work_dir = Path(tmp_text)
@@ -208,6 +199,75 @@ class StabilizeVideoTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(json.loads(preview_result.stdout)["streams"][0]["codec_name"], "h264")
+
+
+class WeaveOnlyTests(unittest.TestCase):
+    """The stabilizer takes out gate weave, leaves camera moves alone and never uncovers an edge."""
+
+    def setUp(self) -> None:
+        self.args = stabilize_video.build_parser().parse_args(["--source", "source.mp4"])
+        self.args._width, self.args._height = 640, 480
+        rng = np.random.default_rng(4)
+        self.weave = np.column_stack([rng.normal(0, 1.5, (80, 2)), rng.normal(0, 0.001, 80)])
+
+    def corrected(self, move: np.ndarray, weave: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        path = weave + np.column_stack([move, 0 * move, 0 * move])
+        steps = np.diff(path, axis=0, prepend=path[:1])
+        fix = stabilize_video.corrections([(*step, False) for step in steps], self.args)
+        return path - fix, fix
+
+    def test_camera_moves_are_left_alone(self) -> None:
+        frames = np.arange(80)
+        for name, move in {
+            "slow pan": 4.0 * frames, "fast pan": 25.0 * frames, "pan that starts and stops": 8.0 * np.clip(frames - 20, 0, 40),
+            "still": 0.0 * frames,
+        }.items():
+            with self.subTest(name):
+                _path, fix = self.corrected(move, 0 * self.weave)
+                self.assertLess(np.abs(fix).max(), 0.1)
+
+    def test_weave_is_removed_during_a_pan(self) -> None:
+        for speed in (0.0, 12.0):
+            steady, _fix = self.corrected(speed * np.arange(80), self.weave)
+            jitter = np.diff(steady - steady.mean(axis=0), axis=0)[:, :2] - [speed, 0]
+            self.assertLess(jitter.std(), 0.3 * np.diff(self.weave, axis=0)[:, :2].std())
+
+    def test_corrections_stay_within_the_zoom_margin(self) -> None:
+        for zoom in (1.0, 3.0, 8.0):
+            self.args.zoom = zoom
+            _path, fix = self.corrected(0 * np.arange(80.0), 12 * self.weave)
+            corner = np.sin(np.abs(fix[:, 2]))
+            self.assertTrue(np.all(np.abs(fix[:, 0]) + 240 * corner <= 6.4 * zoom / 2))
+            self.assertTrue(np.all(np.abs(fix[:, 1]) + 320 * corner <= 4.8 * zoom / 2))
+        self.args.zoom, self.args.max_shift = 0.0, 5
+        _path, fix = self.corrected(0 * np.arange(80.0), 12 * self.weave)
+        self.assertAlmostEqual(np.abs(fix[:, :2]).max(), 5)
+
+    def test_very_short_shots_are_handled(self) -> None:
+        self.args.smoothing = 30
+        for count in (1, 2, 4, 9):      # nine frames of an even pan: shorter than the weave length
+            fix = stabilize_video.corrections([(3.0, 2.0, 0.0, False)] * count, self.args)
+            np.testing.assert_allclose(fix, 0, atol=1e-9)
+
+    def test_a_panning_clip_keeps_every_frame_covered(self) -> None:
+        rng = np.random.default_rng(6)
+        view = cv2.GaussianBlur(rng.uniform(0, 255, (200, 700)).astype(np.uint8), (0, 0), 3)
+        view = cv2.normalize(view, None, 30, 220, cv2.NORM_MINMAX)
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / "pan.mkv", Path(folder) / "steady.mkv"
+            frames = []
+            for t in range(40):
+                x, y = 10 + 9 * t + rng.integers(-2, 3), 20 + rng.integers(-2, 3)
+                frames.append(view[y:y + 144, x:x + 192])
+            subprocess.run([find_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "192x144", "-r", "24", "-i", "-",
+                            "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(source)], input=b"".join(f.tobytes() for f in frames), check=True)
+            args = stabilize_video.build_parser().parse_args(
+                ["--source", str(source), "--output", str(output), "--single-shot", "--zoom", "5", "--intermediate-profile", "lossless"])
+            with mock.patch.object(stabilize_video, "ROOT", Path(folder)):
+                self.assertEqual(stabilize_video.main_with_args(args), 0)
+            report = json.loads(output.with_suffix(".mkv.geometry.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["scenes"][0]["valid_pixels"], [192 * 144] * 40)
+            self.assertEqual(json.loads(output.with_suffix(".mkv.scenes.json").read_text(encoding="utf-8"))["scenes"][0]["status"], "stabilized")
 
 
 if __name__ == "__main__":

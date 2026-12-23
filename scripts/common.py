@@ -137,6 +137,22 @@ def signature_matches(path: Path, signature: dict[str, Any]) -> bool:
         return False
 
 
+def picture_frames(path: Path, fps: float, estimate: int) -> int:
+    """Frame count of the picture. Matroska stores none, so OpenCV multiplies the longest track, often the sound."""
+    if path.suffix.lower() not in {".mkv", ".webm"}:
+        return estimate
+    try:
+        probe = subprocess.run(
+            [ffprobe_for(find_ffmpeg()), "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=start_time:stream_tags=DURATION", "-of", "json", str(path)], capture_output=True, text=True, check=True)
+        stream = json.loads(probe.stdout)["streams"][0]
+        hours, minutes, seconds = stream["tags"]["DURATION"].split(":")
+        length = int(hours) * 3600 + int(minutes) * 60 + float(seconds) - float(stream.get("start_time") or 0)
+        return round(length * fps) or estimate
+    except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
+        return estimate
+
+
 def video_info(path: Path) -> dict[str, Any]:
     import cv2
 
@@ -151,6 +167,7 @@ def video_info(path: Path) -> dict[str, Any]:
     cap.release()
     if width <= 0 or height <= 0 or frames <= 0 or not ok:
         raise RuntimeError(f"Video is not readable or has no frames: {path}")
+    frames = picture_frames(path, fps or 24.0, frames)
     return {"width": width, "height": height, "fps": fps or 24.0, "frames": frames, "duration": frames / (fps or 24.0)}
 
 

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import cleanup_video  # noqa: E402
 import deflicker_video  # noqa: E402
 import film_deflicker as flicker  # noqa: E402
+from common import find_ffmpeg  # noqa: E402
 from ai_remaster_gui import app  # noqa: E402
 from ai_remaster_gui.runtime_settings import base_settings  # noqa: E402
 
@@ -107,8 +108,8 @@ class LightDeflickerUnitTests(unittest.TestCase):
         self.assertEqual(old, arp, "Old ARP filenames must remain unchanged")
         self.assertNotEqual(ids.artifact_key(arp), ids.artifact_key(median))
         self.assertNotEqual(ids.artifact_key(median), ids.artifact_key(median9))
-        self.assertEqual(median["deflicker_algorithm"], "ffmpeg_median_v1")
-        self.assertEqual(mean["deflicker_algorithm"], "ffmpeg_am_v1")
+        self.assertEqual(median["deflicker_algorithm"], "ffmpeg_median_v2")
+        self.assertEqual(mean["deflicker_algorithm"], "ffmpeg_am_v2")
         self.assertNotEqual(ids.artifact_key(median), ids.artifact_key(mean))
         self.assertNotIn("deflicker_strength", median)
         with self.assertRaises(ValueError):
@@ -286,6 +287,29 @@ class LightDeflickerVideoSmokeTests(unittest.TestCase):
             again = subprocess.run(cmd_mean, cwd=ROOT, capture_output=True, text=True, timeout=80)
             self.assertEqual(again.returncode, 0)
             self.assertIn("Reuse Clean Up output", again.stdout)
+
+
+class ShotBoundaryTests(unittest.TestCase):
+    def test_ffmpeg_methods_never_carry_brightness_across_a_cut(self):
+        rng = np.random.default_rng(5)
+        views = [cv2.GaussianBlur(rng.uniform(0, 1, (72, 96, 3)), (0, 0), 3) for _ in range(4)]
+        views = [(view - view.min()) / np.ptp(view) - 0.5 for view in views]
+        shots = [(0, 9, 60), (1, 8, 170), (2, 1, 60), (3, 2, 170)]      # view, frames, brightness
+        frames = [np.clip(level + 70 * views[view], 0, 255).astype(np.uint8) for view, count, level in shots for _ in range(count)]
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.mkv"
+            subprocess.run([find_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "96x72", "-r", "24", "-i", "-",
+                            "-c:v", "ffv1", "-pix_fmt", "yuv444p", str(source)], input=b"".join(f.tobytes() for f in frames), check=True)
+            before = [float(frame.mean()) for frame in flicker.read_frames(source)]
+            for method in ("ffmpeg_median", "ffmpeg_am"):
+                for window in (3, 9):
+                    with self.subTest(method=method, window=window):
+                        output = flicker.prepare_ffmpeg_deflicker(
+                            find_ffmpeg(), source, Path(folder), {"width": 96, "height": 72, "fps": 24},
+                            argparse.Namespace(deflicker_method=method, deflicker_window=window, intermediate_profile="lossless", force=False))
+                        after = [float(frame.mean()) for frame in flicker.read_frames(output)]
+                        self.assertEqual(len(after), len(before))
+                        np.testing.assert_allclose(after, before, atol=1.5)
 
 
 if __name__ == "__main__":

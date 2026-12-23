@@ -1,6 +1,6 @@
 """Content-independent, pixel-centre footprint replay, not interpolation-quality QA.
 
-The same local motions and optimizer act on a synthetic white canvas. Nearest
+The same corrections act on a synthetic white canvas. Nearest
 sampling measures geometric support, not the bicubic kernel or dark film pixels.
 Source-area estimates use the planar libvidstab backward-map determinant
 (1 - zoom/100)^2; translation and rotation have unit determinant.

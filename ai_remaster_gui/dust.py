@@ -62,6 +62,7 @@ from film_defect_detectors import (
     fuse_spatial_and_temporal_masks,
 )
 from film_defect_masks import temporal_defect_mask
+from film_motion_repair import find_damage, repair as motion_fill, survey_scratches
 from film_scratch_ridge import detect_sequence
 
 _DEFAULT_TEMPORAL_FN = temporal_defect_mask
@@ -75,6 +76,7 @@ _EDIT_SIGNATURE_RE = re.compile(r'^[0-9a-f]{64}:rev[1-9]\d*$')
 _TIMELINE_ID_RE = re.compile(r'^[0-9a-f]{24}$')
 
 DEFAULT_DETECTOR_PRESETS: dict[str, str] = {
+    'motion_check': 'motion_standard',
     'farneback_3f': 'balanced',
     'temporal': 'balanced',
     'dis_flow': 'fast_preview',
@@ -133,7 +135,7 @@ class MaskItem(tuple):
         return instance
 
 
-CLASSICAL_DETECTORS = {'legacy', 'temporal', 'farneback_3f', 'dis_flow', 'ridge', 'consensus_5f', 'temporal_scratch'}
+CLASSICAL_DETECTORS = {'motion_check', 'legacy', 'temporal', 'farneback_3f', 'dis_flow', 'ridge', 'consensus_5f', 'temporal_scratch'}
 NEURAL_BASELINE_DETECTORS = {'dart', 'dart_harness'}
 EXPERIMENTAL_PROTOTYPE_DETECTORS = {E2_DETECTOR_NAME}
 
@@ -153,7 +155,9 @@ def detector_limitations(det_name):
     target = 'dart_harness' if det_name == 'dart' else det_name
     det = DETECTOR_REGISTRY.get(target, commercial_only=False) if DETECTOR_REGISTRY.has(target, commercial_only=False) else None
     limits = ['BGR8 analysis, native geometry; no historical ground truth or accuracy score.']
-    if det_name == 'ridge':
+    if det_name == 'motion_check':
+        limits.append('Leaves a frame alone where its motion cannot be followed. Lines that may belong to the scene are only marked as uncertain.')
+    elif det_name == 'ridge':
         limits.append('Temporal Ridge detects narrow vertical scratches only; dust and blotches are unsupported. Windowed/cut-abstaining Ridge is not the PR24 pilot.')
     elif det_name == 'legacy':
         limits.append('ARP legacy scratch mask is single-frame spatial only; no temporal motion tracking. Scratch channel only.')
@@ -198,7 +202,7 @@ DETECTORS = tuple(
         )
     )
 )
-REPAIRS = ('telea', 'propainter', 'dart')
+REPAIRS = ('motion_fill', 'telea', 'propainter', 'dart')
 
 
 def available_detectors(commercial_only=True):
@@ -419,6 +423,8 @@ def options(values):
 
     for key in ('research_confirmed', 'license_confirmed', 'enable_temporal_scratch'):
         result[key] = str(values.get(key, 'false')).lower()
+    if detector == 'motion_check':
+        result['enable_temporal_scratch'] = 'false'    # it already looks for scratches itself
     for key in ('dart_repo', 'dart_python'):
         result[key] = str(values.get(key, ''))
     if detector == 'dart':
@@ -707,7 +713,16 @@ class Writer:
             raise ValueError('Incomplete lossless output.')
 
 
-def masks_for(source, o):
+def motion_masks(source, o, step=None):
+    """Two passes: running scratches are judged over a whole shot, damage on single frames as it streams."""
+    lines = survey_scratches(frames(source), step)
+    for item in find_damage(frames(source), lines, o['sensitivity']):
+        note = 'source_cut_boundary: compared with the following frames only' if item.starts_shot and not item.note else item.note
+        yield MaskItem(item.image, item.dust | item.scratch, note, scratch_mask=item.scratch, dust_mask=item.dust,
+                       uncertain_mask=item.uncertain)
+
+
+def masks_for(source, o, step=None):
     """Chunked defect detection stream preserving frame count across all detectors.
 
     Windowed temporal detectors require temporal_radius context frames on each side.
@@ -715,6 +730,9 @@ def masks_for(source, o):
     Spatial detectors require zero context and detect all frames without abstention.
     """
     det_name = o['detector']
+    if det_name == 'motion_check':
+        yield from motion_masks(source, o, step)
+        return
     if det_name == E2_DETECTOR_NAME and not is_research_confirmed(o.get('research_confirmed')):
         raise ValueError('Confirm experimental use; authentic damage accuracy is unvalidated.')
     enable_temporal = str(o.get('enable_temporal_scratch', 'false')).lower() == 'true' and det_name not in ('temporal_scratch', E2_DETECTOR_NAME)
@@ -1307,9 +1325,9 @@ def _build_repair_provenance(o: dict[str, Any], report: dict[str, Any], target: 
     else:
         detector_arg = det_name
         channel_prov = {
-            'scratch': 'native' if det_name in ('ridge', 'bopb') else 'derived',
-            'dust': 'derived',
-            'uncertain': 'derived',
+            'scratch': 'native' if det_name in ('motion_check', 'ridge', 'bopb') else 'derived',
+            'dust': 'native' if det_name == 'motion_check' else 'derived',
+            'uncertain': 'native' if det_name == 'motion_check' else 'derived',
         }
 
     prov = build_restoration_provenance(
@@ -1714,7 +1732,13 @@ def _run(source, values, kind, guard, comfy_url, comfy_output, comfy_dir, cancel
             if kind == 'mask' or not (target / 'report.json').exists():
                 raise
     if kind == 'mask':
-        pending = list(target.parent.glob(f'.{target.name}.analysis-*'))
+        pending = []
+        for folder in target.parent.glob(f'.{target.name}.analysis-*'):
+            # The report is written last. Without it the analysis was stopped or crashed: start again.
+            if (folder / 'report.json').is_file():
+                pending.append(folder)
+            else:
+                shutil.rmtree(folder, ignore_errors=True)
         if len(pending) > 1:
             raise ValueError('Multiple pending Dust analyses exist; inspect them before retrying. Nothing was overwritten.')
         if pending:
@@ -1758,6 +1782,9 @@ def _run(source, values, kind, guard, comfy_url, comfy_output, comfy_dir, cancel
             model = None
             if o['repair'] == 'dart':
                 model = frames(target / 'dart_full.mkv')
+            elif o['repair'] == 'motion_fill':
+                model = motion_fill(frames(target / 'input.mkv'),
+                                    (m[:, :, 0] > 127 for m in frames(target / 'effective_mask.mkv')), o['radius'])
             elif o['repair'] == 'propainter':
                 from dust_model_preflight import inspect_propainter, require_ready
                 # The installed node can download absent checkpoints inside its
@@ -1894,7 +1921,7 @@ def _run(source, values, kind, guard, comfy_url, comfy_output, comfy_dir, cancel
                     'mask_origin': str(other.parent), 'hashes': {name: digest(stage / name) for name in names}}
                 publish_report(stage, report)
                 return finish_analysis(stage, target, source, o, cancel_file)
-    if meta['width']*meta['height']*26 > 96_000_000:
+    if o['detector'] != 'motion_check' and meta['width']*meta['height']*26 > 96_000_000:
         raise ValueError('Native-resolution analysis exceeds the experimental window memory limit. No resizing applied.')
     # Retain staging on failure: Windows locks must not trigger destructive temp cleanup.
     with staging_directory(prefix=f'.{target.name}.analysis-', dir=target.parent, delete=False) as tmp:
@@ -1964,7 +1991,12 @@ def _run(source, values, kind, guard, comfy_url, comfy_output, comfy_dir, cancel
             scratch_supported = True
             dust_supported = (det_name not in ('legacy', 'ridge'))
             uncertain_supported = enable_temporal
-        iterator = masks_for(source, o) if not dart_masks else ((f, None, '') for f in frames(source))
+
+        def surveyed(count):
+            check_cancel(cancel_file)
+            if count % 100 == 0:
+                print(f"Dust preparation: {count}/{meta['frames']} frames searched for running scratches", flush=True)
+        iterator = masks_for(source, o, surveyed) if not dart_masks else ((f, None, '') for f in frames(source))
         try:
             for index, item in enumerate(iterator):
                 check_cancel(cancel_file)

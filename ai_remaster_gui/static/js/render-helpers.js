@@ -113,13 +113,13 @@ const FIELD_DESCRIPTIONS = {
   'cleanup.lora_strength':
     'How strongly Dearchive rewrites the archive footage. 1.0 is the model author\'s workflow default.',
   'stabilize.smoothing':
-    'Radius of the low-pass camera path in frames. 12 removes short gate-weave impulses while retaining deliberate pans; higher values produce a calmer camera path but can over-smooth intentional movement.',
+    'Movement that swings back and forth within this many frames counts as weave and is removed. 12 suits gate weave. Higher values also remove slower swaying, such as a hand-held camera.',
   'stabilize.max_shift':
-    'Caps horizontal and vertical correction at this many source pixels. Use 0 for no cap. The default prevents a bad match from making a very large jump.',
+    'Caps horizontal and vertical correction at this many source pixels. The picture never moves further than the safety zoom hides, whatever is set here. 0 sets no further limit.',
   'stabilize.max_angle':
-    'Caps rotational correction in degrees. Use 0 for no cap. Three degrees is enough for the stronger weave measured in the Berlin test without allowing extreme rotations.',
+    'Caps rotational correction in degrees. The picture never turns further than the safety zoom hides, whatever is set here. 0 sets no further limit.',
   'stabilize.zoom':
-    'Fixed safety crop used to hide transformed edges. Larger values reduce edge exposure but discard more of the frame. ARP deliberately avoids automatic zoom so the framing cannot pulse or unexpectedly crop far beyond this value.',
+    'Fixed safety crop that hides the moving edges. It also limits how far the picture can be corrected: 3% of a 1440-pixel wide picture allows about 20 pixels to each side. At 0% nothing is cropped and black edges show as the picture moves. ARP deliberately avoids automatic zoom so the framing cannot pulse or unexpectedly crop far beyond this value.',
   'stabilize.scene_aware':
     'Restart tracking at detected cuts. Turn this off for one continuous pan or tracking shot; otherwise a false cut can reset the transform and create a visible jump.',
   'stabilize.shot_threshold':

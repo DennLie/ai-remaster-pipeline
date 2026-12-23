@@ -20,6 +20,7 @@ function dustSelectSource(mode) {
 }
 
 const DUST_DETECTOR_META = {
+  motion_check: {tier: 'Classical Detectors', label: 'Motion check', readiness: 'pretrained_operational', commercial: true, license: 'Apache-2.0 / BSD-3-Clause', supported_channels: ['scratch', 'dust', 'uncertain'], unsupported_channels: []},
   farneback_3f: {tier: 'Classical Detectors', label: 'Farneback 3F', readiness: 'pretrained_operational', commercial: true, license: 'Apache-2.0 / BSD-3-Clause', supported_channels: ['scratch', 'dust'], unsupported_channels: []},
   dis_flow: {tier: 'Classical Detectors', label: 'DIS Flow', readiness: 'pretrained_operational', commercial: true, license: 'Apache-2.0 / BSD-3-Clause', supported_channels: ['scratch', 'dust'], unsupported_channels: []},
   ridge: {tier: 'Classical Detectors', label: 'Temporal Ridge', readiness: 'pretrained_operational', commercial: true, license: 'Apache-2.0 / BSD-3-Clause', supported_channels: ['scratch'], unsupported_channels: ['dust']},
@@ -37,6 +38,7 @@ const DUST_DETECTOR_META = {
 };
 
 const CANONICAL_DUST_PRESETS = {
+  motion_standard: {detector:'motion_check', sensitivity:0.65, dilate:0, threshold:160, repair:'motion_fill', commercial_cleared:true},
   balanced: {detector:'farneback_3f', sensitivity:0.65, dilate:1, threshold:160, repair:'telea', commercial_cleared:true},
   fast_preview: {detector:'dis_flow', sensitivity:0.60, dilate:0, threshold:160, repair:'telea', commercial_cleared:true},
   high_quality_precision: {detector:'consensus_5f', sensitivity:0.70, dilate:0, threshold:160, repair:'telea', commercial_cleared:true},
@@ -58,6 +60,7 @@ const CANONICAL_DUST_PRESETS = {
 };
 
 const DETECTOR_DEFAULT_PRESETS = {
+  motion_check: 'motion_standard',
   farneback_3f: 'balanced',
   temporal: 'balanced',
   dis_flow: 'fast_preview',
@@ -132,6 +135,9 @@ function channelOrigin(channelKey, detector) {
 }
 
 const dustNames={
+  motion_check:'Motion check · dust, blotches and scratches',
+  motion_fill:'Fill from neighbouring frames',
+  motion_standard:'Recommended · Dust, blotches and scratches (Commercial)',
   legacy:'ARP legacy scratch mask',
   temporal:'Temporal Dust',
   farneback_3f:'Farneback 3F',
@@ -292,7 +298,7 @@ function dustFieldHtml(field) {
     const optgroups = [
       {
         name: 'Classical Detectors',
-        keys: ['farneback_3f', 'dis_flow', 'ridge', 'consensus_5f', 'legacy', 'temporal_scratch']
+        keys: ['motion_check', 'farneback_3f', 'dis_flow', 'ridge', 'consensus_5f', 'legacy', 'temporal_scratch']
       },
       {
         name: 'Neural Baseline (DART)',
@@ -353,7 +359,9 @@ function dustPickerHtml() {
   if (commercialGuard && !isCommercial) {
     modelNotice += `<p class="inline-warning"><strong>Commercial Safe Mode:</strong> ${dustNames[dustDraft.detector] || dustDraft.detector} is restricted under a non-commercial license (${meta.license_status || meta.license || 'restricted'}). Execution is blocked by Commercial Model Guard.</p>`;
   }
-  if (dustDraft.detector === 'ridge') {
+  if (dustDraft.detector === 'motion_check') {
+    modelNotice += '<p class="inline-note">Compares each frame with its neighbours in the same shot. Where the motion cannot be followed, nothing is marked. Lines that may belong to the scene appear only in the Unclassified channel and are not repaired. Mark them by hand if they are scratches.</p>';
+  } else if (dustDraft.detector === 'ridge') {
     modelNotice += '<p class="inline-warning">Temporal Ridge detects vertical scratches only; dust and blotches are unsupported. Unvalidated on authentic non-rigid historical damage.</p>';
   } else if (dustDraft.detector === 'consensus_5f') {
     modelNotice += '<p class="inline-note">Consensus 5F uses a 5-frame temporal window (radius 2). Boundary frames abstain with zero masks.</p>';
@@ -380,13 +388,13 @@ function dustPickerHtml() {
   } else if (dustDraft.detector === 'experimental_e2') {
     modelNotice += '<p class="inline-warning"><strong>Experimental (Opt-In):</strong> Experimental E2 separates high-confidence scratch proposals, uncertain candidates, and vetoed intact scene structure (<code>vetoed_mask.mkv</code>). Dust channel is unsupported. Requires explicit research confirmation below; unvalidated on independent historical ground truth.</p>';
   }
-  if (dustDraft.enable_temporal_scratch === 'true' && dustDraft.detector !== 'temporal_scratch') {
+  if (dustDraft.enable_temporal_scratch === 'true' && !['temporal_scratch','motion_check'].includes(dustDraft.detector)) {
     modelNotice += '<p class="inline-note"><strong>Temporal Enhancement Active:</strong> Fuses motion-compensated scratch proposals with primary detector. High-confidence scratches are added to the repair mask; uncertain candidates are routed to the preview channel only.</p>';
   }
 
    return `<section class="denoise-variant-picker"><h3>Prepare mask</h3>
-    <section class="dust-parameter-group"><label>Source<select data-dust-source><option value="stage" ${dustSourceMode==='stage'?'selected':''}>Stage input</option><option value="original" ${dustSourceMode==='original'?'selected':''}>Original input · analysis only</option></select></label>${dustSourceMode==='original'?'<p>Analysis only. Switch to Stage input for repairs; masks are not transferred between sources.</p>':''}<div class="dust-fields">${fields(['detector','preset'])}</div>${dustDraft.detector !== 'temporal_scratch' ? `<div class="dust-fields">${fields(['enable_temporal_scratch'])}</div>` : ''}${modelNotice}<details class="dust-fine-tuning"><summary>Fine tuning</summary><div class="dust-fields">${fields(dart ? ['threshold','dilate'] : ['sensitivity','dilate'])}</div></details></section>
-    ${dustRepairOpen ? `<section class="dust-parameter-group"><h3>Repair</h3><p>${dart && dustDraft.repair==='dart' ? 'DART creates its own mask and restoration together. The next step composes only the masked areas.' : 'Repairs the marked areas using the saved mask.'}</p><div class="dust-fields">${fields(dustDraft.repair==='telea' ? ['repair','radius'] : ['repair'])}</div><button type="button" data-dust-close-repair>Return to masks</button></section>` : ''}
+    <section class="dust-parameter-group"><label>Source<select data-dust-source><option value="stage" ${dustSourceMode==='stage'?'selected':''}>Stage input</option><option value="original" ${dustSourceMode==='original'?'selected':''}>Original input · analysis only</option></select></label>${dustSourceMode==='original'?'<p>Analysis only. Switch to Stage input for repairs; masks are not transferred between sources.</p>':''}<div class="dust-fields">${fields(['detector','preset'])}</div>${!['temporal_scratch','motion_check'].includes(dustDraft.detector) ? `<div class="dust-fields">${fields(['enable_temporal_scratch'])}</div>` : ''}${modelNotice}<details class="dust-fine-tuning"><summary>Fine tuning</summary><div class="dust-fields">${fields(dart ? ['threshold','dilate'] : ['sensitivity','dilate'])}</div></details></section>
+    ${dustRepairOpen ? `<section class="dust-parameter-group"><h3>Repair</h3><p>${dart && dustDraft.repair==='dart' ? 'DART creates its own mask and restoration together. The next step composes only the masked areas.' : dustDraft.repair==='motion_fill' ? 'Fills the marked areas with what the neighbouring frames show there. Where they show nothing usable, the surrounding picture is used.' : 'Repairs the marked areas using the saved mask.'}</p><div class="dust-fields">${fields(dustDraft.repair==='telea' ? ['repair','radius'] : ['repair'])}</div><button type="button" data-dust-close-repair>Return to masks</button></section>` : ''}
     ${['ridge','dart','bopb','patchcore','padim','experimental_e2'].includes(dustDraft.detector) ? `<div class="dust-fields">${fields(['research_confirmed'])}</div>` : ''}
     ${['dart','bopb'].includes(dustDraft.detector) || dustRepairOpen && dustDraft.repair==='propainter' ? `<p class="inline-warning">${dustDraft.detector==='dart' ? 'DART is research-only; adapted RTN rights remain unresolved. Mask creation also runs restoration inference.' : dustDraft.detector==='bopb' ? 'BOPB is restricted under Microsoft Research Academic Non-Commercial License.' : 'ProPainter is non-commercial.'}</p><div class="dust-fields">${fields(['license_confirmed'])}</div>` : ''}
     ${dart ? `<details><summary>DART installation · managed by ARP</summary><p>Default: tools/dart with its own Python 3.12 environment. Set up once with install_windows.bat -DartOnly. No ComfyUI node required. Leave both overrides blank to use the managed installation.</p><div class="dust-fields">${fields(['dart_repo','dart_python'])}</div></details>` : ''}

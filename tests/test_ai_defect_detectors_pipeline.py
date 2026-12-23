@@ -30,6 +30,7 @@ class TestBenchmarkPresets(unittest.TestCase):
 
     def test_all_expected_presets_present(self) -> None:
         expected = {
+            "motion_standard",
             "balanced",
             "fast_preview",
             "high_quality_precision",
@@ -86,10 +87,10 @@ class TestBenchmarkPresets(unittest.TestCase):
 
     def test_commercial_preset_filtering(self) -> None:
         all_presets = fdd.list_presets(commercial_only=False)
-        self.assertEqual(len(all_presets), 26)
+        self.assertEqual(len(all_presets), 27)
 
         comm_presets = fdd.list_presets(commercial_only=True)
-        self.assertEqual(len(comm_presets), 18)
+        self.assertEqual(len(comm_presets), 19)
         self.assertIn("balanced", comm_presets)
         self.assertIn("fast_preview", comm_presets)
         self.assertIn("high_quality_precision", comm_presets)

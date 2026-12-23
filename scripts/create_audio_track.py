@@ -42,6 +42,7 @@ from common import (
 )
 
 import audio_models
+from stream_copy import picture_seconds
 
 config = load_local_config()
 
@@ -154,12 +155,13 @@ def mix_stems(ffmpeg: str, music: Path | None, sfx: Path | None, music_db: float
 def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path) -> Path:
     """Attach the audio track, copying the video stream so it is never re-encoded."""
     output.parent.mkdir(parents=True, exist_ok=True)
+    info = video_info(video)
     partial = output.with_name(f"{output.stem}.partial{output.suffix}")
     run_ffmpeg([
-        ffmpeg, "-y", "-i", str(video), "-i", str(audio),
+        ffmpeg, "-y", "-i", str(video), "-t", picture_seconds(info["frames"], info["fps"]), "-i", str(audio),
         "-map", "0:v:0", "-map", "1:a:0",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
-        "-shortest", "-movflags", "+faststart", str(partial),
+        "-movflags", "+faststart", str(partial),
     ])
     if output.exists():
         output.unlink()

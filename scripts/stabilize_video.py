@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scene-aware two-pass video stabilization using FFmpeg/libvidstab.
+"""Scene-aware removal of gate weave using FFmpeg/libvidstab. Pans and tracking shots stay as they are.
 
 The source is divided at detected shot boundaries before motion analysis.  Each shot gets its own
 transform file, preventing a cut or dissolve from being interpreted as camera movement.  The
@@ -17,8 +17,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 import artifact_ids as aid
-from common import ROOT, file_fingerprint, find_ffmpeg, resolve_path, resumable_output, root_relative, write_signature
+from common import ROOT, file_fingerprint, find_ffmpeg, frame_range_input, resolve_path, resumable_output, root_relative, write_signature
 from generate_references import build_parser as shot_parser
 from generate_references import detect_shots, probe_video, sample_video
 from intermediate_video import canonical_profile, codec_args as intermediate_codec_args, container_args
@@ -58,7 +60,7 @@ def browser_preview_path(output: Path) -> Path:
 def output_signature(source: Path, args: argparse.Namespace, shots: list[tuple[int, int]]) -> dict[str, Any]:
     return {
         "tool": "stabilize_video.py",
-        "version": 1,
+        "version": 2,
         "source": root_relative(source),
         "source_fingerprint": file_fingerprint(source),
         "identity": stabilization_identity(source, args),
@@ -127,27 +129,31 @@ def encoder_args(profile: str, pix_fmt: str) -> list[str]:
     return args
 
 
-def unreliable_motion_report(path: Path, frame_count: int) -> str:
-    """Describe an unusable libvidstab global-motion fit, or return an empty string.
-
-    With ``debug=1``, vidstabtransform writes one global transform per frame.  The final field
-    marks fits for which the robust estimator had to fall back.  A fallback by itself is harmless
-    (the first frame always has one), but a large fallback transform is not: smoothing spreads the
-    bad estimate into neighbouring frames and makes an otherwise steady shot lurch.
-    """
+def read_motions(path: Path) -> list[tuple[float, float, float, bool]]:
+    """Movement of the picture from frame to frame as libvidstab fitted it: x, y, angle, fallback fit."""
     if not path.is_file():
-        return ""
-    motions: list[tuple[float, float, float, bool]] = []
+        return []
+    motions = []
     try:
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not line or line.startswith("#"):
-                continue
             fields = line.split()
-            if len(fields) < 6:
+            if line.startswith("#") or len(fields) < 6:
                 continue
             motions.append((float(fields[1]), float(fields[2]), float(fields[3]), bool(int(float(fields[5])))))
     except (OSError, ValueError):
-        return ""
+        return []
+    return motions
+
+
+def unreliable_motion_report(motions: list[tuple[float, float, float, bool]], frame_count: int) -> str:
+    """Describe an unusable libvidstab global-motion fit, or return an empty string.
+
+    The last field marks fits for which the robust estimator had to fall back.  A fallback by
+    itself is harmless (the first frame always has one), but a large fallback transform is not: it
+    spreads into neighbouring frames and makes an otherwise steady shot lurch.
+    """
+    if not motions:
+        return "no motion could be measured"
     # The no-fields transform for frame zero is intentionally marked as a fallback.
     suspicious = [
         (x, y, angle)
@@ -168,6 +174,56 @@ def unreliable_motion_report(path: Path, frame_count: int) -> str:
         f"{len(suspicious)} unreliable frame fit(s), worst translation {worst_shift:.1f}px, "
         f"worst rotation {worst_angle:.2f} degrees"
     )
+
+
+def steady_path(path: np.ndarray, radius: int) -> np.ndarray:
+    """The camera move without the weave: for each frame a parabola through the frames around it.
+
+    Where a move starts or stops, a parabola through one side of that moment fits far better.
+    """
+    count = len(path)
+    if count < 5:
+        return path.copy()
+    fits = []
+    for size in sorted({min(2 * radius + 1, count), min(max(radius + 1, 5), count)}, reverse=True):
+        spans = np.lib.stride_tricks.sliding_window_view(path, size)
+        powers = np.vander(np.linspace(-1, 1, size), 3)
+        curves = spans @ np.linalg.pinv(powers).T @ powers.T
+        fits.append((size, curves, ((curves - spans) ** 2).sum(axis=1) / (size - 3)))
+    steady = np.empty(count)
+    for frame in range(count):
+        size, curves, errors = fits[0]
+        first = min(max(frame - radius, 0), count - size)
+        steady[frame] = curves[first, frame - first]
+        best = 0.15 * errors[first]
+        for size, curves, errors in fits:
+            low, high = max(0, frame - size + 1), min(frame, count - size)
+            first = low + int(np.argmin(errors[low:high + 1]))
+            if errors[first] < best:
+                best = errors[first]
+                steady[frame] = curves[first, frame - first]
+    return steady
+
+
+def corrections(motions: list[tuple[float, float, float, bool]], args: argparse.Namespace) -> np.ndarray:
+    """Shift and rotation per frame that take out the weave, within what the zoom hides.
+
+    Without zoom nothing is hidden: the picture keeps its full size and shows black edges as it moves.
+    """
+    path = np.cumsum(np.array([motion[:3] for motion in motions]), axis=0)
+    fix = path - np.stack([steady_path(column, int(args.smoothing)) for column in path.T], axis=1)
+    width, height, zoom = args._width, args._height, float(args.zoom) / 100
+    most = math.radians(float(args.max_angle)) or math.pi
+    if zoom:
+        most = min(most, zoom * min(width, height) / max(width, height) / 3)
+    fix[:, 2] = np.clip(fix[:, 2], -most, most)
+    corner = np.sin(np.abs(fix[:, 2]))
+    for axis, size, across in ((0, width, height), (1, height, width)):
+        most = np.full(len(fix), float(args.max_shift) or np.inf)
+        if zoom:
+            most = np.minimum(most, np.maximum(0, (size * zoom - across * corner) / 2 - 1))
+        fix[:, axis] = np.clip(fix[:, axis], -most, most)
+    return fix
 
 
 def probe_streams(ffmpeg: str, source: Path) -> dict[str, Any]:
@@ -212,54 +268,61 @@ def stabilize_shot(
     pix_fmt: str,
 ) -> Path:
     frames = max(1, end - start)
-    smoothing = min(max(1, int(args.smoothing)), max(1, (frames - 1) // 2))
+    tracking_name = f"shot_{index:04d}_tracking.trf"
     transform_name = f"shot_{index:04d}.trf"
     chunk = work_dir / f"shot_{index:04d}.mkv"
-    trim = f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,format={pix_fmt}"
+    source_input, trim = frame_range_input(ffmpeg, source, start, end)
+    source_input = [*source_input, "-map", "0:v:0"]
+    trim = f"{trim},setpts=PTS-STARTPTS,format={pix_fmt}"
     detect = (
-        f"{trim},vidstabdetect=result='{filter_path(transform_name)}':"
+        f"{trim},vidstabdetect=result='{filter_path(tracking_name)}':"
         "shakiness=5:accuracy=15:stepsize=6:mincontrast=0.08"
     )
     run(
-        [ffmpeg, "-hide_banner", "-y", "-i", str(source), "-map", "0:v:0", "-vf", detect, "-an", "-f", "null", "-"],
+        [ffmpeg, "-hide_banner", "-y", *source_input, "-vf", detect, "-an", "-f", "null", "-"],
         cwd=work_dir,
         label=f"Shot {index + 1}: analysing frames {start}-{end - 1}",
     )
-
-    max_shift = -1 if int(args.max_shift) <= 0 else int(args.max_shift)
-    max_angle = -1.0 if float(args.max_angle) <= 0 else math.radians(float(args.max_angle))
-    transform = (
-        f"{trim},vidstabtransform=input='{filter_path(transform_name)}':smoothing={smoothing}:"
-        f"maxshift={max_shift}:maxangle={max_angle:.8f}:crop=black:relative=1:"
-        f"optzoom=0:zoom={float(args.zoom):.4f}:interpol=bicubic:debug=1,"
-        f"fps={fps:.10f},setsar=1"
-    )
+    # libvidstab fits the movement of the whole shot before its first frame and writes it down.
     motion_report = work_dir / "global_motions.trf"
     motion_report.unlink(missing_ok=True)
-    command = [
-        ffmpeg, "-hide_banner", "-loglevel", "warning", "-y", "-i", str(source), "-map", "0:v:0", "-vf", transform,
-        "-an", "-fps_mode", "cfr", "-r", f"{fps:.10f}",
-        *encoder_args(args.intermediate_profile, pix_fmt), *container_args(str(chunk), args.intermediate_profile), str(chunk),
-    ]
-    run(command, cwd=work_dir, label=f"Shot {index + 1}: stabilizing {frames} frames")
-    unreliable = unreliable_motion_report(motion_report, frames)
+    measure = f"{trim},vidstabtransform=input='{filter_path(tracking_name)}':smoothing=0:optzoom=0:debug=1"
+    run(
+        [ffmpeg, "-hide_banner", "-loglevel", "warning", "-y", *source_input, "-vf", measure,
+         "-frames:v", "1", "-an", "-f", "null", "-"],
+        cwd=work_dir,
+        label=f"Shot {index + 1}: measuring camera movement",
+    )
+    motions = read_motions(motion_report)
+    unreliable = unreliable_motion_report(motions, frames)
+    transform = (
+        f"{trim},vidstabtransform=input='{filter_path(transform_name)}':smoothing=0:relative=0:crop=black:"
+        f"optzoom=0:zoom={float(args.zoom):.4f}:interpol=bicubic,"
+        f"fps={fps:.10f},setsar=1"
+    )
     if unreliable:
         print(
             f"Shot {index + 1}: motion tracking is unreliable ({unreliable}); "
             "preserving the original shot instead of applying false camera movement.",
             flush=True,
         )
-        passthrough = f"{trim},fps={fps:.10f},setsar=1"
-        run(
-            [
-                ffmpeg, "-hide_banner", "-y", "-i", str(source), "-map", "0:v:0", "-vf", passthrough,
-                "-an", "-fps_mode", "cfr", "-r", f"{fps:.10f}",
-                *encoder_args(args.intermediate_profile, pix_fmt),
-                *container_args(str(chunk), args.intermediate_profile), str(chunk),
-            ],
-            cwd=work_dir,
-            label=f"Shot {index + 1}: writing safe unstabilized fallback",
+        video_filter, label = f"{trim},fps={fps:.10f},setsar=1", "writing safe unstabilized fallback"
+        (work_dir / transform_name).touch()
+    else:
+        (work_dir / transform_name).write_text(
+            "".join(f"{frame} {x:.6f} {y:.6f} {angle:.8f} 0 0\n" for frame, (x, y, angle) in enumerate(corrections(motions, args))),
+            encoding="utf-8",
         )
+        video_filter, label = transform, f"stabilizing {frames} frames"
+    run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "warning", "-y", *source_input, "-vf", video_filter,
+            "-an", "-fps_mode", "cfr", "-r", f"{fps:.10f}",
+            *encoder_args(args.intermediate_profile, pix_fmt), *container_args(str(chunk), args.intermediate_profile), str(chunk),
+        ],
+        cwd=work_dir,
+        label=f"Shot {index + 1}: {label}",
+    )
     if hasattr(args, '_scene_reports'):
         args._scene_reports.append({'start': start, 'end': end,
             'status': 'fallback' if unreliable else 'stabilized', 'reason': unreliable,
@@ -333,9 +396,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Scene-aware archive-film stabilization with FFmpeg/libvidstab.")
     parser.add_argument("--source", required=True, help="Input video. Relative paths resolve from the repository root.")
     parser.add_argument("--output", type=Path, help="Output path. Defaults to intermediate/stabilized.")
-    parser.add_argument("--smoothing", type=int, default=12, help="Motion smoothing radius in frames (1-1000).")
-    parser.add_argument("--max-shift", type=int, default=48, help="Maximum translation correction in pixels; 0 is unlimited.")
-    parser.add_argument("--max-angle", type=float, default=3.0, help="Maximum rotation correction in degrees; 0 is unlimited.")
+    parser.add_argument("--smoothing", type=int, default=12, help="Movement that swings within this many frames counts as weave (1-1000).")
+    parser.add_argument("--max-shift", type=int, default=48, help="Maximum translation correction in pixels, never beyond the zoom margin; 0 sets no further limit.")
+    parser.add_argument("--max-angle", type=float, default=3.0, help="Maximum rotation correction in degrees, never beyond the zoom margin; 0 sets no further limit.")
     parser.add_argument("--zoom", type=float, default=3.0, help="Fixed safety zoom percentage used to hide transformed edges.")
     parser.add_argument("--shot-threshold", type=float, default=0.075, help="Shot detector sensitivity threshold.")
     parser.add_argument("--min-shot-seconds", type=float, default=1.0, help="Minimum detected shot length.")

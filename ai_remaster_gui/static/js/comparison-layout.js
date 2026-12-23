@@ -279,7 +279,7 @@ function mountComparisonLayout(title) {
   page.querySelector('#denoiseComparePlayers').after(inputContext);
   if(comparisonStageKey()==='stabilize') {
     const warning=document.createElement('p');warning.className='inline-warning';
-    warning.textContent='0% means no additional fixed zoom, not complete picture preservation. Translation, rotation and bicubic resampling still change pixels and can expose black borders or clip source content. 3% does not guarantee border-free output. Difference shows geometry changes, not restoration quality.';
+    warning.textContent='0% means no additional fixed zoom, not complete picture preservation. Translation, rotation and bicubic resampling still change pixels, and black borders show where the picture was moved. With zoom they stay hidden. Difference shows geometry changes, not restoration quality.';
     page.querySelector('#denoiseComparePlayers').before(warning);
     const report=document.createElement('details');report.className='comparison-input-context';
     report.innerHTML='<summary data-stabilization-scene-summary>Stabilization scene report</summary><div data-stabilization-scenes role="status"></div>';

@@ -116,10 +116,11 @@ class CommercialDefectDetectorsIntegrationTests(unittest.TestCase):
             self.assertEqual(st["mask_values"]["sensitivity"], 0.70)
 
     def test_3_backward_compatibility_with_existing_saved_presets(self) -> None:
-        """Historical defaults, saved projects without detector, and 'temporal' alias are preserved."""
-        # 1. Project without detector defaults to farneback_3f / temporal
+        """The 'temporal' alias of older projects is preserved; new projects start with one consistent preset."""
+        # 1. The stage defaults are exactly the preset that they name
         defaults = runtime_settings.base_settings()
-        self.assertEqual(defaults["dust"]["detector"], "farneback_3f")
+        self.assertEqual(dust.options(defaults["dust"])["preset"], defaults["dust"]["preset"])
+        self.assertEqual(defaults["dust"]["repair"], "motion_fill")
         self.assertEqual(defaults["cleanup"]["defect_detector"], "farneback_3f")
 
         # 2. Historical 'temporal' alias is accepted and mapped without error

@@ -269,13 +269,12 @@ def cleanup_identity(
         elif deflicker_method in ("ffmpeg_median", "ffmpeg_am"):
             if deflicker_window not in (3, 5, 7, 9):
                 raise ValueError("FFmpeg deflicker window must be 3, 5, 7 or 9")
-            # Median's existing v1 identity is preserved. Mean gets a distinct
-            # algorithm key even for the same window and input.
+            # v1 was applied across cuts.
             identity.update({
                 "light_deflicker": True,
                 "deflicker_algorithm": (
-                    "ffmpeg_median_v1" if deflicker_method == "ffmpeg_median"
-                    else "ffmpeg_am_v1"
+                    "ffmpeg_median_v2" if deflicker_method == "ffmpeg_median"
+                    else "ffmpeg_am_v2"
                 ),
                 "deflicker_window": int(deflicker_window),
             })

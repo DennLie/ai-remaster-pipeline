@@ -193,7 +193,7 @@ def build_restoration_provenance(
       - preset: preset ID and version
       - repair_policy: resolved RepairInclusionPolicy
       - channel_provenance: native vs derived channel origins
-      - repair_backend: 'telea', 'propainter', or 'dart_composite'
+      - repair_backend: 'motion_fill', 'telea', 'propainter', or 'dart_composite'
       - effective_mask_hash: SHA-256 of the effective repair mask used
       - source_video: source clip ID/path
       - output_video: restored video artifact ID/path
@@ -248,8 +248,8 @@ def build_restoration_provenance(
         policy_str = str(repair_policy).lower()
 
     norm_backend = str(repair_backend).lower()
-    if norm_backend not in ('telea', 'propainter', 'dart_composite', 'dart'):
-        raise ValueError(f"Unsupported repair backend: '{repair_backend}'. Choose telea, propainter, or dart_composite.")
+    if norm_backend not in ('motion_fill', 'telea', 'propainter', 'dart_composite', 'dart'):
+        raise ValueError(f"Unsupported repair backend: '{repair_backend}'. Choose motion_fill, telea, propainter, or dart_composite.")
     if norm_backend == 'dart':
         norm_backend = 'dart_composite'
 

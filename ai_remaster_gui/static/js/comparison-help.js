@@ -1,7 +1,7 @@
 /* Read-only contextual help. Mount again after rendering; no processing state is read or written. */
 const comparisonHelpMethods = Object.freeze({
   zoom0: 'FFmpeg/libvidstab with no additional fixed zoom. Motion correction can still expose borders and clip source content. Bicubic resampling changes pixels; inspect pans, grain and frame edges.',
-  zoom3: 'The same FFmpeg/libvidstab motion settings, with 3% additional fixed zoom to conceal transformed edges. Crops the field of view and does not guarantee border-free output.',
+  zoom3: 'The same FFmpeg/libvidstab motion settings, with 3% additional fixed zoom. The picture never moves further than the zoom hides, so no edges show. Crops the field of view.',
   current: 'Uses the current pipeline stabilization parameters, including any custom zoom. This can match the 0% or 3% variant; matching renders are reused.',
   hqdn3d: 'HQDN3D reduces noise across space and time. Inspect moving edges for trails and fine grain for smoothing.',
   nlmeans: 'NLMeans averages similar image patches. Inspect fine texture and grain for loss of detail.',
@@ -43,9 +43,9 @@ function comparisonMethodHelp(method) {
   return (comparisonHelpMethods[method] || '')+(effort ? ` Effort: ${effort[0]} · ${effort[1]}. ${effort[2]} Qualitative estimate, not a benchmark or quality ranking. Total time also depends on hardware, settings and delivery encoding.` : '');
 }
 const comparisonHelpFields = Object.freeze({
-  smoothing: 'Motion smoothing radius in frames. Inspect intentional pans and transitions; stronger smoothing is not automatically more faithful.',
-  max_shift: 'Maximum correction in pixels. IMPORTANT: 0 means unlimited correction, not disabled translation.',
-  max_angle: 'Maximum rotation correction in degrees. IMPORTANT: 0 means unlimited correction, not disabled rotation.',
+  smoothing: 'Movement that swings back and forth within this many frames counts as weave and is removed. Pans stay as they are.',
+  max_shift: 'Maximum correction in pixels, never beyond what the zoom hides. 0 sets no further limit; it does not turn the correction off.',
+  max_angle: 'Maximum rotation correction in degrees, never beyond what the zoom hides. 0 sets no further limit; it does not turn the correction off.',
   zoom: 'Additional fixed zoom for the current pipeline settings. The 0% and 3% comparison variants override only this value. No zoom does not guarantee no image loss.',
   scene_aware: 'Restart motion analysis at detected hard cuts. Turn off only for a genuinely continuous shot; cut detection can fail.',
   shot_threshold: 'Hard-cut detection threshold. Inspect the boundaries; image-content changes can be mistaken for cuts.',

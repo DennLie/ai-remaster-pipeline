@@ -368,7 +368,7 @@ def _stage_reasons(
             reasons.append("ProPainter is non-commercial (NTU S-Lab License 1.0)")
         elif method == "dart" or det in ("dart", "dart_harness") or preset.startswith("dart_"):
             reasons.append("DART adapted RTN code rights remain unresolved")
-        elif method != "telea":
+        elif method not in {"telea", "motion_fill"}:
             reasons.append("unknown Dust & Scratches repair method")
         if det not in ("dart", "dart_harness"):
             from .dust_e2_adapter import DETECTOR_NAME as E2_DETECTOR_NAME, E2_DETECTOR_INFO

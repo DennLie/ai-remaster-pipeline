@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import cv2
 import numpy as np
@@ -119,22 +120,27 @@ def apply_gain(frame: np.ndarray, gain: float) -> np.ndarray:
     return cv2.LUT(frame, lut)
 
 
-def analyze_video(source: Path, strength: float, max_correction: float, radius: int = 5) -> dict[str, Any]:
+def read_frames(source: Path) -> Iterator[np.ndarray]:
     capture = cv2.VideoCapture(str(source))
     if not capture.isOpened():
         raise RuntimeError(f"Cannot open Deflicker video: {source}")
-    luminances: list[float] = []
-    histograms: list[np.ndarray] = []
     try:
         while True:
             ok, frame = capture.read()
             if not ok:
-                break
-            v, hist = frame_luma(frame)
-            luminances.append(v)
-            histograms.append(hist)
+                return
+            yield frame
     finally:
         capture.release()
+
+
+def analyze_video(source: Path, strength: float, max_correction: float, radius: int = 5) -> dict[str, Any]:
+    luminances: list[float] = []
+    histograms: list[np.ndarray] = []
+    for frame in read_frames(source):
+        v, hist = frame_luma(frame)
+        luminances.append(v)
+        histograms.append(hist)
     if not luminances:
         raise ValueError(f"No decodable video frames: {source}")
     gains, cuts = calculate_gains(
@@ -253,11 +259,13 @@ def prepare_ffmpeg_deflicker(
 ) -> Path:
     """Build a cached FFmpeg median or arithmetic-mean deflicker variant.
 
-    Unlike ARP's shot-aware gain model this is FFmpeg's temporal median filter.
-    It can alter intentional fades and scene transitions. No gain report is
-    fabricated because the filter does not apply one global per-frame gain.
+    FFmpeg's filter knows no cuts and would carry the brightness of one shot into
+    the next, so it runs on each shot by itself. It can alter intentional fades. No
+    gain report is fabricated because the filter does not apply one global per-frame gain.
     """
-    from common import file_fingerprint, replace_with_retry, resumable_output, root_relative, write_signature
+    from common import file_fingerprint, frame_range_input, replace_with_retry, resumable_output, root_relative, write_signature
+    from film_motion_repair import shot_starts
+    from stream_copy import copy_join
     from intermediate_video import codec_args, container_args
 
     method = getattr(args, 'deflicker_method', 'ffmpeg_median')
@@ -271,7 +279,7 @@ def prepare_ffmpeg_deflicker(
     fps = float(info.get("fps") or 24.0)
     signature = {
         "tool": f"film_deflicker.py/{method}",
-        "version": 1,
+        "version": 2,
         "source": root_relative(source),
         "source_fingerprint": file_fingerprint(source),
         "geometry": [width, height],
@@ -290,37 +298,32 @@ def prepare_ffmpeg_deflicker(
     work_dir.mkdir(parents=True, exist_ok=True)
     partial = output.with_suffix(".partial.mkv")
     partial.unlink(missing_ok=True)
-    command = [
-        ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-        "-i", str(source),
-        "-vf", f"deflicker=size={window}:mode={mode}",
-        "-an", "-r", f"{fps:.8f}",
-        *codec_args(args.intermediate_profile, fast=True),
-        *container_args(str(partial), args.intermediate_profile),
-        str(partial),
-    ]
-    try:
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if result.returncode != 0 or not partial.is_file():
-            error = result.stderr.decode("utf-8", errors="replace").strip()
-            raise RuntimeError(error or f"FFmpeg Median failed with exit code {result.returncode}")
-        replace_with_retry(partial, output, f"FFmpeg {mode} Deflicker")
-        write_signature(output, signature)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
+    starts, total = shot_starts(read_frames(source))
+    shots = list(zip(starts, [*starts[1:], total]))
+    container = container_args(str(partial), args.intermediate_profile)
+    with tempfile.TemporaryDirectory(prefix="shots_", dir=work_dir) as folder:
+        clips = []
+        for index, (start, end) in enumerate(shots):
+            clips.append(Path(folder) / f"{index:05d}.mkv")
+            source_input, trim = frame_range_input(ffmpeg, source, start, end)
+            size = min(window, (end - start - 1) // 2 * 2 + 1)      # with fewer frames than its window it turns black
+            steady = f",deflicker=size={size}:mode={mode}" if size > 1 else ""
+            result = subprocess.run([
+                ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", *source_input, "-an",
+                "-vf", f"{trim},setpts=N/({fps:.8f}*TB),fps={fps:.8f}{steady}",
+                "-r", f"{fps:.8f}", *codec_args(args.intermediate_profile, fast=True), *container, str(clips[-1]),
+            ], capture_output=True)
+            if result.returncode:
+                error = result.stderr.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(error or f"FFmpeg {mode} Deflicker failed with exit code {result.returncode}")
+            print(f"FFmpeg {mode} Deflicker: shot {index + 1}/{len(shots)}", flush=True)
+        if not copy_join(ffmpeg, clips, partial, total, container):
+            raise RuntimeError(f"FFmpeg {mode} Deflicker lost frames between the shots; it was not saved.")
+    replace_with_retry(partial, output, f"FFmpeg {mode} Deflicker")
+    write_signature(output, signature)
     print(
-        f"FFmpeg {'Median' if mode == 'median' else 'Arithmetic Mean'} Deflicker: {window}-frame temporal {mode}; "
-        "not shot-aware, no global-gain analysis. Inspect cuts and fades.",
+        f"FFmpeg {'Median' if mode == 'median' else 'Arithmetic Mean'} Deflicker: {window}-frame temporal {mode} "
+        f"in {len(shots)} shot(s); no global-gain analysis. Inspect fades.",
         flush=True,
     )
     return output
-
-
-def prepare_ffmpeg_median_deflicker(
-    ffmpeg: str, source: Path, work_dir: Path, info: dict[str, Any], args: Any
-) -> Path:
-    """Compatibility wrapper for callers of the original Median-only helper."""
-    from argparse import Namespace
-    return prepare_ffmpeg_deflicker(ffmpeg, source, work_dir, info,
-                                   Namespace(**{**vars(args), "deflicker_method": "ffmpeg_median"}))

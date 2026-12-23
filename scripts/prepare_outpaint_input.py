@@ -9,7 +9,7 @@ from pathlib import Path
 
 import cv2
 
-from common import ensure_inherited_permissions, file_fingerprint, format_time, resolve_path, root_relative, resumable_output, write_signature
+from common import ensure_inherited_permissions, file_fingerprint, format_time, picture_frames, resolve_path, root_relative, resumable_output, write_signature
 from intermediate_video import codec_args as intermediate_codec_args, container_args
 from outpaint_geometry import crop_box, source_placement
 
@@ -37,6 +37,7 @@ def probe_video(path: Path) -> dict:
     cap.release()
     if width <= 0 or height <= 0:
         raise RuntimeError(f'Could not probe video dimensions: {path}')
+    frames = picture_frames(path, fps, frames)
     return {'width': width, 'height': height, 'fps': fps, 'frames': frames, 'duration': frames / fps if fps else 0}
 
 

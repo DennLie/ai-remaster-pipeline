@@ -215,13 +215,13 @@ When Dearchive is enabled it defaults to 4.04-second chunks (97 frames at 24 fps
 
 ### Stabilization
 
-Optional and off by default. Stabilization uses FFmpeg's two-pass libvidstab filters to estimate and correct translation and rotation. ARP detects hard cuts and analyses each detected scene independently. Detection can fail; continuous-shot mode bypasses these resets. The GUI does not use colour-reference sections as camera cuts; the CLI accepts an explicitly authored cut-only manifest. Smoothing, maximum translation/rotation, fixed additional zoom, and shot sensitivity are adjustable. A translation or rotation limit of **0 means unlimited**, not disabled correction. Stabilized masters inherit the global Intermediate Stage Video profile from Settings. Stabilization runs after Clean Up and before Outpainting or Colorization.
+Optional and off by default. Stabilization measures the movement with FFmpeg's libvidstab filters and takes out the part that swings back and forth within **Weave length** frames, both translation and rotation. Pans and other camera moves stay as they are. ARP detects hard cuts and analyses each detected scene independently. Detection can fail; continuous-shot mode bypasses these resets. The GUI does not use colour-reference sections as camera cuts; the CLI accepts an explicitly authored cut-only manifest. Weave length, maximum translation/rotation, fixed additional zoom, and shot sensitivity are adjustable. The correction never moves the picture further than the zoom hides, so no black edges appear; at 0% zoom they do. A translation or rotation limit of **0 sets no further limit**, it does not disable the correction. Stabilized masters inherit the global Intermediate Stage Video profile from Settings. Stabilization runs after Clean Up and before Outpainting or Colorization.
 
 The comparison workspace offers **0% additional zoom**, **3% additional zoom**, and **Current pipeline settings** (including existing custom zoom values). The fixed variants override only zoom; all motion settings are identical. Current settings may match either fixed variant, in which case the completed render is reused. Existing projects and the 3% default are unchanged.
 
 Review inspects one result; Labor retains a separate multi-comparison selection. Inspection, reference changes and comparison selection never render or adopt automatically. Confirm missing-variant rendering explicitly, then choose **Use for pipeline** to adopt a finished result. Adoption rechecks its source, parameters, format and matching frame geometry/count. The default reference is the actual stage input, including enabled upstream processing and Clean Up. Original-source comparison is display-only and requires compatible geometry and an aligned source-section timeline. Playback is frame-locked but compressed; Exact still decodes master frames for Difference, Wipe and native 1:1 inspection.
 
-**No additional zoom does not mean no image loss.** Translation and rotation can still move source content outside the output frame or expose black borders; bicubic interpolation changes pixels. A 3% zoom crops the field of view and does not guarantee border-free output. Difference includes geometric changes, not proof of better restoration.
+**No additional zoom does not mean no image loss.** Translation and rotation can still move source content outside the output frame or expose black borders; bicubic interpolation changes pixels. A 3% zoom crops the field of view. Difference includes geometric changes, not proof of better restoration.
 
 Below the videos, **Stabilization scene report** identifies scenes where correction was applied or the entire scene was re-encoded without stabilization after unreliable tracking. The fallback count remains visible when details are collapsed. This fallback does not mean the scene was successfully stabilized or copied bit-for-bit. Reports are bound to the completed output and its provenance; older cached results without a report say so rather than inventing success. Explicitly rerender the pipeline selection with Force enabled to record a report. Comparison subset batches run locally; choose This computer, or retain RunPod and use Render pipeline selection for the existing remote stage runner.
 
@@ -242,7 +242,15 @@ analysis-only: switch back to Stage input for repair/adoption. Original masks
 are never silently mapped onto stabilised, cropped or resized stage images.
 
 Optional and off by default, after Stabilization. Calculate and inspect masks,
-request repair of the saved mask, then explicitly adopt the result. CPU options
+request repair of the saved mask, then explicitly adopt the result. The default,
+**Recommended · Dust, blotches and scratches**, compares each frame with its
+motion-aligned neighbours in the same shot and follows running scratches over the
+shot. **Fill from neighbouring frames** then copies what those frames show at the
+marked place. Both work on any length and size of footage and leave a frame alone
+where its motion cannot be followed. Lines that may belong to the scene (a post, a
+door frame) appear only in the **Unclassified** channel; mark them by hand if they are
+scratches. Things that race past, sparks and rain can still be marked in single
+frames, so look through the mask before the repair. Other CPU options
 are the unchanged legacy scratch detector, temporal dust proposals and
 experimental windowed Temporal Ridge; Telea is the classical repair control.
 ProPainter uses the same frozen CPU mask. DART is an optional ARP-managed, pinned

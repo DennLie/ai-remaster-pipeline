@@ -35,7 +35,7 @@ class AnalysisPublicationTests(unittest.TestCase):
             report=dust.manifest(stage,source,{},'mask')
             with self.assertRaises(FileNotFoundError):dust.saved_mask(source,{})
             self.assertEqual(dust.matrix_state(SimpleNamespace(stabilized_source_for_downstream=lambda:str(source),running_stage_key=''))['variants'],[])
-            # Corruption and absent reports must fail closed, without regenerating masks.
+            # A changed result must fail closed, without regenerating masks.
             mask=stage/'effective_mask.mkv';original=mask.read_bytes();mask.write_bytes(b'changed')
             with patch.object(dust,'masks_for',side_effect=AssertionError('must not detect again')),self.assertRaisesRegex(ValueError,'Pending Dust'):
                 dust.run(source,{},'mask')
@@ -46,15 +46,22 @@ class AnalysisPublicationTests(unittest.TestCase):
             self.assertEqual(dust.manifest(target,source,{},'mask'),report)
             self.assertFalse((target/'repaired.mkv').exists())
 
-    def test_incomplete_pending_analysis_is_preserved_and_never_recomputed(self):
-        with tempfile.TemporaryDirectory() as td,patch.object(dust,'ROOT',Path(td)):
-            source=Path(td)/'source.mkv';source.write_bytes(b'fixture')
-            target=dust.folder_for(source,{})
-            pending=target.parent/f'.{target.name}.analysis-fixture';pending.mkdir(parents=True)
-            marker=pending/'partial';marker.write_bytes(b'keep')
-            with patch.object(dust,'masks_for',side_effect=AssertionError('must not detect')),self.assertRaisesRegex(ValueError,'incomplete'):
-                dust.run(source,{},'mask')
-            self.assertEqual(marker.read_bytes(),b'keep');self.assertFalse(target.exists())
+    def test_a_stopped_analysis_does_not_block_the_next_one(self):
+        for values in ({},{'preset':'motion_standard'}):
+            with self.subTest(values),tempfile.TemporaryDirectory() as td,patch.object(dust,'ROOT',Path(td)):
+                source=Path(td)/'source.mkv'
+                writer=dust.Writer(source,{'frames':5,'width':96,'height':64,'fps':'12'})
+                for _ in range(5):writer.write(np.full((64,96,3),100,np.uint8))
+                writer.close()
+                stop=Path(td)/'stop';write=dust.Writer.write
+                def stop_midway(self,image):
+                    write(self,image)
+                    if self.path.name=='uncertain_mask.mkv' and self.count==2:stop.touch()
+                with patch.object(dust.Writer,'write',stop_midway),self.assertRaisesRegex(ValueError,'stop requested'):
+                    dust.run(source,values,'mask',cancel_file=stop)
+                stop.unlink()
+                self.assertEqual(dust.run(source,values,'mask')['metadata']['frames'],5)
+                self.assertEqual(list(dust.folder_for(source,values).parent.glob('.*.analysis-*')),[])
 
     def test_transient_publication_lock_is_retried(self):
         with tempfile.TemporaryDirectory() as td,patch.object(dust,'ROOT',Path(td)):
