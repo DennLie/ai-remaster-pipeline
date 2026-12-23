@@ -24,14 +24,14 @@ test('Clean Up provides permanent three-up exact frame inspection independently 
   assert.match(cleanup, /data-fi-still-before/);
   assert.match(cleanup, /data-fi-still-after/);
   assert.match(cleanup, /data-fi-difference/);
-  assert.match(cleanup, /PIXELDIFFERENZ · verstärkt/);
+  assert.match(cleanup, /PIXEL DIFFERENCE · amplified/);
   assert.match(cleanup, /data-fi-diff-mode/);
   assert.match(cleanup, /data-fi-diff-contrast/);
-  assert.doesNotMatch(cleanup, /Einzelbilder (anzeigen|ausblenden)/);
+  assert.doesNotMatch(cleanup, /(Show|Hide) stills/);
   assert.doesNotMatch(cleanup, /data-fi-open|data-fi-close/);
   const stabilize = api.frameInspectorHtml('stabilize');
   assert.doesNotMatch(stabilize, /data-fi-difference/);
-  assert.match(stabilize, /Zum Video zurück/);
+  assert.match(stabilize, /Back to the video/);
 });
 
 test('identical frames produce a dark difference and zero change', () => {
@@ -56,7 +56,7 @@ test('brightened and darkened pixels have different diagnostic colors', () => {
 test('pixel difference refuses different frame dimensions', () => {
   const api = browserFunctions();
   assert.throws(() => api.cleanupDifferencePixels(new Uint8ClampedArray(8), new Uint8ClampedArray(4), 2, 1),
-    /Bildgrößen/);
+    /identical dimensions/);
 });
 
 test('cleanup playback has no mode lock and the exact wipe uses inspector stills', () => {
@@ -71,7 +71,7 @@ test('cleanup playback has no mode lock and the exact wipe uses inspector stills
 test('Clean Up wipe grip tracks exact split, fades near edges and labels final state', () => {
   assert.match(review, /class="cleanup-exact-wipe-handle"/);
   assert.match(review, /wipe-grip-original">ORIGINAL<\/span>/);
-  assert.match(review, /wipe-grip-result">ERGEBNIS<\/span>/);
+  assert.match(review, /wipe-grip-result">RESULT<\/span>/);
   assert.match(review, /data-wipe-current-view/);
   assert.match(review, /comparisonWipeGripOpacity\(width, grip\.offsetWidth \|\| 180, amount\)/);
   assert.match(review, /comparisonWipeVisibleState\(amount, resultLabel\)/);
@@ -87,9 +87,9 @@ test('Clean Up wipe grip tracks exact split, fades near edges and labels final s
   assert.equal(ctx.comparisonWipeGripOpacity(640, 180, 100), 0);
   assert.equal(ctx.comparisonWipeGripOpacity(640, 180, 15), 0);
   assert.equal(ctx.comparisonWipeGripOpacity(640, 180, 20), 1);
-  assert.equal(ctx.comparisonWipeVisibleState(0, 'Localized · experimentell'), 'NUR Localized · experimentell · 100 %');
-  assert.equal(ctx.comparisonWipeVisibleState(100), 'NUR ORIGINAL · 100 %');
-  assert.equal(ctx.comparisonWipeVisibleState(50), '50 % ORIGINAL · 50 % ERGEBNIS');
+  assert.equal(ctx.comparisonWipeVisibleState(0, 'Localized · experimental'), 'ONLY Localized · experimental · 100%');
+  assert.equal(ctx.comparisonWipeVisibleState(100), 'ONLY ORIGINAL · 100%');
+  assert.equal(ctx.comparisonWipeVisibleState(50), '50% ORIGINAL · 50% RESULT');
 });
 
 test('Clean Up settings are a permanent left sidebar and metrics are above the video', () => {
@@ -102,7 +102,7 @@ test('Clean Up settings are a permanent left sidebar and metrics are above the v
   assert.match(markup, /class="card editor-viewer cleanup-workspace-viewer"/);
   assert.match(markup, /class="cleanup-results-overview"/);
   assert.match(markup, /class="cleanup-results-metrics"/);
-  assert.match(markup, /Was wurde verändert\?/);
+  assert.match(markup, /What was changed\?/);
   assert.match(markup, /data-cleanup-fold="analysis"/);
   assert.doesNotMatch(markup, /cleanup-params-fold/);
   assert.ok(markup.indexOf('cleanup-settings-sidebar') < markup.indexOf('cleanup-workspace-viewer'));
@@ -137,7 +137,7 @@ test('Impeccable hierarchy: report status and density toggle share the review he
   assert.match(markup, /aria-pressed=/);
   assert.match(markup, /page\.dataset\.cleanupDensity/);
   assert.match(markup, /next\.density = expanded \? 'focus' : 'compact'/);
-  assert.match(markup, /Weitere Messwerte und Masken/);
+  assert.match(markup, /More values and masks/);
   assert.match(markup, /cleanup-results-overview/);
 });
 
@@ -158,8 +158,8 @@ test('compact and large layouts preserve video and exact comparison panels', () 
   assert.match(css, /height:var\(--cleanup-compact-still\)/);
   assert.match(css, /@media\(pointer:coarse\)/);
   assert.match(css, /\.cleanup-editor-page button:focus-visible/);
-  assert.match(review, /Beide abspielen/);
-  assert.match(review, /Balken anklicken: exakten Frame anzeigen/);
+  assert.match(review, /Play both/);
+  assert.match(review, /Click a bar to show its exact frame/);
 });
 
 test('correction bars have full-height click target while color encodes amplitude', () => {
@@ -206,7 +206,7 @@ test('sidebar execution actions stay visible near the top of lengthy settings', 
 test('source-only exact frame UI remains available without a processed output', () => {
   const api = browserFunctions();
   const sourceHtml = api.cleanupSourceInspectorHtml();
-  assert.match(sourceHtml, /Original · Einzelbildansicht/);
+  assert.match(sourceHtml, /Original · stills/);
   assert.match(sourceHtml, /data-source-prev10/);
   assert.match(sourceHtml, /data-source-next/);
   assert.match(sourceHtml, /data-source-zoom/);
@@ -250,15 +250,15 @@ test('FFmpeg bar shows turquoise brightening and orange darkening in the same fr
       {frame:1,mean_abs_luma:4,brighten_mean_luma:3,darken_mean_luma:1},
       {frame:1,mean_abs_luma:3,brighten_mean_luma:2,darken_mean_luma:1}
     ]
-  }), /Inkonsistente/);
+  }), /brightness values in the FFmpeg report do not match/);
   assert.match(review, /fetch\('\/api\/cleanup-frame-differences'/);
   assert.match(review, /slider\.insertAdjacentElement\('afterend', rail\)/);
   assert.match(review, /setupFFmpegDifferenceRail\(slider, player, before\)/);
   assert.match(review, /document\.dispatchEvent\(new CustomEvent\('arp-request-exact-frame'/);
   assert.match(review, /--bright-height/);
   assert.match(review, /--dark-height/);
-  assert.match(review, /Türkis: aufgehellt/);
-  assert.match(review, /Orange: abgedunkelt/);
+  assert.match(review, /Teal: brighter/);
+  assert.match(review, /Orange: darker/);
   assert.match(css, /\.cleanup-difference-rail \.cleanup-gain-bar\.difference::before/);
   assert.match(css, /\.cleanup-difference-rail \.cleanup-gain-bar\.difference::after/);
   const handler = fs.readFileSync(path.join(root, 'ai_remaster_gui/http_handler.py'), 'utf8');
@@ -269,13 +269,13 @@ test('Localized research is opt-in and clearly identified as not production-read
   const models = fs.readFileSync(path.join(root, 'ai_remaster_gui/models.py'), 'utf8');
   assert.match(models, /select:off\|arp\|ffmpeg_median\|ffmpeg_am\|localized_research/);
   assert.match(models, /localized_confirm_single_shot/);
-  assert.match(helpers, /Localized · Langfilm-Streaming \(experimentell\)/);
+  assert.match(helpers, /Localized · whole film \(experimental\)/);
   const picker=fs.readFileSync(path.join(root,'ai_remaster_gui/static/js/render-deflicker.js'),'utf8');
   assert.match(picker, /Localized methods are experimental/);
   assert.match(picker, /at most 240 frames/);
   assert.doesNotMatch(helpers, /data-deflicker-only=/);
   assert.doesNotMatch(helpers, /value="localized_research" disabled/);
-  assert.match(review, /LOCALIZED · EXPERIMENTELL/);
+  assert.match(review, /LOCALIZED · EXPERIMENTAL/);
   assert.match(review, /setupFFmpegDifferenceRail/);
   assert.match(review, /'localized_research'/);
 });

@@ -20,7 +20,7 @@ function cleanupDifferenceBarData(report) {
   if (!Number.isInteger(frames) || frames < 1 || !Array.isArray(samples) ||
       samples.length < 1 || samples.length > 240 ||
       report?.metric !== 'directional_mean_luma_8bit') {
-    throw new Error('Ungültiger gerichteter FFmpeg-Framebericht.');
+    throw new Error('Invalid FFmpeg frame report.');
   }
   let previous = -1, maximumDirection = 0, maximumTotal = 0;
   const values = samples.map(item => {
@@ -31,7 +31,7 @@ function cleanupDifferenceBarData(report) {
     if (!Number.isInteger(frame) || frame <= previous || frame >= frames ||
         ![value, bright, dark].every(x => Number.isFinite(x) && x >= 0 && x <= 255) ||
         Math.abs(value - bright - dark) > 0.001) {
-      throw new Error('Inkonsistente Helligkeitswerte im FFmpeg-Bericht.');
+      throw new Error('The brightness values in the FFmpeg report do not match.');
     }
     previous = frame;
     maximumDirection = Math.max(maximumDirection, bright, dark);
@@ -51,19 +51,19 @@ function setupFFmpegDifferenceRail(slider, player, before) {
   if (!['ffmpeg_median', 'ffmpeg_am', 'localized_research', 'localized_stream'].includes(method)) return;
   const rail = document.createElement('section');
   rail.className = 'cleanup-frame-rail cleanup-difference-rail';
-  rail.setAttribute('aria-label', 'Aufhellungen und Abdunklungen je Frame');
+  rail.setAttribute('aria-label', 'Brighter and darker pixels in each frame');
   rail.innerHTML = `
     <div class="cleanup-frame-rail-heading">
-      <strong>Frame-Änderungen</strong>
-      <span>Original ↔ Ergebnis · Balken anklicken: Frame auswählen</span>
+      <strong>Frame changes</strong>
+      <span>Original ↔ result · click a bar to choose its frame</span>
     </div>
-    <div class="cleanup-gain-plot" role="group" aria-label="Türkis für hellere, Orange für dunklere Pixel pro Frame"></div>
+    <div class="cleanup-gain-plot" role="group" aria-label="Teal for brighter, orange for darker pixels in each frame"></div>
     <div class="cleanup-diag-legend">
-      <span class="cleanup-bright-key">Türkis: aufgehellt</span>
-      <span class="cleanup-dark-key">Orange: abgedunkelt</span>
-      <span>Je Richtung mittlere Pixelhelligkeitsänderung (0–255); keine Deflicker-Gain-Werte.</span>
+      <span class="cleanup-bright-key">Teal: brighter</span>
+      <span class="cleanup-dark-key">Orange: darker</span>
+      <span>Mean change of pixel brightness in each direction (0–255), not the gain values of the deflicker.</span>
     </div>
-    <p class="cleanup-diag-readout" role="status">Berechne gerichtete Pixelunterschiede aus den vorhandenen Videos …</p>`;
+    <p class="cleanup-diag-readout" role="status">Measuring the differences between both videos …</p>`;
   slider.insertAdjacentElement('afterend', rail);
   player.closest('.editor-viewer')?.classList.add('has-cleanup-frame-rail');
   const plot = rail.querySelector('.cleanup-gain-plot');
@@ -80,8 +80,8 @@ function setupFFmpegDifferenceRail(slider, player, before) {
     if (match) {
       readout.textContent =
         `Frame ${frame+1}/${reportFrames}: ` +
-        `aufgehellt ${Number(match.dataset.brightLuma).toFixed(2)} / 255 · ` +
-        `abgedunkelt ${Number(match.dataset.darkLuma).toFixed(2)} / 255`;
+        `brighter by ${Number(match.dataset.brightLuma).toFixed(2)} / 255 · ` +
+        `darker by ${Number(match.dataset.darkLuma).toFixed(2)} / 255`;
     }
   };
   document.addEventListener('arp-frame-inspected', event => {
@@ -100,7 +100,7 @@ function setupFFmpegDifferenceRail(slider, player, before) {
     })
     .then(data => {
       if (!rail.isConnected) return;
-      if (!data.ok) throw new Error(data.error || 'Analyse nicht verfügbar.');
+      if (!data.ok) throw new Error(data.error || 'Analysis not available.');
       const entries = cleanupDifferenceBarData(data);
       reportFrames = data.frames;
       const fragment = document.createDocumentFragment();
@@ -113,7 +113,7 @@ function setupFFmpegDifferenceRail(slider, player, before) {
         button.dataset.darkLuma = String(entry.dark);
         button.style.setProperty('--bright-height', entry.brightHeight.toFixed(1) + '%');
         button.style.setProperty('--dark-height', entry.darkHeight.toFixed(1) + '%');
-        button.title = `Frame ${entry.frame+1}: aufgehellt ${entry.bright.toFixed(2)} / 255, abgedunkelt ${entry.dark.toFixed(2)} / 255`;
+        button.title = `Frame ${entry.frame+1}: brighter by ${entry.bright.toFixed(2)} / 255, darker by ${entry.dark.toFixed(2)} / 255`;
         button.setAttribute('aria-label', button.title);
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => {
@@ -129,12 +129,12 @@ function setupFFmpegDifferenceRail(slider, player, before) {
       const legend = rail.querySelector('.cleanup-diag-legend');
       if (legend) {
         const note = document.createElement('span');
-        note.textContent = `${data.sampled ? 'Bis zu 240 exakt angefahrene Einzelbilder, keine vollständige Filmmessung · ' : ''}Balkenhöhe je Farbe relativ zum größten sichtbaren Richtungswert.`;
+        note.textContent = `${data.sampled ? 'Up to 240 exact stills, not the whole film · ' : ''}The height of the bars is relative to the largest one of each colour.`;
         legend.appendChild(note);
       }
       highlight(selectedFrame);
     }).catch(error => {
-      if (rail.isConnected) readout.textContent = 'Frame-Änderungen nicht verfügbar: ' + error.message;
+      if (rail.isConnected) readout.textContent = 'Frame changes not available: ' + error.message;
     });
 }
 
@@ -158,8 +158,8 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
     if (oldTitle?.tagName === 'H4') oldTitle.remove();
     const rail = document.createElement('section');
     rail.className = 'cleanup-frame-rail';
-    rail.setAttribute('aria-label', 'Helligkeitskorrektur pro Einzelbild');
-    rail.innerHTML = '<div class="cleanup-frame-rail-heading"><strong>Frame-Korrekturen</strong><span>Balken anklicken: exakten Frame anzeigen</span></div>';
+    rail.setAttribute('aria-label', 'Brightness correction of each frame');
+    rail.innerHTML = '<div class="cleanup-frame-rail-heading"><strong>Frame corrections</strong><span>Click a bar to show its exact frame</span></div>';
     rail.append(plot, legend, readout);
     // Keep the hidden slider directly behind player: bindCleanupDiagnostics uses
     // slider.previousElementSibling to find the video pair.
@@ -176,15 +176,15 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
   layout.className = 'cleanup-two-up-grid';
   const resultLabel = player.dataset.deflickerMethod === 'ffmpeg_median' ? 'FFMPEG MEDIAN'
     : player.dataset.deflickerMethod === 'ffmpeg_am' ? 'FFMPEG ARITHMETIC MEAN'
-    : ['localized_research', 'localized_stream'].includes(player.dataset.deflickerMethod) ? 'LOCALIZED · EXPERIMENTELL'
-    : player.dataset.deflickerMethod === 'arp' ? 'ARP CONSERVATIVE' : 'CLEAN-UP-ERGEBNIS';
+    : ['localized_research', 'localized_stream'].includes(player.dataset.deflickerMethod) ? 'LOCALIZED · EXPERIMENTAL'
+    : player.dataset.deflickerMethod === 'arp' ? 'ARP CONSERVATIVE' : 'CLEAN UP RESULT';
   layout.innerHTML = `
     <div class="cleanup-side" data-compare-panel="before">
-      <div class="cleanup-side-heading"><strong>ORIGINAL</strong><span>Vorher · unverändert</span></div>
+      <div class="cleanup-side-heading"><strong>ORIGINAL</strong><span>Before · unchanged</span></div>
       <div class="cleanup-side-media" data-compare-side="before"></div>
     </div>
     <div class="cleanup-side" data-compare-panel="after">
-      <div class="cleanup-side-heading"><strong>${resultLabel}</strong><span>Nachher · bearbeitet</span></div>
+      <div class="cleanup-side-heading"><strong>${resultLabel}</strong><span>After · processed</span></div>
       <div class="cleanup-side-media" data-compare-side="after"></div>
     </div>`;
   player.appendChild(layout);
@@ -216,14 +216,14 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
   controls.className = 'cleanup-two-up-controls';
   controls.innerHTML = `
     <div class="cleanup-two-up-tools">
-      <button type="button" data-two-play aria-label="Beide Videos abspielen">Beide abspielen</button>
+      <button type="button" data-two-play aria-label="Play both videos">Play both</button>
       <button type="button" data-two-pause>Pause</button>
-      <button type="button" data-two-rewind>Anfang</button>
+      <button type="button" data-two-rewind>Start</button>
       <span data-two-clock class="cleanup-two-up-clock">0.000 s</span>
     </div>
-    <label class="cleanup-two-up-seek-label" for="cleanupTwoUpSeek">Gemeinsame Video-Timeline</label>
-    <input type="range" min="0" max="1" step="0.001" value="0" id="cleanupTwoUpSeek" data-two-seek aria-label="Gemeinsame Videoposition">
-    <p data-two-mode role="status">Beide Videos sind gleichzeitig sichtbar. Bei laufender Wiedergabe ist die Synchronität näherungsweise; der Frame Inspector zeigt exakt denselben Frame in beiden Spalten.</p>
+    <label class="cleanup-two-up-seek-label" for="cleanupTwoUpSeek">Position in both videos</label>
+    <input type="range" min="0" max="1" step="0.001" value="0" id="cleanupTwoUpSeek" data-two-seek aria-label="Position in both videos">
+    <p data-two-mode role="status">Both videos play together, but only roughly in step. The Frame Inspector shows exactly the same frame on both sides.</p>
     <p data-two-gain class="cleanup-two-up-gain" aria-live="polite"></p>`;
   player.parentElement.insertBefore(controls, player);
   const control = name => controls.querySelector(`[data-two-${name}]`);
@@ -292,8 +292,8 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
     rewind.disabled = false;
     seek.disabled = false;
     mode.textContent = exact()
-      ? 'Videos: annähernd synchron · Einzelbilder: exakt und angeheftet.'
-      : 'Videos: annähernd synchron · Einzelbilder: exakt.';
+      ? 'Videos: roughly in step · stills: exact and pinned.'
+      : 'Videos: roughly in step · stills: exact.';
   }
   async function playBoth() {
     const l = loop?.checked ? limits() : null;
@@ -391,9 +391,9 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
       const selected = report.samples.find(x => Number(x.frame) === Number(event.detail.frame));
       if (selected) {
         const change = (Number(selected.gain) - 1) * 100;
-        gain.textContent = `Frame ${Number(event.detail.frame)+1}: ${change>=0?'+':''}${change.toFixed(2)} % Helligkeitskorrektur`;
+        gain.textContent = `Frame ${Number(event.detail.frame)+1}: ${change>=0?'+':''}${change.toFixed(2)} % brightness correction`;
       } else {
-        gain.textContent = 'Für diesen Frame ist kein genauer Korrekturwert gespeichert.';
+        gain.textContent = 'No exact correction was saved for this frame.';
       }
     }
   });
@@ -403,7 +403,7 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
     .then(r => r.json())
     .then(meta => {
       if (!player.isConnected) return;
-      if (!meta.ok || !(Number(meta.fps)>0) || !(Number(meta.frames)>0)) throw new Error(meta.error || 'Ungültige Frame-Metadaten');
+      if (!meta.ok || !(Number(meta.fps)>0) || !(Number(meta.frames)>0)) throw new Error(meta.error || 'Invalid frame information');
       fps = Number(meta.fps);
       frameCount = Number(meta.frames);
       if (pendingVideoFrame !== null) applyFrameSeek(pendingVideoFrame);
@@ -413,7 +413,7 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
         if (Number(loopOut.value) < 2 || Number(loopOut.value) > frameCount) loopOut.value = String(frameCount);
       }
     }).catch(err => {
-      mode.textContent = 'Frame-Metadaten für den Loop nicht verfügbar: ' + err.message;
+      mode.textContent = 'No frame information for the loop: ' + err.message;
       if (loop) loop.disabled = true;
     });
   for (const video of [before,after]) video.addEventListener('loadedmetadata', updateClock);
@@ -430,36 +430,36 @@ function setupCleanupExactWipe(player) {
   // Keep the exact Wipe available on demand without forcing another tall panel.
   const resultLabel = player.dataset.deflickerMethod === 'ffmpeg_median' ? 'FFmpeg Median'
     : player.dataset.deflickerMethod === 'ffmpeg_am' ? 'FFmpeg Arithmetic Mean'
-    : ['localized_research', 'localized_stream'].includes(player.dataset.deflickerMethod) ? 'Localized · experimentell'
-    : player.dataset.deflickerMethod === 'arp' ? 'ARP Conservative' : 'Clean-Up-Ergebnis';
+    : ['localized_research', 'localized_stream'].includes(player.dataset.deflickerMethod) ? 'Localized · experimental'
+    : player.dataset.deflickerMethod === 'arp' ? 'ARP Conservative' : 'Clean Up result';
   const fold = document.createElement('details');
   fold.className = 'cleanup-wipe-fold';
-  fold.innerHTML = '<summary><strong>Wischvergleich</strong><span>Exakter Vorher/Nachher-Schieber · bei Bedarf öffnen</span></summary><section class="cleanup-exact-wipe"></section>';
+  fold.innerHTML = '<summary><strong>Wipe comparison</strong><span>Exact before/after slider · open if needed</span></summary><section class="cleanup-exact-wipe"></section>';
   const card = fold.querySelector('.cleanup-exact-wipe');
-  card.setAttribute('aria-label', 'Zusätzlicher Vorher-Nachher-Wischvergleich');
+  card.setAttribute('aria-label', 'Additional before and after wipe comparison');
   card.innerHTML = `
     <div class="cleanup-exact-wipe-heading">
-      <strong>Einzelbild: Wischvergleich</strong>
-      <span>Dasselbe Einzelbild aus beiden Videos</span>
+      <strong>Still: wipe comparison</strong>
+      <span>The same still from both videos</span>
     </div>
-    <p>Links <strong>ORIGINAL</strong>, rechts <strong>${resultLabel}</strong>.
-      Ziehe die senkrechte Linie im Bild oder benutze den Schieber darunter.</p>
-    <output class="wipe-current-view" data-wipe-current-view aria-live="off">50 % ORIGINAL · 50 % ${resultLabel}</output>
+    <p>Left <strong>ORIGINAL</strong>, right <strong>${resultLabel}</strong>.
+      Drag the vertical line in the picture or use the slider below.</p>
+    <output class="wipe-current-view" data-wipe-current-view aria-live="off">50% ORIGINAL · 50% ${resultLabel}</output>
     <div class="cleanup-exact-wipe-image" data-wipe-picture
-         aria-label="Wischvergleich von Original und bearbeitetem Einzelbild">
-      <img data-wipe-before alt="Original, unberührter Frame">
-      <img data-wipe-after alt="Derselbe Frame nach ${resultLabel}">
+         aria-label="Wipe comparison of the original and the processed still">
+      <img data-wipe-before alt="Original, untouched frame">
+      <img data-wipe-after alt="The same frame after ${resultLabel}">
       <div class="cleanup-exact-wipe-divider" data-wipe-divider aria-hidden="true">
-        <span class="cleanup-exact-wipe-handle"><span class="wipe-grip-side wipe-grip-original">ORIGINAL</span><span class="wipe-grip-side wipe-grip-result">ERGEBNIS</span></span>
+        <span class="cleanup-exact-wipe-handle"><span class="wipe-grip-side wipe-grip-original">ORIGINAL</span><span class="wipe-grip-side wipe-grip-result">RESULT</span></span>
       </div>
     </div>
-    <label class="cleanup-exact-wipe-control">Trennlinie
+    <label class="cleanup-exact-wipe-control">Dividing line
       <input data-wipe-position type="range" min="0" max="100" step="1"
-             value="50" aria-label="Bildvergleich, links Original, rechts Ergebnis">
+             value="50" aria-label="Comparison, original on the left, result on the right">
     </label>
-    <output data-wipe-status aria-live="polite">50 % Original links · 50 % Ergebnis rechts</output>
-    <p class="cleanup-exact-wipe-hint">Ganz links = nur Ergebnis. Ganz rechts = nur Original.
-      Die beiden oberen Einzelbilder bleiben weiterhin nebeneinander sichtbar.</p>`;
+    <output data-wipe-status aria-live="polite">50 % original on the left · 50 % result on the right</output>
+    <p class="cleanup-exact-wipe-hint">Far left = only the result. Far right = only the original.
+      The two stills above stay visible side by side.</p>`;
   const inspector = player.parentElement.querySelector('.frame-inspector[data-fi-stage="cleanup"]');
   if (!inspector) return;
   inspector.appendChild(fold);
@@ -493,7 +493,7 @@ function setupCleanupExactWipe(player) {
     const width = picture.getBoundingClientRect().width;
     grip.style.opacity = String(comparisonWipeGripOpacity(width, grip.offsetWidth || 180, amount));
     currentView.textContent = comparisonWipeVisibleState(amount, resultLabel);
-    status.textContent = `${amount.toFixed(0)} % Original links · ${(100-amount).toFixed(0)} % Ergebnis rechts`;
+    status.textContent = `${amount.toFixed(0)} % original on the left · ${(100-amount).toFixed(0)} % result on the right`;
   }
   function setFromPointer(event) {
     const bounds = picture.getBoundingClientRect();

@@ -348,7 +348,7 @@ function denoiseWorkspaceUpdateModes() {
     const slider=panel.querySelector('[data-ds-wipe-range]');
     if(slider) {slider.value=String(denoiseWorkspaceStill?.wipe(slot) ?? 50);slider.setAttribute('aria-label',referenceLabel+' left, result right: wipe position');}
     const wipeState=panel.querySelector('[data-ds-wipe-state]');
-    if(wipeState) wipeState.textContent=comparisonWipeVisibleState(denoiseWorkspaceStill?.wipe(slot) ?? 50,'RESULT','en').replaceAll('ORIGINAL',referenceLabel.toUpperCase());
+    if(wipeState) wipeState.textContent=comparisonWipeVisibleState(denoiseWorkspaceStill?.wipe(slot) ?? 50).replaceAll('ORIGINAL',referenceLabel.toUpperCase());
     const handle=panel.querySelector('[data-ds-wipe]');
     if(handle) {handle.setAttribute('aria-label',referenceLabel+' left, result right');if(handle.firstElementChild) handle.firstElementChild.textContent=referenceLabel+' / Result';}
     const readout=panel.querySelector('[data-ds-readout]');

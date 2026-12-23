@@ -148,9 +148,9 @@ def _sheet(frame: int, fps: float, source_frame, rows: list[dict], results: list
     draw = ImageDraw.Draw(sheet)
     draw.text((PAD, 11), f"FRAME {frame + 1}   |   {frame / fps:.3f} s   |   EXACT SOURCE INDEX",
               fill="#ffffff", font=_font(19))
-    draw.text((PAD, 40), "Original / Ergebnis (links) | Pixeldifferenz 32x + Gamma (rechts)",
+    draw.text((PAD, 40), "Original / result (left) | pixel difference 32x + gamma (right)",
               fill="#b6c9d5", font=_font(13))
-    entries = [("ORIGINAL — unverändert", source_frame, None, None)]
+    entries = [("ORIGINAL — unchanged", source_frame, None, None)]
     entries.extend((f"{row['method'].upper()} / {row['preset'].upper()}", result, diff, metric)
                    for row, (result, diff, metric) in zip(rows, results))
     for idx, (name, image, diff, metric) in enumerate(entries):
@@ -172,7 +172,7 @@ def _sheet(frame: int, fps: float, source_frame, rows: list[dict], results: list
             sheet.paste(d, (px2, y + 40 + (TILE_H - d.height) // 2))
         else:
             draw.text((TILE_W + 2 * PAD + 10, y + 118),
-                      "Referenz / keine Differenz", fill="#a3b5c3", font=_font(13))
+                      "Reference / no difference", fill="#a3b5c3", font=_font(13))
     return sheet
 
 

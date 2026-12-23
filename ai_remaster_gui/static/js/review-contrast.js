@@ -13,21 +13,18 @@ function comparisonWipeGripOpacity(pictureWidth, gripWidth, percent) {
 }
 
 // An external label clarifies 0%/100% even when the large grip is hidden.
-function comparisonWipeVisibleState(percent, resultLabel = 'ERGEBNIS', lang = 'de') {
+function comparisonWipeVisibleState(percent, resultLabel = 'RESULT') {
   const original = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
-  const english = lang === 'en';
-  const only = english ? 'ONLY' : 'NUR';
-  const percentText = value => english ? `${value}%` : `${value} %`;
-  if (original === 0) return `${only} ${resultLabel} · ${percentText(100)}`;
-  if (original === 100) return `${only} ORIGINAL · ${percentText(100)}`;
-  return `${percentText(original)} ORIGINAL · ${percentText(100-original)} ${resultLabel}`;
+  if (original === 0) return `ONLY ${resultLabel} · 100%`;
+  if (original === 100) return 'ONLY ORIGINAL · 100%';
+  return `${original}% ORIGINAL · ${100 - original}% ${resultLabel}`;
 }
 
 function comparisonContrastPixels(before, after, width, height, mode = 'direction', amplification = 32) {
   if (!(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0) ||
       before?.length !== width * height * 4 || after?.length !== before.length ||
       !['direction', 'rgb'].includes(mode) || ![8,32,64].includes(Number(amplification))) {
-    throw new Error('Ungültige Differenzdaten oder Kontrasteinstellungen.');
+    throw new Error('The pixel-difference settings are invalid.');
   }
   const rgba = new Uint8ClampedArray(before.length);
   const boost = delta => delta === 0 ? 0 :
@@ -62,15 +59,10 @@ function comparisonContrastPixels(before, after, width, height, mode = 'directio
   return rgba;
 }
 
-function comparisonContrastCaption(mode, lang = 'de') {
-  if (lang === 'en') {
-    return mode === 'rgb'
-      ? 'RGB = absolute channel difference |ΔR|, |ΔG|, |ΔB| · Dark gray = identical pixels. Not a defect mask.'
-      : 'Teal = brightened · Orange = darkened · Dark gray = unchanged. Not a defect mask.';
-  }
+function comparisonContrastCaption(mode) {
   return mode === 'rgb'
-    ? 'RGB = absoluter Kanalunterschied |ΔR|, |ΔG|, |ΔB| · Dunkelgrau = identische Pixel. Keine Defektmaske.'
-    : 'Türkis = aufgehellt · Orange = abgedunkelt · Dunkelgrau = unverändert. Keine Defektmaske.';
+    ? 'RGB = absolute channel difference |ΔR|, |ΔG|, |ΔB| · Dark gray = identical pixels. Not a defect mask.'
+    : 'Teal = brightened · Orange = darkened · Dark gray = unchanged. Not a defect mask.';
 }
 
 /* In-browser focusable enlargement of genuine still images or difference
@@ -95,23 +87,17 @@ function comparisonLightboxOpen(target) {
   const existing = document.querySelector('.comparison-review-lightbox');
   if (existing) existing.close();
   const previousFocus = document.activeElement;
-  const english = (target.closest('[data-review-lang]')?.dataset?.reviewLang || 'de') === 'en';
   const dialog = document.createElement('dialog');
   dialog.className = 'comparison-review-lightbox';
-  dialog.setAttribute('aria-label', english ? 'Enlarged still review' : 'Vergrößerte Einzelbildansicht');
-  dialog.innerHTML = english ? `<div class="comparison-lightbox-head">
+  dialog.setAttribute('aria-label', 'Enlarged still review');
+  dialog.innerHTML = `<div class="comparison-lightbox-head">
     <strong data-lightbox-title></strong>
     <button type="button" data-lightbox-close aria-label="Close enlarged view">Close ×</button>
   </div>
   <img data-lightbox-image alt="Enlarged selected still" title="Click again to close">
-  <p>Click the image or Close to return to the review · Esc: close.</p>` : `<div class="comparison-lightbox-head">
-    <strong data-lightbox-title></strong>
-    <button type="button" data-lightbox-close aria-label="Großansicht schließen">Schließen ×</button>
-  </div>
-  <img data-lightbox-image alt="Vergrößertes ausgewähltes Einzelbild" title="Erneut klicken zum Schließen">
-  <p>Klick ins Bild oder auf Schließen: zurück zur Übersicht · Esc: schließen.</p>`;
+  <p>Click the image or Close to return to the review · Esc: close.</p>`;
   const name = target.closest('figure')?.querySelector('figcaption')?.textContent?.trim()
-    || target.getAttribute('aria-label') || target.getAttribute('alt') || (english ? 'Still' : 'Einzelbild');
+    || target.getAttribute('aria-label') || target.getAttribute('alt') || 'Still';
   dialog.querySelector('[data-lightbox-title]').textContent = name;
   dialog.querySelector('[data-lightbox-image]').src = src;
   dialog.addEventListener('click', event => {

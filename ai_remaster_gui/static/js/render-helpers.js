@@ -142,6 +142,8 @@ const FIELD_DESCRIPTIONS = {
     'Official piddnad/DDColor checkpoint variant used when DDColor renders a keyframe still.',
   'references.ddcolor_model_path':
     'Optional local checkpoint override (.pth/.bin). Leave blank to auto-download the selected DDColor variant.',
+  'references.further_stills':
+    'A still can only colour what it shows. Where the camera moves on, the shot gets another still as soon as a third of the picture is new, at most eight. They take over the colours of the first one. Stills you remove do not come back.',
   'references.color_bible_db':
     'Optional per-stage override. Leave empty to use the active Color Bible SQLite DB automatically.',
   'references.film_id':
@@ -508,8 +510,8 @@ function selectOptionLabel(key, option) {
   if (key === 'deflicker_method' && option === 'arp') return 'ARP Conservative (recommended)';
   if (key === 'deflicker_method' && option === 'ffmpeg_median') return 'FFmpeg Median (experimental)';
   if (key === 'deflicker_method' && option === 'ffmpeg_am') return 'FFmpeg Arithmetic Mean (experimental)';
-  if (key === 'deflicker_method' && option === 'localized_research') return 'Localized · kurzer Forschungsclip (max. 240 Frames)';
-  if (key === 'deflicker_method' && option === 'localized_stream') return 'Localized · Langfilm-Streaming (experimentell)';
+  if (key === 'deflicker_method' && option === 'localized_research') return 'Localized · short experiment (at most 240 frames)';
+  if (key === 'deflicker_method' && option === 'localized_stream') return 'Localized · whole film (experimental)';
   if (key === 'compute' && option === 'local') return 'This computer';
   if (key === 'compute' && option === 'runpod') return 'RunPod cloud worker';
   if (key === 'outpaint_model' && option === 'official') return '2.3 - Official LoRA';
@@ -947,19 +949,19 @@ function drawCleanup(st, s, expected, sp) {
   const analysisOpen = Boolean(prefs.analysis);
   const hasOutput = comparison.exists === 'true';
   const summary = d
-    ? `<div class="cleanup-results-metrics" aria-label="Was wurde verändert?">
-        <span><strong>${d.corrected}/${d.frames}</strong> Frames korrigiert</span>
-        <span><strong>${Number(d.max_gain_change_pct).toFixed(2)} %</strong> Maximum</span>
-        <span><strong>${Number(d.mean_abs_gain_change_pct).toFixed(2)} %</strong> Ø Korrektur</span>
-        <span><strong>${d.cut_boundaries}</strong> Schnittgrenzen</span>
+    ? `<div class="cleanup-results-metrics" aria-label="What was changed?">
+        <span><strong>${d.corrected}/${d.frames}</strong> frames corrected</span>
+        <span><strong>${Number(d.max_gain_change_pct).toFixed(2)} %</strong> largest change</span>
+        <span><strong>${Number(d.mean_abs_gain_change_pct).toFixed(2)} %</strong> average change</span>
+        <span><strong>${d.cut_boundaries}</strong> cuts found</span>
       </div>`
     : ['ffmpeg_median', 'ffmpeg_am', 'localized_research', 'localized_stream'].includes(comparison.method) && comparison.exists === 'true'
-      ? '<p class="cleanup-results-empty">Gemessene Pixelhelligkeitsunterschiede stehen unter den Videos; keine globalen Gain-Werte oder Qualitätsgarantie.</p>'
-      : '<p class="cleanup-results-empty">Noch keine passenden Analysewerte vorhanden.</p>';
+      ? '<p class="cleanup-results-empty">The measured differences in brightness are below the videos. They say nothing about quality.</p>'
+      : '<p class="cleanup-results-empty">No analysis yet.</p>';
 
   document.getElementById('app').innerHTML = `
     <div class="editor-page cleanup-editor-page" data-cleanup-density="${prefs.density === 'focus' ? 'focus' : 'compact'}">
-      <aside class="card cleanup-settings-sidebar" aria-label="Clean Up Einstellungen">
+      <aside class="card cleanup-settings-sidebar" aria-label="Clean Up settings">
         <h2>${st.title}</h2>
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
@@ -975,20 +977,20 @@ function drawCleanup(st, s, expected, sp) {
       </aside>
       <section class="card editor-viewer cleanup-workspace-viewer">
         <div class="cleanup-workspace-heading">
-          <div class="cleanup-heading-title"><h2>Clean Up · Vergleich</h2></div>
+          <div class="cleanup-heading-title"><h2>Clean Up · comparison</h2></div>
           <button type="button" class="cleanup-density-button" data-cleanup-density-toggle
              aria-pressed="${prefs.density === 'focus' ? 'true' : 'false'}"
-             aria-label="Größere Vergleichsbilder umschalten">${prefs.density === 'focus' ? 'Kompaktansicht' : 'Großansicht'}</button>
+             aria-label="Switch to larger pictures and back">${prefs.density === 'focus' ? 'Compact view' : 'Large view'}</button>
         </div>
         ${diagnostics.ready ? `
-          <section class="cleanup-results-overview" aria-label="Was wurde verändert?">
+          <section class="cleanup-results-overview" aria-label="What was changed?">
             <div class="cleanup-results-heading">
-              <strong>Was wurde verändert?</strong>
-              <span>${comparison.method === 'ffmpeg_median' ? 'FFmpeg Median' : comparison.method === 'ffmpeg_am' ? 'FFmpeg Arithmetic Mean' : ['localized_research', 'localized_stream'].includes(comparison.method) ? 'Localized · experimentell' : comparison.method === 'arp' ? 'ARP Conservative' : 'Clean-Up-Ergebnis'} · Verarbeitungsergebnis</span>
+              <strong>What was changed?</strong>
+              <span>${comparison.method === 'ffmpeg_median' ? 'FFmpeg Median' : comparison.method === 'ffmpeg_am' ? 'FFmpeg Arithmetic Mean' : ['localized_research', 'localized_stream'].includes(comparison.method) ? 'Localized · experimental' : comparison.method === 'arp' ? 'ARP Conservative' : 'Clean Up result'} · result</span>
             </div>
             ${summary}
             <details class="cleanup-diagnostics-fold" data-cleanup-fold="analysis" ${analysisOpen ? 'open' : ''}>
-              <summary><strong>Weitere Messwerte und Masken</strong><span>Details einblenden</span></summary>
+              <summary><strong>More values and masks</strong><span>Show details</span></summary>
               ${cleanupDiagnosticsHtml(diagnostics)}
             </details>
           </section>` : ''}
@@ -1010,7 +1012,7 @@ function drawCleanup(st, s, expected, sp) {
     const expanded = page?.dataset.cleanupDensity !== 'focus';
     if (page) page.dataset.cleanupDensity = expanded ? 'focus' : 'compact';
     densityButton.setAttribute('aria-pressed', String(expanded));
-    densityButton.textContent = expanded ? 'Kompaktansicht' : 'Großansicht';
+    densityButton.textContent = expanded ? 'Compact view' : 'Large view';
     if (typeof window !== 'undefined') {
       const next = window.arpCleanupPanelPrefs || {};
       next.density = expanded ? 'focus' : 'compact';
@@ -1099,45 +1101,45 @@ function cleanupDiagnosticsHtml(diagnostics) {
   const ffmpegSelected = ['ffmpeg_median', 'ffmpeg_am'].includes(state.cleanup_comparison?.method);
   const cards = d ? `
     <div class="cleanup-diag-metrics">
-      <div><small>Korrigierte Frames</small><strong>${d.corrected} / ${d.frames}</strong></div>
-      <div><small>Maximale Korrektur</small><strong>${Number(d.max_gain_change_pct).toFixed(2)} %</strong></div>
-      <div><small>Durchschnittliche absolute Korrektur</small><strong>${Number(d.mean_abs_gain_change_pct).toFixed(2)} %</strong></div>
-      <div><small>St\u00e4rke / Grenze</small><strong>${Number(d.strength).toFixed(2)} / \u00b1${Number(d.limit_pct).toFixed(1)} %</strong></div>
-      <div><small>Erkannte Schnittgrenzen</small><strong>${d.cut_boundaries}</strong></div>
+      <div><small>Corrected frames</small><strong>${d.corrected} / ${d.frames}</strong></div>
+      <div><small>Largest correction</small><strong>${Number(d.max_gain_change_pct).toFixed(2)} %</strong></div>
+      <div><small>Average correction</small><strong>${Number(d.mean_abs_gain_change_pct).toFixed(2)} %</strong></div>
+      <div><small>Strength / limit</small><strong>${Number(d.strength).toFixed(2)} / ±${Number(d.limit_pct).toFixed(1)} %</strong></div>
+      <div><small>Cuts found</small><strong>${d.cut_boundaries}</strong></div>
     </div>
-    <h4>Helligkeitsfaktor pro Frame</h4>
-    <div class="cleanup-gain-plot" role="group" aria-label="Gemessene Deflicker-Korrekturen nach Frame">
+    <h4>Brightness factor of each frame</h4>
+    <div class="cleanup-gain-plot" role="group" aria-label="Measured deflicker corrections by frame">
       ${(d.samples || []).map(p => {
         const delta = 100 * (p.gain - 1);
         const height = Math.max(2, Math.min(100, 100 * Math.abs(delta) / Math.max(.01, d.limit_pct)));
         const direction = delta > 0 ? 'bright' : delta < 0 ? 'dark' : 'neutral';
         return `<button type="button" class="cleanup-gain-bar ${direction}"
           data-cleanup-frame="${p.frame}" style="--correction-height:${height.toFixed(1)}%"
-          title="Frame ${p.frame + 1}: ${delta >= 0 ? '+' : ''}${delta.toFixed(2)}%" aria-label="Frame ${p.frame + 1}, Helligkeitskorrektur ${delta.toFixed(2)} Prozent"></button>`;
+          title="Frame ${p.frame + 1}: ${delta >= 0 ? '+' : ''}${delta.toFixed(2)}%" aria-label="Frame ${p.frame + 1}, brightness correction ${delta.toFixed(2)} percent"></button>`;
       }).join('')}
     </div>
-    <div class="cleanup-diag-legend"><span>T\u00fcrkis: aufhellen</span><span>Orange: abdunkeln</span><span>Grau: unver\u00e4ndert</span></div>
-    <p id="cleanupGainReadout" class="cleanup-diag-readout">W\u00e4hle einen Balken oder starte das Video, um den Frame-Wert zu sehen.</p>
-    ${d.sampled ? '<p class="shot-empty">Bei langen Videos werden pro Block nur die st\u00e4rksten Korrekturen als Stichprobe angezeigt.</p>' : ''}
+    <div class="cleanup-diag-legend"><span>Teal: brighter</span><span>Orange: darker</span><span>Gray: unchanged</span></div>
+    <p id="cleanupGainReadout" class="cleanup-diag-readout">Choose a bar or play the video to see the value of a frame.</p>
+    ${d.sampled ? '<p class="shot-empty">In long videos only the strongest correction of each block is shown.</p>' : ''}
   ` : ffmpegSelected
-    ? `<p class="shot-empty">FFmpeg liefert keine ARP-Helligkeitsfaktoren. Das Diagramm mit gemessenen Pixelhelligkeitsänderungen steht direkt unter den Videos.</p>`
-    : `<p class="shot-empty">Für diese Clean-Up-Ausgabe ist kein passender Frame-Bericht vorhanden oder Light Deflicker war nicht aktiv.</p>`;
+    ? `<p class="shot-empty">FFmpeg gives no brightness factors. The chart of measured changes in brightness is directly below the videos.</p>`
+    : `<p class="shot-empty">There is no frame report for this result, or Light Deflicker was off.</p>`;
   const maskBlock = mask ? `
-    <h4>Tempor\u00e4re Defektmaske (nur Erkennung)</h4>
+    <h4>Defect mask over time (detection only)</h4>
     <video id="cleanupDiagMaskVideo" src="${media(mask)}" muted playsinline preload="metadata"></video>
-    <p class="shot-empty">Wei\u00df markiert m\u00f6gliche Sch\u00e4den. Die Maske \u00e4ndert keine Pixel und ist keine DART-Reparatur. Sie l\u00e4uft ungef\u00e4hr synchron mit dem Originalvideo.</p>
-  ` : '<p class="shot-empty">Keine r\u00e4umliche Defektmaske f\u00fcr diesen Durchlauf: Eine reine Deflicker-Stufe erzeugt keine räumliche Defektmaske. F\u00fcr eine Maske muss "Detect film damage" separat aktiviert und ausgef\u00fchrt werden.</p>';
-  return `<section class="cleanup-diagnostics" aria-label="Clean Up Analyse">
-    <h3>Was wurde ver\u00e4ndert?</h3>
+    <p class="shot-empty">White marks possible damage. The mask changes no pixels and is not a DART repair. It runs roughly in step with the original video.</p>
+  ` : '<p class="shot-empty">No defect mask for this run: deflickering alone makes none. For a mask, switch on "Detect film damage" and run it.</p>';
+  return `<section class="cleanup-diagnostics" aria-label="Clean Up analysis">
+    <h3>What was changed?</h3>
     ${cards}
     ${maskBlock}
-    ${scratch ? `<p><a href="${media(scratch)}" target="_blank" rel="noopener">Gespeicherte AI-DeScratch-Maske \u00f6ffnen</a></p>` : ''}
-    <p class="shot-empty">Werte stammen aus dem gespeicherten ARP-Analysebericht, nicht aus einer Sch\u00e4tzung des Browsers. Sie beweisen keine bessere Bildqualit\u00e4t.</p>
+    ${scratch ? `<p><a href="${media(scratch)}" target="_blank" rel="noopener">Open the saved AI DeScratch mask</a></p>` : ''}
+    <p class="shot-empty">The values come from the saved report. They do not prove better picture quality.</p>
   </section>`;
 }
 
 function cleanupComparisonHtml(comparison) {
-  const methodLabel = comparison.method === 'ffmpeg_median' ? 'FFmpeg Median' : comparison.method === 'ffmpeg_am' ? 'FFmpeg Arithmetic Mean' : ['localized_research', 'localized_stream'].includes(comparison.method) ? 'Localized · experimentell' : comparison.method === 'arp' ? 'ARP Conservative' : 'Clean-Up-Ergebnis';
+  const methodLabel = comparison.method === 'ffmpeg_median' ? 'FFmpeg Median' : comparison.method === 'ffmpeg_am' ? 'FFmpeg Arithmetic Mean' : ['localized_research', 'localized_stream'].includes(comparison.method) ? 'Localized · experimental' : comparison.method === 'arp' ? 'ARP Conservative' : 'Clean Up result';
   const before = comparison.source || '';
   const after = comparison.exists === 'true' ? comparison.output : '';
   if (!before || comparison.source_exists !== 'true') {
@@ -1146,7 +1148,7 @@ function cleanupComparisonHtml(comparison) {
   if (!after) {
     return `
       <section class="cleanup-unrendered-view">
-        <div class="cleanup-side-heading"><strong>ORIGINAL</strong><span>Unverändert · Ergebnis noch nicht berechnet</span></div>
+        <div class="cleanup-side-heading"><strong>ORIGINAL</strong><span>Unchanged · no result yet</span></div>
         <video class="cleanup-source-video" src="${media(before)}" controls preload="metadata"></video>
         ${cleanupSourceInspectorHtml()}
       </section>
@@ -1162,7 +1164,7 @@ function cleanupComparisonHtml(comparison) {
     <input id="cleanupCompareSlider" class="compare-slider" type="range" min="0" max="100" value="50" aria-label="Clean Up before after split">
     ${frameInspectorHtml('cleanup')}
     <details class="cleanup-media-fold">
-      <summary>Quelldateien und Ausgabe anzeigen</summary>
+      <summary>Show source files and output</summary>
       <div class="source-info">
         <div><span>Original</span><strong>${esc(before)}</strong></div>
         <div><span>${esc(methodLabel)}</span><strong>${esc(after)}</strong></div>

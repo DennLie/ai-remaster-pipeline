@@ -1,11 +1,7 @@
 /* Exact 8-bit RGB stills share the comparison's canvases, clock and crop. */
 
 function denoiseReviewErrorText(error) {
-  return String(error?.message || error || 'The exact still could not be loaded.')
-    .replace(/Ungültige Differenzdaten oder Kontrasteinstellungen\.?/i,'The pixel-difference settings are invalid.')
-    .replace(/Bildgrößen stimmen nicht überein\.?/i,'The still images do not have identical dimensions.')
-    .replace(/Nicht deckungsgleiche Einzelbilder\.?/i,'The still images are not aligned.')
-    .replace(/Canvas nicht verfügbar\.?/i,'This browser cannot provide a difference canvas.').slice(0,300);
+  return String(error?.message || error || 'The exact still could not be loaded.').slice(0,300);
 }
 
 function denoiseReviewVariants(candidates) {
@@ -153,7 +149,7 @@ function createDenoiseStillReview(host,options) {
       handle.style.left=left+'px';
       handle.hidden=left<0 || left>bounds.width;
       handle.setAttribute('aria-valuenow',String(percent));
-      handle.setAttribute('aria-valuetext',comparisonWipeVisibleState(percent,'RESULT','en').replaceAll('ORIGINAL',options.reference?.()==='original' ? 'ORIGINAL SOURCE' : 'STAGE INPUT'));
+      handle.setAttribute('aria-valuetext',comparisonWipeVisibleState(percent).replaceAll('ORIGINAL',options.reference?.()==='original' ? 'ORIGINAL SOURCE' : 'STAGE INPUT'));
       const grip=handle.firstElementChild;
       if(grip) grip.style.opacity=String(comparisonWipeGripOpacity(rect.width,grip.offsetWidth||120,percent));
     });

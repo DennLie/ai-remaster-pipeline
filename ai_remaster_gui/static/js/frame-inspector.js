@@ -19,61 +19,61 @@ function cleanupRefreshDifference() {
   try { renderCleanupDifference(before,after,workspace); }
   catch (error) {
     workspace.querySelector('[data-fi-difference-readout]').textContent =
-      'Pixeldifferenz nicht verfügbar: ' + error.message;
+      'Pixel difference not available: ' + error.message;
   }
 }
 
 function frameInspectorHtml(stage) {
   const cleanupWorkspace = stage === 'cleanup' ? `
-    <section class="fi-exact-workspace" data-fi-workspace hidden aria-label="Drei exakte Einzelbildansichten">
-      <div class="fi-exact-heading"><strong>Einzelbildvergleich</strong><span>Alle drei Ansichten zeigen denselben dekodierten Frame. Die Videowiedergabe bleibt verfügbar.</span></div>
+    <section class="fi-exact-workspace" data-fi-workspace hidden aria-label="Three exact stills">
+      <div class="fi-exact-heading"><strong>Still comparison</strong><span>All three views show the same frame. The videos can still be played.</span></div>
       <div class="fi-diff-controls">
         <label>Pixeldifferenz <select data-fi-diff-mode onchange="cleanupSetDifferenceMode(this.value)">
           <option value="direction" ${cleanupDifferenceMode === 'direction' ? 'selected' : ''}>Falschfarben: heller / dunkler</option>
-          <option value="rgb" ${cleanupDifferenceMode === 'rgb' ? 'selected' : ''}>RGB: Veränderung je Farbkanal</option>
+          <option value="rgb" ${cleanupDifferenceMode === 'rgb' ? 'selected' : ''}>RGB: change of each colour channel</option>
         </select></label>
         <label>Kontrast <select data-fi-diff-contrast onchange="cleanupSetDifferenceContrast(this.value)">
-          ${[8,32,64].map(n => `<option value="${n}" ${n === cleanupDifferenceContrast ? 'selected' : ''}>${n}× + Gamma</option>`).join('')}
+          ${[8,32,64].map(n => `<option value="${n}" ${n === cleanupDifferenceContrast ? 'selected' : ''}>${n}× + gamma</option>`).join('')}
         </select></label>
-        <small>Nur die Darstellung wird verstärkt, nicht der Videoinhalt oder die Messwerte.</small>
+        <small>Only this view is amplified, not the video or the measured values.</small>
       </div>
       <div class="fi-exact-grid">
         <figure class="fi-exact-panel">
-          <figcaption>ORIGINAL – Einzelbild</figcaption>
+          <figcaption>ORIGINAL – still</figcaption>
           <div class="fi-exact-media" data-fi-still-before></div>
         </figure>
         <figure class="fi-exact-panel">
-          <figcaption>ERGEBNIS – Einzelbild</figcaption>
+          <figcaption>RESULT – still</figcaption>
           <div class="fi-exact-media" data-fi-still-after></div>
         </figure>
         <figure class="fi-exact-panel">
-          <figcaption>PIXELDIFFERENZ · verstärkt</figcaption>
-          <div class="fi-exact-media"><canvas data-fi-difference tabindex="0" role="button" title="Klicken zum Vergrößern" aria-label="Verstärkte Pixelunterschiede, zum Vergrößern anklicken"></canvas></div>
-          <small data-fi-diff-caption>Türkis = aufgehellt · Orange = abgedunkelt · Dunkelgrau = unverändert. Keine Defektmaske.</small>
+          <figcaption>PIXEL DIFFERENCE · amplified</figcaption>
+          <div class="fi-exact-media"><canvas data-fi-difference tabindex="0" role="button" title="Click to enlarge" aria-label="Amplified pixel differences, click to enlarge"></canvas></div>
+          <small data-fi-diff-caption>Teal = brightened · Orange = darkened · Dark gray = unchanged. Not a defect mask.</small>
         </figure>
       </div>
       <output class="fi-difference-readout" data-fi-difference-readout aria-live="polite"></output>
     </section>` : '';
-  return `<section class="frame-inspector" data-fi-stage="${stage}" aria-label="Einzelbildanalyse">
-    <div class="fi-heading"><strong>Frame Inspector</strong><small>Exakte Einzelbilder aus Original und Ergebnis (FFmpeg)</small></div>
+  return `<section class="frame-inspector" data-fi-stage="${stage}" aria-label="Exact stills">
+    <div class="fi-heading"><strong>Frame Inspector</strong><small>Exact stills from original and result (FFmpeg)</small></div>
     <div class="fi-buttons">
-      ${stage === 'cleanup' ? '' : '<button type="button" data-fi-open>Einzelbildmodus starten</button><button type="button" data-fi-close disabled>Zum Video zurück</button>'}
+      ${stage === 'cleanup' ? '' : '<button type="button" data-fi-open>Show exact stills</button><button type="button" data-fi-close disabled>Back to the video</button>'}
       <button type="button" data-fi-prev10 disabled>-10</button>
       <button type="button" data-fi-prev disabled>-1 Frame</button>
       <button type="button" data-fi-next disabled>+1 Frame</button>
       <button type="button" data-fi-next10 disabled>+10</button>
       <label>Zoom <select data-fi-zoom><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option></select></label>
     </div>
-    <input data-fi-timeline type="range" min="0" max="0" step="1" value="0" disabled aria-label="Exakte Frameposition">
-    <div class="fi-status" data-fi-status role="status" aria-live="polite">Einzelbildansicht laden, um exakt dekodierte Frames anzuzeigen.</div>
+    <input data-fi-timeline type="range" min="0" max="0" step="1" value="0" disabled aria-label="Exact frame position">
+    <div class="fi-status" data-fi-status role="status" aria-live="polite">Load the stills to see exact frames.</div>
     <div class="fi-buttons fi-playback">
-      <label>Tempo <select data-fi-speed><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option></select></label>
-      <label>Abschnitt von Frame <input data-fi-in type="number" min="1" step="1" value="1"></label>
-      <label>bis <input data-fi-out type="number" min="1" step="1" value="1"></label>
-      <label><input data-fi-loop type="checkbox"> Loop in Videowiedergabe</label>
+      <label>Speed <select data-fi-speed><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+      <label>Part from frame <input data-fi-in type="number" min="1" step="1" value="1"></label>
+      <label>to <input data-fi-out type="number" min="1" step="1" value="1"></label>
+      <label><input data-fi-loop type="checkbox"> Loop in the video</label>
     </div>
     ${cleanupWorkspace}
-    <p class="shot-empty">${stage === 'cleanup' ? 'Video und exakte Einzelbilder sind gleichzeitig sichtbar. Beim Abspielen bleibt der zuletzt gewählte Einzelbild-Frame angeheftet; ein Diagrammklick oder Frame-Schritt wählt einen neuen Frame.' : 'Die Einzelbildansicht ist bildindexgenau. Wiedergabe, Tempo und Loop nutzen den Browser und sind zeitlich nur annähernd synchron.'}</p>
+    <p class="shot-empty">${stage === 'cleanup' ? 'Video and exact stills are visible together. While the video plays, the stills stay on the frame chosen last; a click in the chart or a frame step chooses another one.' : 'Stills show exactly the frame with this number. Playback, speed and loop use the browser, so both videos run only roughly together.'}</p>
   </section>`;
 }
 
@@ -113,7 +113,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
   const imagesReady = urls => Promise.all(urls.map(url => new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Einzelbild konnte nicht geladen werden.'));
+    img.onerror = () => reject(new Error('The still could not be loaded.'));
     img.src = url;
   })));
   async function showFrame(n, pausePreview = true) {
@@ -137,7 +137,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
       const data = await response.json();
       if (!data.ok) throw new Error(data.error || 'Frame-Zugriff fehlgeschlagen.');
       if (requestId !== epoch) return;
-      if (data.frames < 1 || !data.fps) throw new Error('Ungültige Frame-Metadaten.');
+      if (data.frames < 1 || !data.fps) throw new Error('Invalid frame information.');
       const urls = [data.before, data.after].map(p => '/media?path=' + encodeURIComponent(p));
       const [a,b] = await imagesReady(urls);
       if (requestId !== epoch) return;
@@ -151,7 +151,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
           for (const image of [beforeImage,afterImage]) {
             image.tabIndex = 0;
             image.setAttribute('role','button');
-            image.title = 'Klicken zum Vergrößern';
+            image.title = 'Click to enlarge';
           }
         }
         // Cleanup uses separate still panels; never replace the running video images.
@@ -170,7 +170,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
           renderCleanupDifference(a, b, workspace);
         } catch (error) {
           workspace.querySelector('[data-fi-difference-readout]').textContent =
-            'Pixeldifferenz nicht verfügbar: ' + error.message;
+            'Pixel difference not available: ' + error.message;
         }
       }
       count = data.frames; fps = data.fps; index = requested;
@@ -183,10 +183,10 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
       if (open) open.disabled = true;
       player.classList.add('frame-inspector-active');
       syncClip(); applyZoom();
-      status.textContent = `Exakt: Frame ${index+1} / ${count} · ${(index/fps).toFixed(3)} s · ${data.width}×${data.height}`;
+      status.textContent = `Exact: frame ${index+1} / ${count} · ${(index/fps).toFixed(3)} s · ${data.width}×${data.height}`;
       document.dispatchEvent(new CustomEvent('arp-frame-inspected', {detail:{stage,frame:index,frames:count,fps}}));
     } catch (err) {
-      status.textContent = 'Einzelbildansicht: ' + err.message;
+      status.textContent = 'Stills: ' + err.message;
     } finally {
       busy = false;
       if (pendingFrame !== null && root.isConnected) {
@@ -210,7 +210,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
     if (open) open.disabled = false;
     close.disabled = true;
     if (workspace) workspace.hidden = true;
-    status.textContent = 'Einzelbilder ausgeblendet. Video bleibt unabhängig bedienbar.';
+    status.textContent = 'Stills hidden. The video can still be used.';
     if (stage !== 'cleanup' && fps > 0) {
       try { before.currentTime = index / fps; } catch (_) {}
     }
@@ -246,7 +246,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
 // Exact comparison: pixel luminance difference, not a defect detection mask.
 function cleanupDifferencePixels(before, after, width, height, amplification = 8) {
   if (!(width > 0 && height > 0) || before.length !== width * height * 4 ||
-      after.length !== before.length) throw new Error('Bildgrößen stimmen nicht überein.');
+      after.length !== before.length) throw new Error('The still images do not have identical dimensions.');
   const rgba = new Uint8ClampedArray(before.length);
   let sum = 0, changed = 0;
   const total = width * height;
@@ -271,11 +271,11 @@ function cleanupDifferencePixels(before, after, width, height, amplification = 8
 function renderCleanupDifference(before, after, workspace) {
   const width = before.naturalWidth, height = before.naturalHeight;
   if (!width || !height || width !== after.naturalWidth || height !== after.naturalHeight)
-    throw new Error('Nicht deckungsgleiche Einzelbilder.');
+    throw new Error('The still images are not aligned.');
   const scratch = document.createElement('canvas');
   scratch.width = width; scratch.height = height;
   const ctx = scratch.getContext('2d', {willReadFrequently: true});
-  if (!ctx) throw new Error('Canvas nicht verfügbar.');
+  if (!ctx) throw new Error('This browser cannot provide a difference canvas.');
   ctx.drawImage(before, 0, 0);
   const a = ctx.getImageData(0, 0, width, height);
   ctx.clearRect(0, 0, width, height);
@@ -291,7 +291,7 @@ function renderCleanupDifference(before, after, workspace) {
   // The numeric comparison remains unamplified and is never recomputed from
   // the high-contrast visualization.
   workspace.querySelector('[data-fi-difference-readout]').textContent =
-    `Mittlere absolute Luminanzdifferenz: ${diff.mean.toFixed(2)} / 255 · Pixel mit |ΔY| ≥ 1: ${diff.changedPercent.toFixed(2)} % · Anzeige ${cleanupDifferenceContrast}× + Gamma, keine Defektmaske.`;
+    `Mean absolute difference in brightness: ${diff.mean.toFixed(2)} / 255 · Pixels with |ΔY| ≥ 1: ${diff.changedPercent.toFixed(2)} % · Shown at ${cleanupDifferenceContrast}× + gamma, not a defect mask.`;
   workspace.querySelector('[data-fi-diff-caption]').textContent =
     comparisonContrastCaption(cleanupDifferenceMode);
   cleanupDifferenceLast = {before,after,workspace};
@@ -307,19 +307,19 @@ document.addEventListener('arp-frame-inspected', event => {
   if (Number(d.frames) !== frames) return;
   const sample = d.samples.find(item => Number(item.frame) === frame);
   if (!sample) {
-    readout.textContent = `Frame ${frame + 1}/${frames}: kein Einzelwert im komprimierten Analysebericht.`;
+    readout.textContent = `Frame ${frame + 1}/${frames}: no single value in the shortened report.`;
     return;
   }
   const delta = 100 * (Number(sample.gain) - 1);
-  readout.textContent = `Frame ${frame+1}/${frames}: ${delta>=0?'+':''}${delta.toFixed(2)} % Helligkeitskorrektur${d.sampled ? ' (Stichprobe)' : ''}`;
+  readout.textContent = `Frame ${frame+1}/${frames}: ${delta>=0?'+':''}${delta.toFixed(2)} % brightness correction${d.sampled ? ' (sample)' : ''}`;
 });
 
 
 /* Source-only exact inspector: available even before the selected variant
    has produced a result. Does not pretend to show an output or a mask. */
 function cleanupSourceInspectorHtml() {
-  return `<section class="cleanup-source-inspector" data-cleanup-source-inspector aria-label="Original-Einzelbildansicht">
-    <div class="fi-heading"><strong>Original · Einzelbildansicht</strong><small>Für die ausgewählte Methode liegt noch kein Ergebnis vor.</small></div>
+  return `<section class="cleanup-source-inspector" data-cleanup-source-inspector aria-label="Stills of the original">
+    <div class="fi-heading"><strong>Original · stills</strong><small>The chosen method has no result yet.</small></div>
     <div class="fi-buttons cleanup-source-controls">
       <button type="button" data-source-prev10 disabled>−10</button>
       <button type="button" data-source-prev disabled>−1 Frame</button>
@@ -328,10 +328,10 @@ function cleanupSourceInspectorHtml() {
       <label>Zoom <select data-source-zoom><option value="1">100 %</option><option value="2">200 %</option><option value="4">400 %</option></select></label>
     </div>
     <input type="range" min="0" max="0" value="0" step="1" disabled
-           data-source-timeline aria-label="Originalframe wählen">
-    <div class="cleanup-source-still"><img data-source-image tabindex="0" role="button" alt="Exaktes Original-Einzelbild" title="Klicken zum Vergrößern"></div>
-    <output data-source-status role="status">Original-Einzelbild wird vorbereitet.</output>
-    <p class="shot-empty">Noch kein bearbeitetes Ergebnis für diese Methode. Einzelbildvergleich und Pixeldifferenz erscheinen nach dem ersten Durchlauf.</p>
+           data-source-timeline aria-label="Choose a frame of the original">
+    <div class="cleanup-source-still"><img data-source-image tabindex="0" role="button" alt="Exact still of the original" title="Click to enlarge"></div>
+    <output data-source-status role="status">Preparing the still of the original.</output>
+    <p class="shot-empty">No result for this method yet. The still comparison and the pixel difference appear after the first run.</p>
   </section>`;
 }
 
@@ -353,12 +353,12 @@ function setupCleanupSourceInspector() {
         const response = await fetch('/api/frame-inspector?stage=cleanup_source&frame=' + requested);
         if (!response.ok) throw new Error('Serverfehler ' + response.status);
         const data = await response.json();
-        if (!data.ok || !data.exact || !data.before) throw new Error(data.error || 'Originalframe nicht verfügbar.');
+        if (!data.ok || !data.exact || !data.before) throw new Error(data.error || 'The frame of the original is not available.');
         const loaded = new Image();
         loaded.src = '/media?path=' + encodeURIComponent(data.before);
         await new Promise((resolve, reject) => {
           loaded.onload = resolve;
-          loaded.onerror = () => reject(new Error('Originalframe konnte nicht geladen werden.'));
+          loaded.onerror = () => reject(new Error('The frame of the original could not be loaded.'));
         });
         if (current !== serial || !root.isConnected) return;
         count = data.frames;
@@ -369,13 +369,13 @@ function setupCleanupSourceInspector() {
         timeline.max = String(count - 1);
         timeline.value = String(index);
         for (const name of ['prev', 'prev10', 'next', 'next10']) $(name).disabled = false;
-        status.textContent = `Original: Frame ${index+1} / ${count} · ${(index/fps).toFixed(3)} s · ${data.width}×${data.height}`;
+        status.textContent = `Original: frame ${index+1} / ${count} · ${(index/fps).toFixed(3)} s · ${data.width}×${data.height}`;
         if (video && Number.isFinite(fps) && fps > 0) {
           video.pause();
           try { video.currentTime = index / fps; } catch (_) {}
         }
       } catch (error) {
-        if (current === serial) status.textContent = 'Original-Einzelbild: ' + error.message;
+        if (current === serial) status.textContent = 'Still of the original: ' + error.message;
       }
     })();
   }
