@@ -890,10 +890,10 @@ class TestColorBibleService:
         summary = service.get_qc_summary(film_id)
         assert summary["film_id"] == film_id
         assert summary["shot_id"] is None
-        assert summary["total_events"] == 3
-        assert summary["status_counts"] == {"pass": 1, "warn": 1, "fail": 1}
+        assert summary["total_events"] == 2  # only the last check of each shot
+        assert summary["status_counts"] == {"pass": 0, "warn": 1, "fail": 1}
         assert summary["failure_codes"] == {"CONTRAST_SHIFT": 2, "GAMUT_EXCEEDED": 1}
-        assert len(summary["latest_events"]) == 3
+        assert len(summary["latest_events"]) == 2
 
         # get_qc_summary shot level
         shot2_summary = service.get_qc_summary(film_id, shot_id="shot_2")

@@ -586,9 +586,28 @@ def draw_object(settings: Mapping[str, Any], shot: int, name: str, png: bytes, m
     return name
 
 
+def colours_of_other_films(space: Workspace, service: ColorBibleService) -> list[dict[str, str]]:
+    """Objects decided in other films and scenes, so that a jacket has one colour in all of them."""
+    found: dict[str, dict[str, str]] = {}
+    for film in service.list_films():
+        if film.film_id == space.film_id:
+            continue
+        names = {item.object_id: item.name.strip() for item in service.list_objects(film.film_id)}
+        for ref in service.list_approved_references(film.film_id):
+            name = names.get(ref.entity_id, "")
+            if not name or not resolve(ref.source_keyframe_path).is_file():
+                continue
+            stats = json.loads(ref.lab_stats_json)
+            middle = [stats[axis][len(stats[axis]) // 2] for axis in ("L", "a", "b")]
+            known = found.get(name.casefold())
+            if known is None or known["at"] < ref.created_at:
+                found[name.casefold()] = {"ref": ref.ref_id, "name": name, "film": film.title, "colour": _hex(middle), "at": ref.created_at}
+    return sorted(found.values(), key=lambda item: item["name"].casefold())
+
+
 def decide(
     settings: Mapping[str, Any], proposal_id: str, action: str, *, name: str = "", shots: Iterable[int] | None = None,
-    colour_shot: int | None = None, colour: str = "", manifest: str = "",
+    colour_shot: int | None = None, colour: str = "", colour_from: str = "", manifest: str = "",
 ) -> Autofill:
     """Accept a proposal, reject it, or take either back. Accepting writes entry, colour and shots in one go."""
     space = workspace(settings, manifest)
@@ -598,7 +617,7 @@ def decide(
             raise ValueError("This proposal no longer exists. Reload the page.")
         if action == "accept" and proposal.status != "accepted":
             numbers = {item.shot for item in proposal.shots if item.ticked} if shots is None else {int(item) for item in shots}
-            _accept(space, content, proposal, " ".join((name or proposal.name).split()), numbers, colour_shot, colour)
+            _accept(space, content, proposal, " ".join((name or proposal.name).split()), numbers, colour_shot, colour, colour_from)
         elif action == "reject" and proposal.status == "open":
             proposal.status = "rejected"
         elif action == "reopen" and proposal.status != "open":
@@ -612,6 +631,7 @@ def decide(
 
 def _accept(
     space: Workspace, content: Autofill, proposal: Proposal, name: str, numbers: set[int], colour_shot: int | None, colour: str,
+    colour_from: str = "",
 ) -> None:
     chosen = [item for item in proposal.shots if item.shot in numbers]
     if not name:
@@ -632,6 +652,12 @@ def _accept(
         keyframe, mask = _write(space.folder / "colours" / f"{code}.png", plain), None
     written = []
     with ColorBibleService(db_path=space.db_path) as service:
+        source_shot = canonical_shot_id(space.film_id, base.shot)
+        if colour_from:
+            other = service.get_reference(colour_from)
+            if other is None or not resolve(other.source_keyframe_path).is_file():
+                raise ValueError("The colour of the other film is no longer there. Pick a colour.")
+            keyframe, mask, source_shot = resolve(other.source_keyframe_path), resolve(other.mask_uri) if other.mask_uri else None, None
         entity_id, entity_type = proposal.entity_id, proposal.entity_type
         if not entity_id:
             known = next((item for item in service.list_objects(space.film_id) if item.name.strip().casefold() == name.casefold()), None)
@@ -641,10 +667,10 @@ def _accept(
         else:
             has_colour = True
         # An entry keeps its colour when only further shots are added to it, unless one was picked.
-        if not has_colour or colour or colour_shot is not None:
+        if not has_colour or colour or colour_from or colour_shot is not None:
             ref = service.register_reference_image(
                 space.film_id, entity_type, entity_id, keyframe_path=keyframe, mask_uri=mask,
-                variant_id=proposal.variant_id or None, source_shot_id=canonical_shot_id(space.film_id, base.shot),
+                variant_id=proposal.variant_id or None, source_shot_id=source_shot,
                 auto_approve=True, approved_by="colorist",
             )
             written.append(ref.ref_id)

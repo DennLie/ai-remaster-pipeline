@@ -27,7 +27,7 @@ function drawGlobal() {
   document.getElementById('app').innerHTML = `
     <section class="card">
         <div class="global-top project-workspace-header">
-          <div class="project-intro"><img class="project-mark" src="/media?path=assets/branding/arp-app-icon-192.png" alt=""><h1>Projects</h1><p>Save this restoration as a new project, or open a saved project to continue working.</p></div>
+          <div class="project-intro"><img class="project-mark" src="/media?path=assets/branding/arp-app-icon-192.png" alt=""><h1>Projects</h1><p>Everything is kept on its own. A project file is for moving a film to another computer, or for a backup.</p></div>
           <div class="project-buttons" role="group" aria-label="Project actions">
             <button type="button" onclick="saveProjectAs()">Create project…</button>
             <button type="button" onclick="loadProject()">Open project…</button>
@@ -35,6 +35,7 @@ function drawGlobal() {
             <button type="button" onclick="clearOverview()">Reset settings…</button>
           </div>
         </div>
+      <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
       ${overviewSourcePicker(source, global)}
       ${sourceAnalysisHtml(analysis)}
       ${overviewSectionPicker(global, source, state.source_playback || source)}

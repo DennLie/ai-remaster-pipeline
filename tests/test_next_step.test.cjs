@@ -14,7 +14,8 @@ test('a method that may not be used is named before anything runs',()=>{
   assert.match(next.text,/Outpainting/);assert.equal(next.act,'usePermittedMethods()');
 });
 test('the first unfinished stage is next, repairs open their page',()=>{
-  assert.equal(step({phase_progress:{stages:[stage('shots'),stage('references',12,'1 of 8'),stage('colour',0)]}}).act,"runStage('references')");
+  assert.equal(step({phase_progress:{stages:[stage('shots'),stage('references',12,'1 of 8'),stage('colour',0)]}}).act,"runFilms('prepare',true)");
+  assert.equal(step({phase_progress:{stages:[stage('shots'),stage('recomp',0)]}}).act,"runFilms('finish',true)");
   assert.equal(step({phase_progress:{stages:[stage('dust',0),stage('shots',0)]}}).act,"selectTab('dust')");
   assert.match(step({phase_progress:{stages:[stage('shots',0,'Changed since the last run')]}}).text,/again, because/);
 });
@@ -24,11 +25,12 @@ test('the Color Bible comes before colouring until nothing is open',()=>{
   assert.match(bible({searched:false,open:0,masks:0}).text,/same colour/);
   assert.match(bible({searched:true,open:1,masks:2}).text,/1 object$/);
   assert.match(bible({searched:true,open:0,masks:2}).text,/2 masks/);
-  assert.equal(bible({searched:true,open:0,masks:0}).act,"runStage('colour')");
+  assert.equal(bible({searched:true,open:0,masks:0}).act,"runFilms('finish',true)");
 });
 test('a running stage shows its progress and offers nothing else',()=>{
   const next=step({running:true,running_stage:'Shot Detection',phase_progress:{stages:[stage('shots',40,'40 %')]}});
   assert.equal(next.percent,40);assert.equal(next.button,undefined);
+  assert.match(step({queue_running:true,running_stage:'Colorization',films:{run:{position:2,total:5}}}).text,/^Film 2 of 5: Colorization/);
 });
 test('when all is up to date it leads to the result',()=>{
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('recomp')]}}).act,"selectTab('output')");

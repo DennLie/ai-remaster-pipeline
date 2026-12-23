@@ -849,8 +849,11 @@ class ColorBibleService:
         shot_id: str | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
-        """Return summary statistics and recent events for QC runs on a film or shot."""
-        events = self.list_qc_events(film_id=film_id, shot_id=shot_id, limit=limit)
+        """How the last check of every shot ended. Earlier checks of the same shot no longer count."""
+        latest: dict[tuple[str, str], QCEvent] = {}
+        for event in self.list_qc_events(film_id=film_id, shot_id=shot_id, limit=100_000):
+            latest.setdefault((event.film_id, event.shot_id), event)
+        events = list(latest.values())
         status_counts = {"pass": 0, "warn": 0, "fail": 0}
         failure_codes: dict[str, int] = {}
 
@@ -867,6 +870,6 @@ class ColorBibleService:
             "shot_id": shot_id,
             "total_events": len(events),
             "status_counts": status_counts,
-            "latest_events": [ev.to_dict() for ev in events],
+            "latest_events": [ev.to_dict() for ev in events[:limit]],
             "failure_codes": failure_codes,
         }

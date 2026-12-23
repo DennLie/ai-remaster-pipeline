@@ -202,12 +202,10 @@ test('reference hints, shotFieldOptions, osiMaskStatusHtml, and Color QC summary
   const qcHtml = ctx.renderColorBibleQcSummaryBar({
     total_events: 5,
     status_counts: { pass: 3, warn: 1, fail: 1 },
-    failure_codes: { CDC_DRIFT: 1 },
-  }, 'film_01');
-  assert.ok(qcHtml.includes('Pass: 3'));
-  assert.ok(qcHtml.includes('Warn: 1'));
-  assert.ok(qcHtml.includes('Fail: 1'));
-  assert.ok(qcHtml.includes('CDC_DRIFT (1)'));
+  });
+  assert.ok(qcHtml.includes('3 fine · 1 worth a look · 1 wrong'));
+  assert.ok(qcHtml.includes('Show these shots'));
+  assert.equal(ctx.renderColorBibleQcSummaryBar({ status_counts: {} }), '');
 });
 
 test('segmenter dropdown visibility, text prompt toggling, and per-segmenter policy hints work cleanly', () => {

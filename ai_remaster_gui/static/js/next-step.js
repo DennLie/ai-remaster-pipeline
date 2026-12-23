@@ -15,7 +15,9 @@ function nextStep(now) {
   const stages = now.phase_progress?.stages || [];
   if (now.running || now.queue_running) {
     const row = stages.find(item => item.stage === now.running_stage);
-    return { text: `${now.running_stage || 'The whole remaster'} is running`, percent: row?.percent ?? null, detail: row?.label || '' };
+    const run = now.films?.run || {};
+    const place = run.total > 1 ? `Film ${run.position} of ${run.total}: ` : '';
+    return { text: `${place}${now.running_stage || 'The whole remaster'} is running`, percent: row?.percent ?? null, detail: row?.label || '' };
   }
   if (!film) return { text: 'Choose a film, or one scene of it', button: 'Choose…', act: 'browseGlobalSource()' };
   if (now.blocked_stages?.length) {
@@ -31,21 +33,28 @@ function nextStep(now) {
       : { text: 'No stage is switched on', button: 'Choose stages', act: "selectTab('global')" };
   }
   const bible = now.color_bible_waiting || {};
-  if (next.key === 'colour' && now.settings?.colour?.method === 'osi_masked_lab') {
+  const finish = { button: 'Finish the film', act: "runFilms('finish',true)" };
+  const coloured = now.settings?.colour?.method === 'osi_masked_lab';
+  if (next.key === 'colour' && coloured) {
     const open = !bible.searched ? 'Check that the same object has the same colour in every shot'
-      : bible.open ? `Decide on the colour of ${bible.open} object${bible.open === 1 ? '' : 's'}`
-      : bible.masks ? `Make ${bible.masks} mask${bible.masks === 1 ? '' : 's'} for the chosen colours` : '';
-    if (open) return { text: open, button: 'Open Color Bible', act: "selectTab('color_bible')", skip: 'Colourise without it', skipAct: "runStage('colour')" };
+      : bible.open ? `Decide on the colour of ${bible.open} object${bible.open === 1 ? '' : 's'}` : '';
+    if (open) return { text: open, button: 'Open Color Bible', act: "selectTab('color_bible')", skip: 'Finish without it', skipAct: finish.act };
+    if (bible.masks) return { text: `Make ${bible.masks} mask${bible.masks === 1 ? '' : 's'} for the chosen colours, then colourise`, ...finish };
   }
   const redo = next.label.startsWith('Changed');
   const task = NEXT_STEP_TASKS[next.key];
+  if (task && coloured && ['shots', 'references'].includes(next.key) && !redo) {
+    return {
+      text: 'Find the shots, make a coloured still for each and look for objects', detail: next.percent ? `${next.stage}: ${next.label}` : '',
+      button: 'Prepare the film', act: "runFilms('prepare',true)", skip: 'Run only this step', skipAct: `runStage('${next.key}')`,
+    };
+  }
   return {
     text: `${task || next.stage}${redo ? ' again, because its settings or inputs changed' : ''}`,
     detail: next.percent ? next.label : '',
     // Repairs and comparisons are chosen on their own page.
-    button: task ? 'Run this step' : `Open ${next.stage}`,
-    act: task ? `runStage('${next.key}')` : `selectTab('${next.key}')`,
-    skip: 'Run everything', skipAct: 'runAll()',
+    ...(task ? finish : { button: `Open ${next.stage}`, act: `selectTab('${next.key}')` }),
+    skip: task ? 'Run only this step' : 'Run everything', skipAct: task ? `runStage('${next.key}')` : 'runAll()',
   };
 }
 

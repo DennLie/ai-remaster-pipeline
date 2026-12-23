@@ -69,7 +69,8 @@ from .manifests import (
     write_manifest_details,
     write_outpaint_chunk_rows,
 )
-from .color_bible_autofill_api import waiting as color_bible_waiting
+from .color_bible_autofill import installed_tracker
+from .color_bible_autofill_api import MASKS_LABEL, waiting as color_bible_waiting
 from .commercial_policy import blocked_choices, permitted_settings, pipeline_issues, stage_issue
 from .models import CLEANUP_NEGATIVE_PROMPT, CLEANUP_PROMPT, COLORIZE_STAGE_KEYS, SHOT_STAGE_KEYS, STAGES, Stage, output_stage
 from .denoise_matrix import VARIANTS as DENOISE_MATRIX_VARIANTS, parse_frames as denoise_matrix_parse_frames, export_identity as denoise_matrix_identity, output_path as denoise_matrix_output, validate_variants as denoise_matrix_validate_variants
@@ -79,6 +80,7 @@ from .denoise_review import readiness_snapshot
 from .denoise_diff_video import render_diff_preview as render_denoise_diff_preview
 from .frame_inspector import _metadata as denoise_frame_metadata
 from . import deflicker as deflicker_stage
+from . import film_list
 from . import enhancement as enhancement_stage
 from . import stabilization as stabilization_stage
 from . import dust as dust_stage
@@ -145,6 +147,8 @@ from .process_utils import (
     terminate_process_tree,
 )
 from .references import (
+    add_reference_frame,
+    frames_for_more_stills,
     color_reference_for_source,
     color_reference_outputs,
     colorized_output_for_manifest,
@@ -606,6 +610,11 @@ def remembered_project_path() -> Path | None:
 
 
 class PipelineApp:
+    # A queue takes one film, or several films from the list, through their stages.
+    queue_running = False
+    queue_stop = False
+    film_run: dict[str, Any] = {}
+
     def __init__(self) -> None:
         self.settings = load_settings()
         self.project_path: Path | None = remembered_project_path()
@@ -2856,6 +2865,7 @@ class PipelineApp:
                 'processing_input': self.processing_input_state(view) if view in stage_plan.STAGES else {},
                 'pipeline_plan': self.pipeline_plan() if stage_plan.pipeline_configured(self.settings) else {},
                 'queue_running': getattr(self, 'queue_running', False),
+                "films": {},
                 "reference_luminance": {"enabled": False, "plan": [], "matched_shots": 0},
                 "upscale_preview": self.upscale_preview_state(),
                 "upscale_auto_target": self.upscale_auto_target_state() if view == "upscale" else "",
@@ -2887,6 +2897,7 @@ class PipelineApp:
                 "log": "\n".join(self.log[-800:]),
                 "log_count": len(self.log),
             }
+        payload["films"] = film_list.state(self, payload["phase_progress"]["global"]["percent"])
         if view == "dust":
             payload["dust_edits"] = self.dust_edit_state(settings_snapshot)
         if view in {"shots", "references", "colour", "color_bible", "output"}:
@@ -3052,10 +3063,16 @@ class PipelineApp:
                 deflicker_stage.backend.options({**proposed, "method": method})
         previous_source = self.settings.get("global", {}).get("source", "") if stage == "global" else ""
         if stage == "global" and "source" in values:
-            if str(values.get("source", "")) != previous_source and "source_images" not in values:
-                values = dict(values)
-                values.update({"source_images": "", "source_sequence_preview": ""})
             source = resolve_video_source(str(values.get("source", "")))
+            if str(values.get("source", "")) != previous_source:
+                if self.process and self.process.poll() is None:
+                    raise ValueError("Wait until the running step is finished, or stop it, before changing the film.")
+                film_list.keep(self)
+                if source.is_file():
+                    film_list.refuse_same_name(source)
+                if "source_images" not in values:
+                    values = dict(values)
+                    values.update({"source_images": "", "source_sequence_preview": ""})
             if source.exists() and str(source) != str(values.get("source", "")):
                 values = dict(values)
                 values["source"] = str(source)
@@ -3166,14 +3183,19 @@ class PipelineApp:
         paths = [resolve(path) for path in selected]
         videos = [path for path in paths if path.suffix.lower() in VIDEO_EXTS]
         images = [path for path in paths if path.suffix.lower() in IMAGE_EXTS]
+        if film_list.is_several_films(paths):
+            film_list.add_films(self, videos)
+            return {"path": self.settings["global"]["source"], "paths": [rel(path) for path in videos], "kind": "video"}
         if len(paths) == 1 and len(videos) == 1:
+            if film_list.open_known(self, videos[0]):
+                return {"path": self.settings["global"]["source"], "paths": [rel(videos[0])], "kind": "video"}
             self.update_settings(
                 "global",
                 {"source": rel(videos[0]), "source_images": "", "source_sequence_preview": ""},
             )
             return {"path": self.settings["global"]["source"], "paths": [rel(videos[0])], "kind": "video"}
         if len(images) != len(paths):
-            raise RuntimeError("Choose one video, or select only image files for an image sequence.")
+            raise RuntimeError("Choose videos, or only image files for an image sequence.")
         ffmpeg = local_tool("ffmpeg")
         if not ffmpeg:
             raise RuntimeError("Run install_windows.bat to install local FFmpeg for image-sequence sources.")
@@ -3336,6 +3358,7 @@ class PipelineApp:
             self.save()
 
     def clear_overview(self) -> None:
+        film_list.keep(self)
         last_browse_dir = self.settings.get("global", {}).get("last_browse_dir", "")
         self.settings = default_settings(include_newest_source=False)
         with self.source_analysis_lock:
@@ -3376,6 +3399,7 @@ class PipelineApp:
         path = resolve(selected)
         self.log.append(f"Loading ARP project: {path}")
         loaded = read_project_file(path)
+        film_list.keep(self)
         self.settings = loaded
         self.project_path = path
         with self.source_analysis_lock:
@@ -5375,12 +5399,12 @@ class PipelineApp:
         with self.lock:
             if getattr(self, 'queue_running', False):
                 return False, 'Whole remaster queue is already running.'
-            self.queue_running = True
+            self.queue_running, self.queue_stop = True, False
         def worker():
             try:
                 self._run_all_worker(keep_shots=keep_shots)
             finally:
-                self.queue_running = False
+                self.queue_running = self.queue_stop = False
         threading.Thread(target=worker, daemon=True).start()
         return True, "Started whole remaster queue."
 
@@ -5394,35 +5418,69 @@ class PipelineApp:
         outputs = [path for path in self.expected_outputs(stage_key) if path]
         return bool(outputs) and len(self.existing_outputs(stage_key)) == len(outputs)
 
-    def _run_all_worker(self, keep_shots: bool = False) -> None:
+    def wait_until_idle(self) -> bool:
+        """Wait for the running command and for what ARP does with its results. True when it succeeded."""
+        while self.process and self.process.poll() is None:
+            time.sleep(0.5)
+        while self.running_stage or self.running_stage_key:
+            time.sleep(0.05)
+        with self.lock:
+            return not (self.process and self.process.returncode)
+
+    def run_and_wait(self, label: str, script: str, *arguments: str) -> str:
+        """Run a helper program inside a queue. The answer is empty, or the reason why it did not finish."""
+        ok, message = self.start_background_command(label, [sys.executable, "-u", script, *arguments])
+        if not ok:
+            return message
+        return "" if self.wait_until_idle() else "Stopped." if self.queue_stop else f"{label} failed; the log says why."
+
+    def make_waiting_masks(self) -> str:
+        """Colours chosen in the Color Bible need their masks before the film is colourised."""
+        if self.settings.get("colour", {}).get("method") != "osi_masked_lab" or not color_bible_waiting(self.settings)["masks"]:
+            return ""
+        if installed_tracker(self.settings) is None:
+            return "The colours chosen in the Color Bible need masks, and SAM 2.1 is not installed (Settings, model environments)."
+        return self.run_and_wait(MASKS_LABEL, "scripts/color_bible_autofill.py", "masks")
+
+    def _run_all_worker(self, keep_shots: bool = False, until: str = "") -> str:
+        """Run the stages in order. The answer is empty, or the reason why the queue ended early."""
         for stage in self.active_stages():
-            if keep_shots and self.kept_shot_stage(stage.key):
+            if getattr(self, "queue_stop", False):
+                return "Stopped."
+            problem = self._run_queued_stage(stage, keep_shots)
+            if problem:
                 with self.lock:
-                    self.log.append(f"Keeping the existing {stage.title} results, as asked; skipping it.")
-                self.hydrate_stage_inputs(stage.key)
-                continue
-            try:
-                current = self.stage_is_current(stage.key)
-            except Exception as exc:
-                current = False
-                with self.lock:
-                    self.log.append(f"Could not check whether {stage.title} is up to date, so running it: {exc}")
-            if current:
-                with self.lock:
-                    self.log.append(f"{stage.title} is up to date (same inputs and settings as its last finished run); skipping it.")
-                self.hydrate_stage_inputs(stage.key)
-                continue
-            ok, message = self.run_stage(stage.key)
-            if not ok:
-                with self.lock:
-                    self.log.append(f"Whole remaster stopped before {stage.title}: {message}")
+                    self.log.append(f"Whole remaster stopped at {stage.title}: {problem}")
+                return problem
+            if stage.key == until:
                 break
-            while self.process and self.process.poll() is None:
-                time.sleep(0.5)
-            while self.running_stage_key == stage.key:
-                time.sleep(0.05)
-            if self.process and self.process.returncode:
-                break
+        return ""
+
+    def _run_queued_stage(self, stage: Stage, keep_shots: bool) -> str:
+        if stage.key == "colour" and (problem := self.make_waiting_masks()):
+            return problem
+        if keep_shots and self.kept_shot_stage(stage.key):
+            with self.lock:
+                self.log.append(f"Keeping the existing {stage.title} results, as asked; skipping it.")
+            self.hydrate_stage_inputs(stage.key)
+            return ""
+        try:
+            current = self.stage_is_current(stage.key)
+        except Exception as exc:
+            current = False
+            with self.lock:
+                self.log.append(f"Could not check whether {stage.title} is up to date, so running it: {exc}")
+        if current:
+            with self.lock:
+                self.log.append(f"{stage.title} is up to date (same inputs and settings as its last finished run); skipping it.")
+            self.hydrate_stage_inputs(stage.key)
+            return ""
+        ok, message = self.run_stage(stage.key)
+        if not ok:
+            return message
+        if self.wait_until_idle():
+            return ""
+        return "Stopped." if getattr(self, "queue_stop", False) else f"{stage.title} failed; the log says why."
 
     def ensure_pipeline_source(self) -> None:
         ensure_source_section_clip(self.settings, progress=self.console_progress)
@@ -5510,17 +5568,18 @@ class PipelineApp:
         film_id: str = "",
         manifest: str = "",
         colorized_video: str = "",
-        stride: int = 4,
     ) -> tuple[bool, str]:
-        """Run Color Consistency QC across rendered shots and record metrics into manifest & DB."""
+        """Compare every coloured shot with its stills and the Color Bible; the verdicts go into the shot list."""
         from .color_bible_context import resolve_color_bible_context
 
         manifest_text = str(manifest or self.settings.get("colour", {}).get("manifest") or "").strip()
         if not manifest_text:
-            return False, "No shot manifest configured for Color QC."
+            return False, "Find the shots of the film first."
         cb_ctx = resolve_color_bible_context(self.settings, ROOT, stage="colour", explicit_film_id=film_id)
         method = str(self.settings.get("colour", {}).get("method") or "osi_masked_lab").strip()
         video_text = str(colorized_video or colorized_output_for_manifest(manifest_text, method) or "").strip()
+        if not video_text or not resolve(video_text).is_file():
+            return False, "Colourise the film first, then check its colours."
         masks_dir = str(self.settings.get("colour", {}).get("masks_dir") or "intermediate/shot_masks").strip()
         cmd = [
             sys.executable,
@@ -5530,37 +5589,53 @@ class PipelineApp:
             manifest_text,
             "--masks-dir",
             masks_dir,
-            "--stride",
-            str(max(1, int(stride))),
+            "--colorized-video",
+            video_text,
             "--update-manifest",
             "--record-db",
         ]
-        if video_text:
-            cmd.extend(["--colorized-video", video_text])
         if cb_ctx["film_id"]:
             cmd.extend(["--film-id", cb_ctx["film_id"]])
         cmd.extend(["--color-bible-db", cb_ctx["db_raw"]])
-        return self.start_background_command("Color Consistency QC", cmd, stage_key="")
+        return self.start_background_command("Colour check", cmd, stage_key="")
 
-    def rerender_failed_colour_shots(
-        self,
-        shot_indices: list[int] | None = None,
-        manifest: str = "",
-    ) -> tuple[bool, str]:
-        """Re-render selected or failed/warned shots using OSI Masked LAB --only-shots."""
-        values = dict(self.settings.get("colour", {}))
-        if manifest:
-            values["manifest"] = manifest
-        if not values.get("manifest"):
-            return False, "No manifest configured for Colorization."
-        if str(values.get("method") or "osi_masked_lab") != "osi_masked_lab":
-            return False, "Per-shot QC re-render requires Method = OSI Masked LAB."
-        indices = [int(i) for i in (shot_indices or [])]
-        if not indices:
-            return False, "No failed or warned shots found to re-render."
-        cmd = self._colour_command(current_config(), values)
-        cmd.extend(["--only-shots", ",".join(str(i) for i in sorted(set(indices))), "--force"])
-        return self.start_background_command(f"Re-render {len(indices)} shot(s)", cmd, stage_key="colour")
+    def fix_marked_shots(self) -> tuple[bool, str]:
+        """Give every shot that the colour check marked another still where it went wrong, then colour it again."""
+        manifest = str(self.settings.get("colour", {}).get("manifest") or "").strip()
+        if not manifest or not resolve(manifest).is_file():
+            return False, "Find the shots of the film first."
+        marked = [row for row in read_manifest(resolve(manifest)) if row.get("qc_status") in {"warn", "fail"}]
+        places = frames_for_more_stills(manifest)
+        if not places and not any("NO_STILL" in row.get("qc_failure_codes", "") for row in marked):
+            return False, (
+                "Every marked shot already has a coloured still at that place. Correct those stills on the Reference Images page."
+                if marked else "The colour check has marked no shot."
+            )
+        problems = pipeline_issues(self.settings, ("references", "colour"))
+        if problems:
+            return False, "Blocked by the commercial model guard: " + " | ".join(problems)
+        with self.lock:
+            if self.queue_running or self.running_stage or self.running_stage_key:
+                return False, "Another step is still running."
+            self.queue_running, self.queue_stop = True, False
+
+        def worker() -> None:
+            try:
+                for index, frame, fps in places:
+                    if self.queue_stop:
+                        return
+                    add_reference_frame(manifest, index, frame / fps, frame)
+                for stage in self.active_stages():
+                    if stage.key in {"references", "colour"} and (problem := self._run_queued_stage(stage, keep_shots=False)):
+                        self.log.append(f"The marked shots are not finished: {problem}")
+                        return
+            except Exception as exc:
+                self.log.append(f"The marked shots are not finished: {exc}")
+            finally:
+                self.queue_running = self.queue_stop = False
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True, f"Adding {len(places)} coloured still(s), then the shots are coloured again."
 
     def install_model_env(
         self,
@@ -5641,6 +5716,7 @@ class PipelineApp:
             finish()
 
     def stop(self) -> None:
+        self.queue_stop = self.queue_running  # also between two stages, when no process is running
         with self.lock:
             if self.process and self.process.poll() is None:
                 command = getattr(self.process, 'args', [])

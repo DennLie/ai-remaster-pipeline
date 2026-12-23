@@ -10,7 +10,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import Request, urlopen
 
-from . import color_bible_autofill_api as autofill_api
+from . import color_bible_autofill_api as autofill_api, film_list
 from . import state
 from .color_bible_context import canonical_shot_id, resolve_color_bible_context
 from .frame_inspector import inspection as inspect_frame
@@ -1121,6 +1121,9 @@ class Handler(BaseHTTPRequestHandler):
                 return {**result, "state": state.APP.state()}
 
             self._send_result("Cache delete", cache_delete)
+        elif parsed.path.removeprefix("/api/films/") in film_list.ACTIONS:
+            change = film_list.ACTIONS[parsed.path.rsplit("/", 1)[1]]
+            self._send_result("Films and scenes", lambda: {"done": change(state.APP, data), "state": state.APP.state("global")})
         elif parsed.path.removeprefix("/api/color-bible/autofill/") in autofill_api.ACTIONS:
             act = autofill_api.ACTIONS[parsed.path.rsplit("/", 1)[1]]
             self._send_result("Color Bible", lambda: act(state.APP, data))
@@ -1363,21 +1366,10 @@ class Handler(BaseHTTPRequestHandler):
                 film_id=str(data.get("film_id") or ""),
                 manifest=str(data.get("manifest") or ""),
                 colorized_video=str(data.get("colorized_video") or ""),
-                stride=int(data.get("stride") or 4),
             )
             self.send_json({"ok": ok, "message": msg, **({"error": msg} if not ok else {})})
-        elif parsed.path == "/api/colour-rerender-failed":
-            raw_indices = data.get("shot_indices")
-            indices = [int(i) for i in raw_indices] if isinstance(raw_indices, list) else []
-            manifest_str = str(data.get("manifest") or state.APP.settings.get("colour", {}).get("manifest") or "").strip()
-            if not indices and manifest_str:
-                from .manifests import read_manifest
-                man_path = resolve_served(manifest_str, served_source_paths()) or resolve(manifest_str)
-                if man_path.is_file():
-                    for idx, row in enumerate(read_manifest(man_path)):
-                        if str(row.get("qc_status") or "").strip().lower() in {"fail", "warn"}:
-                            indices.append(idx)
-            ok, msg = state.APP.rerender_failed_colour_shots(shot_indices=indices, manifest=manifest_str)
+        elif parsed.path == "/api/colour-fix-marked":
+            ok, msg = state.APP.fix_marked_shots()
             self.send_json({"ok": ok, "message": msg, **({"error": msg} if not ok else {})})
         elif parsed.path == "/api/sam2-track-shot" or parsed.path == "/api/track-shot":
             def sam2_track_shot_action() -> dict:

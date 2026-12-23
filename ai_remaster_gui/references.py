@@ -24,6 +24,7 @@ from .sam_masks import sam2_mask_for_image
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
+from common import frame_range_input  # noqa: E402
 from reference_sets import (  # noqa: E402
     EXTRA_REFERENCES_FIELD,
     additional_references,
@@ -229,10 +230,8 @@ def shot_rows(
                 "mask_archive": rel(mask_archive) if mask_archive else "",
                 "enabled": row.get("enabled", "true"),
                 "qc_status": qc_status,
-                "qc_cdc": str(row.get("qc_cdc") or "").strip(),
-                "qc_flow_err": str(row.get("qc_flow_err") or "").strip(),
-                "qc_delta_e": str(row.get("qc_delta_e") or "").strip(),
-                "qc_bleed": str(row.get("qc_bleed") or "").strip(),
+                "qc_note": str(row.get("qc_note") or "").strip(),
+                "qc_frame": str(row.get("qc_frame") or "").strip(),
                 "needs_review": needs_review,
                 "review_reasons": review_reasons,
                 "color_bible_entities": color_bible_entities,
@@ -802,8 +801,8 @@ def extract_reference_frame(manifest_text: str, index: int, seconds: float, fram
     new_source.parent.mkdir(parents=True, exist_ok=True)
     selected_frame = max(0, int(frame)) if frame is not None else int(round(max(0.0, seconds) * manifest_fps(manifest)))
     if frame is not None:
-        vf = f"trim=start_frame={selected_frame}:end_frame={selected_frame + 1},setpts=PTS-STARTPTS"
-        command = [ffmpeg, "-y", "-i", str(resolve(source_video)), "-vf", vf, "-frames:v", "1", "-q:v", "2", str(new_source)]
+        source_input, trim = frame_range_input(ffmpeg, resolve(source_video), selected_frame, selected_frame + 1)
+        command = [ffmpeg, "-y", *source_input, "-vf", f"{trim},setpts=PTS-STARTPTS", "-frames:v", "1", "-q:v", "2", str(new_source)]
     else:
         command = [ffmpeg, "-y", "-ss", f"{seconds:.3f}", "-i", str(resolve(source_video)), "-frames:v", "1", "-q:v", "2", str(new_source)]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
@@ -823,6 +822,26 @@ def extract_reference_frame(manifest_text: str, index: int, seconds: float, fram
     verb = "Added" if append else "Updated"
     state.APP.log.append(f"{verb} shot {index + 1} reference {reference_index + 1} at {format_timecode(seconds)}: {rel(new_source)}")
     return {**values, "reference_index": str(reference_index)}
+
+
+STILL_HELPS = {"GREY", "OTHER_COLOUR", "COLOUR_JUMP", "NOT_IN_STILL"}
+
+
+def frames_for_more_stills(manifest_text: str) -> list[tuple[int, int, float]]:
+    """Row, frame and frame rate for every shot whose colours the check found wrong or guessed at a place
+    that no coloured still shows from nearby. An object with the wrong colour needs a mask, not a still."""
+    manifest = resolve(manifest_text)
+    fps = manifest_fps(manifest)
+    places = []
+    for index, row in enumerate(read_manifest(manifest)):
+        codes = set(str(row.get("qc_failure_codes") or "").split(";"))
+        frame = str(row.get("qc_frame") or "")
+        if row.get("qc_status") not in {"warn", "fail"} or not frame.isdigit() or not codes & STILL_HELPS:
+            continue
+        near = max(4, round(fps / 3))
+        if all(abs(int(float(item.get("selected_frame") or -near)) - int(frame)) >= near for item in reference_items(row)):
+            places.append((index, int(frame), fps))
+    return places
 
 
 @manifest_edit

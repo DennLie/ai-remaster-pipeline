@@ -1198,7 +1198,7 @@ class GuiSmokeTests(unittest.TestCase):
             app.APP._run_all_worker()
 
         run_stage.assert_called_once_with("outpaint")
-        self.assertIn("Whole remaster stopped before Outpainting", app.APP.log[-1])
+        self.assertIn("Whole remaster stopped at Outpainting: missing input", app.APP.log[-1])
 
     def test_run_all_skips_stages_that_are_up_to_date(self) -> None:
         class DoneProcess:

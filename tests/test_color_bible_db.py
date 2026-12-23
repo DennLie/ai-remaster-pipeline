@@ -1199,32 +1199,32 @@ def test_color_bible_service_get_qc_summary() -> None:
     service.record_qc_event(ev2)
     service.record_qc_event(ev3)
 
-    # Film-level summary
+    # Film-level summary: the earlier check of shot 2 no longer counts
     film_summary = service.get_qc_summary(film_id)
     assert film_summary["film_id"] == film_id
     assert film_summary["shot_id"] is None
-    assert film_summary["total_events"] == 4
-    assert film_summary["status_counts"] == {"pass": 1, "warn": 1, "fail": 2}
-    assert film_summary["failure_codes"] == {"TINT_DRIFT": 2, "SKIN_SATURATION": 2}
-    assert len(film_summary["latest_events"]) == 4
+    assert film_summary["total_events"] == 3
+    assert film_summary["status_counts"] == {"pass": 1, "warn": 1, "fail": 1}
+    assert film_summary["failure_codes"] == {"TINT_DRIFT": 1, "SKIN_SATURATION": 1}
+    assert len(film_summary["latest_events"]) == 3
     # Latest events ordered newest first
     assert film_summary["latest_events"][0]["event_id"] == "ev_s3"
-    assert film_summary["latest_events"][1]["event_id"] == "ev_s2"
+    assert film_summary["latest_events"][1]["event_id"] == "ev_s1"
 
     # Shot-level summary (shot_2 only)
     shot2_summary = service.get_qc_summary(film_id, shot_id="shot_2")
     assert shot2_summary["film_id"] == film_id
     assert shot2_summary["shot_id"] == "shot_2"
-    assert shot2_summary["total_events"] == 2
-    assert shot2_summary["status_counts"] == {"pass": 0, "warn": 0, "fail": 2}
-    assert shot2_summary["failure_codes"] == {"TINT_DRIFT": 1, "SKIN_SATURATION": 2}
-    assert len(shot2_summary["latest_events"]) == 2
+    assert shot2_summary["total_events"] == 1
+    assert shot2_summary["status_counts"] == {"pass": 0, "warn": 0, "fail": 1}
+    assert shot2_summary["failure_codes"] == {"SKIN_SATURATION": 1}
+    assert len(shot2_summary["latest_events"]) == 1
     assert shot2_summary["latest_events"][0]["event_id"] == "ev_s3"
 
     # Global summary across all films when film_id is None
     global_summary = service.get_qc_summary(film_id=None)
     assert global_summary["film_id"] is None
-    assert global_summary["total_events"] == 4
+    assert global_summary["total_events"] == 3
 
     service.close()
 

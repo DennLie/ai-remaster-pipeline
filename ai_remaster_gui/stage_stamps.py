@@ -43,6 +43,8 @@ DERIVED_COLUMNS = {
     "qc_delta_e",
     "qc_bleed",
     "qc_failure_codes",
+    "qc_note",
+    "qc_frame",
 }
 # Program files on the command line are code, not inputs.
 CODE_SUFFIXES = {".py", ".pyw", ".exe", ".bat", ".cmd"}

@@ -2469,24 +2469,11 @@ async function runColorQc() {
   }
 }
 
-async function rerenderFailedShots() {
-  try {
-    const manifest = (state.shot_views && state.shot_views.colour_manifest)
-      || (state.settings && state.settings.colour && state.settings.colour.manifest) || '';
-    const rows = (state.shot_views && state.shot_views.colour) || [];
-    const failedIndices = rows
-      .filter(r => ['fail', 'warn'].includes(String(r.qc_status || '').toLowerCase()))
-      .map(r => r.index);
-    const res = await postJson('/api/colour-rerender-failed', {
-      manifest,
-      shot_indices: failedIndices,
-    });
-    if (!res.ok) return alert(res.error || 'Could not re-render failed shots.');
-    state = await api(stateUrl());
-    draw(false);
-  } catch (err) {
-    alert('Re-render failed shots error: ' + (err.message || err));
-  }
+async function fixMarkedShots() {
+  const res = await postJson('/api/colour-fix-marked', {});
+  if (!res.ok) return alert(res.error || 'Could not start.');
+  state = await api(stateUrl());
+  draw(false);
 }
 
 async function saveCommercialPolicySettings() {

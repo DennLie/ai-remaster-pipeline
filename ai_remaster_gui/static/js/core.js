@@ -287,6 +287,7 @@ function updateOverviewDynamicStatus() {
   if (filmstripEl) filmstripEl.innerHTML = overviewFilmstripInner();
 
   const infoEl = document.getElementById('overviewSourceInfo');
+  drawFilmList();
   if (infoEl) {
     const open = infoEl.querySelector('details')?.open;
     infoEl.innerHTML = sourceInfoHtml(state.source_info || {});
@@ -330,7 +331,8 @@ function updateOverviewSectionControlsFromState() {
   start.dataset.fps = String(fps);
   end.dataset.fps = String(fps);
   start.value = String(Math.min(sliderMax, Math.max(0, startValue)));
-  end.value = String(Math.min(sliderMax, Math.max(0, endValue)));
+  end.value = String(Math.min(sliderMax, Math.max(0, endValue || sliderMax)));
+  for (const slider of [start, end]) slider.disabled = !duration;
 
   const startLabel = document.getElementById('sectionStartLabel');
   const endLabel = document.getElementById('sectionEndLabel');

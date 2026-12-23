@@ -160,7 +160,7 @@ class ColouringTests(Film):
 
     def test_edits_made_during_the_quality_check_are_kept(self) -> None:
         self.render()
-        check = qc_color_consistency.evaluate_shot_qc
+        check = qc_color_consistency.check_shot
 
         def edit_meanwhile(*args, **kwargs):
             manifests.update_manifest_row(self.manifest, 0, {"prompt": "typed meanwhile"})
@@ -168,7 +168,7 @@ class ColouringTests(Film):
 
         argv = ["--manifest", str(self.manifest), "--colorized-video", str(self.dir / "out.mkv"), "--masks-dir", str(self.masks),
                 "--film-id", "film", "--color-bible-db", str(self.db), "--update-manifest"]
-        with mock.patch.object(qc_color_consistency, "evaluate_shot_qc", edit_meanwhile), redirect_stdout(io.StringIO()):
+        with mock.patch.object(qc_color_consistency, "check_shot", edit_meanwhile), redirect_stdout(io.StringIO()):
             qc_color_consistency.main(argv)
         rows = manifests.read_manifest(self.manifest)
         self.assertEqual(rows[0]["prompt"], "typed meanwhile")
@@ -243,8 +243,10 @@ class TargetTests(Film):
         self.set_colour((190, 60, 60))
         path = self.masks / "film_1.masks.npz"
         archive(name="red jacket").save_npz(path)
-        _, references = qc_color_consistency.shot_masks_and_references(self.service, "film", 1, path)
-        self.assertGreater(references[1]["a"][2], 30)
+        [(name, (a, _b), mask_at)] = qc_color_consistency.objects_of_shot(self.service, "film", 1, SHOT, 0, self.masks)
+        self.assertEqual(name, "red jacket")
+        self.assertGreater(a, 30)
+        self.assertGreater(np.count_nonzero(mask_at(0, HEIGHT, WIDTH)), 0)
 
     def test_deleting_an_entry_removes_its_colours(self) -> None:
         self.set_colour((190, 60, 60))

@@ -1,44 +1,23 @@
-"""Comprehensive tests for Color Consistency Vectorized Engine and CLI."""
+"""The colour difference formula, and the check of a coloured film against its stills and the Color Bible."""
 
 from __future__ import annotations
 
 import csv
 import io
 import json
-from pathlib import Path
-import sqlite3
-import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 
 import cv2
 import numpy as np
 
-from ai_remaster_gui.color_bible_db import (
-    ColorReferenceRecord,
-    Film,
-    QCEvent,
-    ShotRecord,
-    apply_migrations,
-    get_connection,
-    list_qc_events,
-)
 from ai_remaster_gui.color_bible_service import ColorBibleService
-from ai_remaster_gui.color_qc import (
-    ObjectQCScore,
-    QCResult,
-    ciede2000,
-    compute_cdc,
-    compute_optical_flow_chroma_error,
-    detect_hue_jumps,
-    detect_mask_bleed,
-    evaluate_object_color,
-    evaluate_shot_qc,
-)
-from ai_remaster_gui.color_science import srgb_to_lab
-from ai_remaster_gui.manifests import read_manifest_details
-from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive
-from scripts.qc_color_consistency import main as cli_main
+from ai_remaster_gui.color_check import check_shot
+from ai_remaster_gui.color_qc import ciede2000, compute_cdc
+from ai_remaster_gui.manifests import read_manifest
+from scripts.qc_color_consistency import main as check_film
 
 # Published Sharma et al. (2005) 34 CIE L*a*b* benchmark test pairs:
 # ((L1, a1, b1), (L2, a2, b2), expected_dE00)
@@ -80,15 +59,7 @@ SHARMA_2005_TEST_PAIRS: tuple[tuple[tuple[float, float, float], tuple[float, flo
 )
 
 
-class ColorQCTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp_dir_obj = tempfile.TemporaryDirectory()
-        self.tmp_dir = Path(self.tmp_dir_obj.name)
-
-    def tearDown(self) -> None:
-        self.tmp_dir_obj.cleanup()
-
-    # 1. CIE Ground-Truth Benchmark
+class ColourDifferenceTests(unittest.TestCase):
     def test_ciede2000_sharma_benchmark_individual(self) -> None:
         """Verify individual 1D calls against all 34 Sharma et al. (2005) published pairs within 1e-4."""
         for idx, (p1, p2, expected) in enumerate(SHARMA_2005_TEST_PAIRS, 1):
@@ -115,7 +86,6 @@ class ColorQCTests(unittest.TestCase):
         max_diff = float(np.max(diff))
         self.assertLessEqual(max_diff, 1e-4, f"Vectorized max diff {max_diff} exceeded 1e-4 threshold")
 
-    # 2. Lightness Invariance
     def test_ciede2000_lightness_invariance(self) -> None:
         """Verify normalize_lightness=True isolates chroma drift and eliminates Delta L effect."""
         ref = np.array([50.0, 25.0, 30.0])
@@ -136,76 +106,17 @@ class ColorQCTests(unittest.TestCase):
         self.assertAlmostEqual(dE_norm_plus, 0.0, places=5)
         self.assertAlmostEqual(dE_norm_minus, 0.0, places=5)
 
-    # 3. Injected Hue Defect
-    def test_evaluate_shot_qc_injected_hue_defect(self) -> None:
-        """Verify injecting a wrong hue on an object mask triggers CHROMA_DELTA_E_FAIL and status 'fail'."""
-        h, w = 60, 60
-        num_frames = 5
+    def test_ciede2000_broadcasting(self) -> None:
+        """Verify CIEDE2000 supports broadcasting across arbitrary dimensions."""
+        ref = np.array([50.0, 10.0, 20.0])  # (3,)
+        targets = np.zeros((4, 5, 3), dtype=np.float64)  # (4, 5, 3)
+        targets[..., 0] = 60.0
+        targets[..., 1] = 15.0
+        targets[..., 2] = 25.0
 
-        # Reference object is vivid red: sRGB (220, 20, 20)
-        ref_rgb = np.full((10, 10, 3), [220, 20, 20], dtype=np.uint8)
-        ref_lab = srgb_to_lab(ref_rgb).reshape(-1, 3)
-        ref_mean = [float(x) for x in np.mean(ref_lab, axis=0)]
-        ref_stats = {"mean_lab": ref_mean}
-
-        # Rendered shot frames: background is neutral gray (128, 128, 128)
-        # Foreground object is injected with green hue: sRGB (20, 180, 20)
-        frames: list[np.ndarray] = []
-        mask_2d = np.zeros((h, w), dtype=np.uint8)
-        mask_2d[15:45, 15:45] = 255  # 30x30 object mask
-
-        for _ in range(num_frames):
-            frame = np.full((h, w, 3), 128, dtype=np.uint8)
-            frame[mask_2d > 0] = [20, 180, 20]  # Injected green defect
-            frames.append(frame)
-
-        archive = ShotMaskArchive(
-            shot_id="shot_hue_defect",
-            frame_count=num_frames,
-            height=h,
-            width=w,
-            objects=[
-                MaskObjectMetadata(
-                    obj_id=1,
-                    name="hero_jacket",
-                    entity_type="object",
-                    entity_id="hero_jacket",
-                )
-            ],
-        )
-        for t in range(num_frames):
-            archive.set_mask(t, 1, mask_2d)
-
-        qc_res = evaluate_shot_qc(
-            shot_id="shot_hue_defect",
-            frames=frames,
-            mask_archive=archive,
-            ref_lab_stats_map={"hero_jacket": ref_stats},
-            stride=1,
-        )
-
-        self.assertEqual(qc_res.qc_status, "fail")
-        self.assertIn("CHROMA_DELTA_E_FAIL", qc_res.failure_codes)
-        self.assertIn("hero_jacket", qc_res.object_scores)
-        self.assertGreater(qc_res.object_scores["hero_jacket"].chroma_delta_e, 8.0)
-
-    # 4. Temporal Metrics
-    def test_evaluate_shot_qc_accepts_masks_tracked_at_source_size(self) -> None:
-        """The colorized video may be smaller than the source the masks were tracked on."""
-        frames = [np.full((48, 80, 3), 90, dtype=np.uint8) for _ in range(3)]
-        for frame in frames:
-            frame[16:32, 20:40] = (180, 60, 60)
-        scores = []
-        for scale in (1, 2):
-            archive = ShotMaskArchive("shot", 3, 48 * scale, 80 * scale, [MaskObjectMetadata(1, "jacket", "object")])
-            mask = np.zeros((48 * scale, 80 * scale), dtype=np.uint8)
-            mask[16 * scale : 32 * scale, 20 * scale : 40 * scale] = 255
-            for t in range(3):
-                archive.set_mask(t, 1, mask)
-            reference = {"jacket": {"mean_lab": [45.0, 40.0, 25.0]}}
-            scores.append(evaluate_shot_qc("shot", frames, archive, reference).object_scores)
-        self.assertTrue(scores[0])
-        self.assertEqual(scores[0], scores[1])
+        dE = ciede2000(ref, targets)
+        self.assertEqual(dE.shape, (4, 5))
+        self.assertTrue(np.all(dE > 0.0))
 
     def test_compute_cdc_flicker(self) -> None:
         """Verify CDC is 1.0 on static frames and drops below threshold on alternating flicker."""
@@ -223,316 +134,126 @@ class ColorQCTests(unittest.TestCase):
         cdc_flicker = compute_cdc(flicker_frames)
         self.assertLess(cdc_flicker, 0.50)
 
-    def test_compute_optical_flow_chroma_error(self) -> None:
-        """Verify optical flow chroma warping error detects temporal chroma displacement."""
-        h, w = 60, 60
-        # Frame 0: Gray background with a green patch at (10..30, 10..30)
-        f0_rgb = np.full((h, w, 3), 128, dtype=np.uint8)
-        f0_rgb[10:30, 10:30] = [0, 200, 0]
 
-        # Frame 1: Same grayscale intensity structure, but patch turns red in chroma
-        f1_rgb = np.full((h, w, 3), 128, dtype=np.uint8)
-        f1_rgb[10:30, 10:30] = [200, 0, 0]
+WIDTH, HEIGHT, FRAMES = 320, 180, 12
 
-        g0 = cv2.cvtColor(f0_rgb, cv2.COLOR_RGB2GRAY)
-        g1 = cv2.cvtColor(f1_rgb, cv2.COLOR_RGB2GRAY)
-        lab0 = srgb_to_lab(f0_rgb)
-        lab1 = srgb_to_lab(f1_rgb)
 
-        # Grayscale identical frames with chroma changed -> optical flow produces high chroma residual
-        err = compute_optical_flow_chroma_error([g0, g1], [lab0, lab1])
-        self.assertGreater(err, 12.0)
+def scene(shift: int = 0, seed: int = 1, turn: float = 0.0, saturation: float = 1.0) -> np.ndarray:
+    """A picture with structure and two colours that moves sideways; ``turn`` rotates its colours."""
+    noise = np.random.default_rng(seed).integers(0, 256, (HEIGHT // 6 + 2, WIDTH // 6 + 20), dtype=np.uint8)
+    light = cv2.resize(noise, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC)[:HEIGHT, 40 + shift:40 + shift + WIDTH]
+    lab = np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32)
+    lab[..., 0] = 30 + light * 0.18
+    border = WIDTH // 2 - shift
+    lab[:, :border, 1:], lab[:, border:, 1:] = (35, 20), (-20, 25)
+    angle = np.deg2rad(turn)
+    a, b = lab[..., 1].copy(), lab[..., 2].copy()
+    lab[..., 1], lab[..., 2] = saturation * (a * np.cos(angle) - b * np.sin(angle)), saturation * (a * np.sin(angle) + b * np.cos(angle))
+    return np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB) * 255, 0, 255).astype(np.uint8)
 
-    def test_detect_hue_jumps(self) -> None:
-        """Verify hue jump detector identifies sharp hue shifts (> 25 degrees)."""
-        h, w = 40, 40
-        frames_lab = []
 
-        # Frames 0..2 have mean hue around 20 degrees
-        for _ in range(3):
-            f = np.zeros((h, w, 3), dtype=np.float64)
-            f[..., 0] = 50.0
-            f[..., 1] = 40.0
-            f[..., 2] = 15.0
-            frames_lab.append(f)
+class ShotTests(unittest.TestCase):
+    STILLS = [(4, scene(4))]
 
-        # Frame 3 jumps abruptly to hue around 180 degrees (a=-40, b=0)
-        f_jump = np.zeros((h, w, 3), dtype=np.float64)
-        f_jump[..., 0] = 50.0
-        f_jump[..., 1] = -40.0
-        f_jump[..., 2] = 0.0
-        frames_lab.append(f_jump)
+    def codes(self, frames: list[np.ndarray], stills=None, objects=()) -> tuple[str, list[str]]:
+        result = check_shot(iter(frames), len(frames), self.STILLS if stills is None else stills, objects)
+        return result.status, [item.code for item in result.findings]
 
-        # Frame 4 stays at new hue
-        f_stay = np.zeros((h, w, 3), dtype=np.float64)
-        f_stay[..., 0] = 50.0
-        f_stay[..., 1] = -40.0
-        f_stay[..., 2] = 0.0
-        frames_lab.append(f_stay)
+    def test_a_film_with_the_colours_of_its_still_passes(self) -> None:
+        self.assertEqual(self.codes([scene(shift) for shift in range(FRAMES)]), ("pass", []))
 
-        jumps = detect_hue_jumps(frames_lab, threshold_degrees=25.0)
-        self.assertEqual(jumps, [3])
+    def test_opposite_colours_are_wrong(self) -> None:
+        self.assertEqual(self.codes([scene(shift, turn=180) for shift in range(FRAMES)]), ("fail", ["OTHER_COLOUR"]))
 
-    def test_detect_mask_bleed(self) -> None:
-        """Verify mask bleed detector flags chroma spill while rejecting clean high-contrast edges."""
-        h, w = 80, 80
-        mask = np.zeros((h, w), dtype=np.uint8)
-        mask[25:55, 25:55] = 255
+    def test_a_film_that_turns_grey_is_wrong_and_the_frame_is_named(self) -> None:
+        frames = [scene(shift, saturation=1.0 if shift < 8 else 0.05) for shift in range(FRAMES)]
+        result = check_shot(iter(frames), FRAMES, self.STILLS)
+        grey = next(item for item in result.findings if item.code == "GREY")
+        self.assertEqual((result.status, grey.status), ("fail", "fail"))
+        self.assertGreaterEqual(grey.frame, 8)
 
-        # Case A: Clean sharp edge.
-        # Neutral background (0, 0 in a*, b*), red object (60, 20 in a*, b*)
-        frame_clean = np.zeros((h, w, 3), dtype=np.float64)
-        frame_clean[..., 0] = 50.0
-        frame_clean[mask > 0, 1] = 60.0
-        frame_clean[mask > 0, 2] = 20.0
+    def test_a_sudden_change_of_colour_is_found_at_its_frame(self) -> None:
+        frames = [scene(shift, turn=0 if shift < 7 else 25) for shift in range(FRAMES)]
+        result = check_shot(iter(frames), FRAMES, self.STILLS)
+        self.assertEqual([item.frame for item in result.findings if item.code == "COLOUR_JUMP"], [7])
 
-        bleed_clean = detect_mask_bleed(frame_clean, mask, radius=3, threshold=8.0)
-        self.assertAlmostEqual(bleed_clean, 0.0, places=4)
+    def test_a_flash_is_no_change_of_colour(self) -> None:
+        frames = [scene(shift) for shift in range(FRAMES)]
+        frames[6] = np.clip(frames[6].astype(np.int16) + 90, 0, 255).astype(np.uint8)
+        self.assertNotIn("COLOUR_JUMP", self.codes(frames)[1])
 
-        # Case B: Bleed into immediate outer boundary ring.
-        frame_bleed = frame_clean.copy()
-        k_near = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-        near_ring = (cv2.dilate(mask, k_near) > 0) & (mask == 0)
-        # Spill red chroma into near ring
-        frame_bleed[near_ring, 1] = 25.0
-        frame_bleed[near_ring, 2] = 8.33
+    def test_a_picture_that_no_still_shows_is_worth_a_look(self) -> None:
+        frames = [scene(shift) for shift in range(6)] + [cv2.rotate(cv2.resize(scene(shift, seed=9)[:60, :90], (HEIGHT, WIDTH)), cv2.ROTATE_90_CLOCKWISE) for shift in range(6)]
+        result = check_shot(iter(frames), FRAMES, self.STILLS)
+        [finding] = [item for item in result.findings if item.code == "NOT_IN_STILL"]
+        self.assertEqual(finding.status, "warn")
+        self.assertGreaterEqual(finding.frame, 6)
 
-        bleed_spill = detect_mask_bleed(frame_bleed, mask, radius=3, threshold=8.0)
-        self.assertGreater(bleed_spill, 8.0)
+    def test_an_object_has_the_colour_from_the_color_bible(self) -> None:
+        def left_half(_frame: int, height: int, width: int) -> np.ndarray:
+            mask = np.zeros((height, width), dtype=np.uint8)
+            mask[:, :width // 3] = 255
+            return mask
 
-    # 5. CLI & Persistence End-to-End
-    def test_cli_and_persistence_e2e(self) -> None:
-        """Test scripts/qc_color_consistency.py end-to-end on synthetic shot data."""
-        film_id = "film_test_qc"
-        shot_id = "shot_001"
-        num_frames = 4
-        h, w = 64, 64
+        frames = [scene(shift) for shift in range(FRAMES)]
+        self.assertEqual(self.codes(frames, objects=[("Coat", (35, 20), left_half)]), ("pass", []))
+        self.assertEqual(self.codes(frames, objects=[("Coat", (-20, -30), left_half)]), ("fail", ["OBJECT_COLOUR"]))
 
-        # 1. Setup SQLite database with Color Bible schema
-        db_path = self.tmp_dir / "color_bible.db"
-        conn = get_connection(db_path)
-        apply_migrations(conn)
+    def test_a_shot_without_still_or_picture_never_passes(self) -> None:
+        self.assertEqual(self.codes([scene()], stills=[]), ("fail", ["NO_STILL"]))
+        self.assertEqual(self.codes([]), ("fail", ["NO_PICTURE"]))
 
-        # Register film and reference
-        conn.execute(
-            "INSERT INTO films (film_id, title, source_video, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-            (film_id, "Test Film", "source.mp4", "2026-11-24T00:00:00Z", "2026-11-24T00:00:00Z"),
-        )
-        ref_stats_json = json.dumps({
-            "mean_lab": [55.0, 45.0, 30.0],
-            "lab_percentiles": {
-                "L": [50.0, 52.0, 55.0, 58.0, 60.0],
-                "a": [40.0, 42.0, 45.0, 48.0, 50.0],
-                "b": [25.0, 28.0, 30.0, 32.0, 35.0],
-            },
-        })
-        conn.execute(
-            """INSERT INTO color_references (
-                ref_id, film_id, entity_type, entity_id, source_keyframe_path,
-                lab_stats_json, rgb_palette_json, provenance, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                "ref_coat",
-                film_id,
-                "object",
-                "red_coat",
-                "ref.png",
-                ref_stats_json,
-                "[]",
-                "manual",
-                "2026-11-24T00:00:00Z",
-            ),
-        )
-        conn.commit()
-        conn.close()
 
-        # 2. Setup synthetic rendered frames matching reference
-        frames_dir = self.tmp_dir / "frames" / shot_id
-        frames_dir.mkdir(parents=True, exist_ok=True)
+class FilmTests(unittest.TestCase):
+    def test_a_lost_coloured_still_is_reported_and_the_grey_one_never_takes_its_place(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            video, manifest, grey = folder / "film.avi", folder / "shots.csv", folder / "grey.png"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"FFV1"), 24, (WIDTH, HEIGHT))
+            for shift in range(FRAMES):
+                writer.write(cv2.cvtColor(scene(shift, saturation=0), cv2.COLOR_RGB2BGR))
+            writer.release()
+            cv2.imwrite(str(grey), scene(4, saturation=0))
+            manifest.write_text(
+                f"# source_video={video}\nstart_frame,end_frame,selected_frame,source_reference,color_reference\n"
+                f"0,{FRAMES},4,{grey},{folder / 'lost.png'}\n", encoding="utf-8",
+            )
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(check_film(["--manifest", str(manifest), "--colorized-video", str(video), "--update-manifest"]), 0)
+            [row] = read_manifest(manifest)
+            self.assertEqual((row["qc_status"], row["qc_failure_codes"]), ("fail", "NO_STILL"))
 
-        mask_2d = np.zeros((h, w), dtype=np.uint8)
-        mask_2d[20:50, 20:50] = 255
-
-        # Red coat color corresponding to roughly L=55, a=45, b=30
-        for i in range(num_frames):
-            frame = np.full((h, w, 3), 100, dtype=np.uint8)
-            frame[mask_2d > 0] = [180, 50, 40]
-            cv2.imwrite(str(frames_dir / f"frame_{i:04d}.png"), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-
-        # 3. Setup mask archive
-        masks_dir = self.tmp_dir / "masks"
-        masks_dir.mkdir(parents=True, exist_ok=True)
-        archive = ShotMaskArchive(
-            shot_id=shot_id,
-            frame_count=num_frames,
-            height=h,
-            width=w,
-            objects=[
-                MaskObjectMetadata(
-                    obj_id=1,
-                    name="red_coat",
-                    entity_type="object",
-                    entity_id="red_coat",
-                )
-            ],
-        )
-        for t in range(num_frames):
-            archive.set_mask(t, 1, mask_2d)
-        archive.save_npz(masks_dir / f"{shot_id}.masks.npz")
-
-        # 4. Setup shot manifest CSV
-        manifest_path = self.tmp_dir / "manifest.csv"
-        with manifest_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["shot_id", "shot_index", "start_frame", "end_frame", "frames_path"])
-            writer.writerow([shot_id, "0", "0", str(num_frames), str(frames_dir)])
-
-        output_json = self.tmp_dir / "qc_report.json"
-
-        # 5. Run CLI
-        cli_args = [
-            "--manifest", str(manifest_path),
-            "--frames-dir", str(frames_dir),
-            "--masks-dir", str(masks_dir),
-            "--color-bible-db", str(db_path),
-            "--film-id", film_id,
-            "--stride", "1",
-            "--output-json", str(output_json),
-            "--update-manifest",
-            "--record-db",
-        ]
-        ret_code = cli_main(cli_args)
-        self.assertEqual(ret_code, 0)
-
-        # 6. Verify manifest CSV was updated with columns
-        _src, fieldnames, rows = read_manifest_details(manifest_path)
-        self.assertIn("qc_status", fieldnames)
-        self.assertIn("qc_delta_e", fieldnames)
-        self.assertIn("qc_cdc", fieldnames)
-        self.assertIn("qc_failure_codes", fieldnames)
-        self.assertEqual(rows[0]["qc_status"], "pass")
-        self.assertNotEqual(rows[0]["qc_cdc"], "")
-
-        # 7. Verify JSON report was created
-        self.assertTrue(output_json.is_file())
-        with output_json.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-        self.assertEqual(data["film_id"], film_id)
-        self.assertEqual(data["summary"]["passed"], 1)
-        self.assertEqual(data["summary"]["failed"], 0)
-
-        # 8. Verify SQLite qc_events table contains record
-        conn = get_connection(db_path)
-        events = list_qc_events(conn, film_id=film_id)
-        conn.close()
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].shot_id, shot_id)
-        self.assertEqual(events[0].qc_status, "pass")
-
-    def test_cli_failure_exit_code(self) -> None:
-        """Verify CLI returns exit code 1 when a shot fails QC."""
-        film_id = "film_fail_test"
-        shot_id = "shot_failing"
-        h, w = 40, 40
-
-        frames_dir = self.tmp_dir / "failing_frames" / shot_id
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        # 4 frames with huge temporal flicker to cause CDC_FAIL
-        for i in range(4):
-            val = 20 if i % 2 == 0 else 240
-            frame = np.full((h, w, 3), val, dtype=np.uint8)
-            cv2.imwrite(str(frames_dir / f"f_{i:04d}.png"), frame)
-
-        manifest_path = self.tmp_dir / "manifest_failing.csv"
-        with manifest_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["shot_id", "frames_path"])
-            writer.writerow([shot_id, str(frames_dir)])
-
-        ret = cli_main([
-            "--manifest", str(manifest_path),
-            "--film-id", film_id,
-            "--update-manifest",
-        ])
-        self.assertEqual(ret, 1)
-
-        _src, _fields, rows = read_manifest_details(manifest_path)
-        self.assertEqual(rows[0]["qc_status"], "fail")
-        self.assertIn("CDC_FAIL", rows[0]["qc_failure_codes"])
-
-    def test_cli_closes_color_bible_service(self) -> None:
-        """Verify CLI ensures service.close() is called in finally block."""
-        manifest_path = self.tmp_dir / "manifest_close_test.csv"
-        with manifest_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["shot_id", "frames_path"])
-            writer.writerow(["shot_0", "nonexistent"])
-
-        db_path = self.tmp_dir / "test_cb.db"
-
-        from unittest import mock
-        with mock.patch("scripts.qc_color_consistency.ColorBibleService") as mock_service_cls:
-            mock_inst = mock.MagicMock()
-            mock_service_cls.return_value = mock_inst
-            cli_main([
-                "--manifest", str(manifest_path),
-                "--color-bible-db", str(db_path),
-                "--record-db",
-            ])
-            mock_inst.close.assert_called_once()
-
-    def test_ciede2000_broadcasting(self) -> None:
-        """Verify CIEDE2000 supports broadcasting across arbitrary dimensions."""
-        ref = np.array([50.0, 10.0, 20.0])  # (3,)
-        targets = np.zeros((4, 5, 3), dtype=np.float64)  # (4, 5, 3)
-        targets[..., 0] = 60.0
-        targets[..., 1] = 15.0
-        targets[..., 2] = 25.0
-
-        dE = ciede2000(ref, targets)
-        self.assertEqual(dE.shape, (4, 5))
-        self.assertTrue(np.all(dE > 0.0))
-
-    def test_evaluate_shot_qc_warn_threshold(self) -> None:
-        """Verify a moderate delta_e in range (5.0, 8.0] triggers CHROMA_DELTA_E_WARN and status 'warn'."""
-        h, w = 40, 40
-        num_frames = 3
-
-        ref_lab = [50.0, 0.0, 0.0]
-        ref_stats = {"mean_lab": ref_lab}
-
-        # Create frames where object chroma delta E is ~6.5 (between 5.0 and 8.0)
-        # Using a target Lab with slight chroma shift
-        target_rgb = [150, 120, 120]  # Slight warmth
-        mask_2d = np.zeros((h, w), dtype=np.uint8)
-        mask_2d[10:30, 10:30] = 255
-
-        frames = []
-        for _ in range(num_frames):
-            f = np.full((h, w, 3), 128, dtype=np.uint8)
-            f[mask_2d > 0] = target_rgb
-            frames.append(f)
-
-        archive = ShotMaskArchive(
-            shot_id="shot_warn",
-            frame_count=num_frames,
-            height=h,
-            width=w,
-            objects=[MaskObjectMetadata(obj_id=1, name="subtle_obj", entity_type="object", entity_id="subtle_obj")],
-        )
-        for t in range(num_frames):
-            archive.set_mask(t, 1, mask_2d)
-
-        # Let's test with custom thresholds to explicitly test warn boundary
-        qc_res = evaluate_shot_qc(
-            shot_id="shot_warn",
-            frames=frames,
-            mask_archive=archive,
-            ref_lab_stats_map={"subtle_obj": ref_stats},
-            thresholds={"chroma_delta_e_pass": 1.0, "chroma_delta_e_warn": 50.0},
-        )
-        self.assertEqual(qc_res.qc_status, "warn")
-        self.assertIn("CHROMA_DELTA_E_WARN", qc_res.failure_codes)
+    def test_every_shot_gets_its_verdict_in_the_list_the_database_and_the_report(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            video, manifest, database, report = folder / "film.avi", folder / "shots.csv", folder / "bible.db", folder / "report.json"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"FFV1"), 24, (WIDTH, HEIGHT))
+            for turn in (0, 180):
+                for shift in range(FRAMES):
+                    writer.write(cv2.cvtColor(scene(shift, turn=turn), cv2.COLOR_RGB2BGR))
+            writer.release()
+            still = folder / "still.png"
+            cv2.imwrite(str(still), cv2.cvtColor(scene(4), cv2.COLOR_RGB2BGR))
+            with manifest.open("w", encoding="utf-8", newline="") as handle:
+                handle.write(f"# source_video={video}\n")
+                table = csv.writer(handle)
+                table.writerow(["enabled", "start_frame", "end_frame", "selected_frame", "source_reference", "color_reference"])
+                for shot in range(2):
+                    table.writerow(["true", shot * FRAMES, (shot + 1) * FRAMES, shot * FRAMES + 4, still, still])
+            with redirect_stdout(io.StringIO()) as said:
+                code = check_film([
+                    "--manifest", str(manifest), "--colorized-video", str(video), "--film-id", "film", "--color-bible-db", str(database),
+                    "--update-manifest", "--record-db", "--output-json", str(report),
+                ])
+            self.assertEqual(code, 0)
+            self.assertIn("1 fine, 0 to look at, 1 wrong", said.getvalue())
+            rows = read_manifest(manifest)
+            self.assertEqual([row["qc_status"] for row in rows], ["pass", "fail"])
+            self.assertIn("differ from the coloured still", rows[1]["qc_note"])
+            self.assertGreaterEqual(int(rows[1]["qc_frame"]), FRAMES)
+            self.assertEqual(json.loads(report.read_text())["summary"], {"pass": 1, "warn": 0, "fail": 1})
+            with ColorBibleService(db_path=database) as service:
+                self.assertEqual(sorted(event.qc_status for event in service.repo.list_qc_events("film")), ["fail", "pass"])
 
 
 if __name__ == "__main__":

@@ -1667,8 +1667,6 @@ def run_osi_masked_lab_colorization(
                 str(output),
                 "--masks-dir",
                 str(masks_dir),
-                "--stride",
-                "4",
                 "--update-manifest",
                 "--record-db",
             ]
@@ -1677,9 +1675,10 @@ def run_osi_masked_lab_colorization(
             if color_bible_db_path:
                 qc_argv.extend(["--color-bible-db", str(color_bible_db_path)])
             qc_code = qc_color_consistency.main(qc_argv)
-            print(f"Post-render Color QC finished (exit code {qc_code}).", flush=True)
+            if qc_code:
+                print("Warning: the colours of the new film could not be checked.", flush=True)
         except Exception as exc:
-            print(f"Warning: post-render Color QC failed: {exc}", flush=True)
+            print(f"Warning: the colours of the new film could not be checked: {exc}", flush=True)
 
     return 0
 

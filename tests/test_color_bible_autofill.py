@@ -214,6 +214,22 @@ class DecideTests(Film):
         self.assertEqual(self.assigned(), [2])
         self.assertEqual([job.shot for job in content.jobs], [2])
 
+    def test_a_colour_decided_in_another_film_can_be_taken_over(self) -> None:
+        still = self.dir / "other.png"
+        cv2.imwrite(str(still), np.full((16, 16, 3), (60, 60, 190), dtype=np.uint8))
+        with ColorBibleService(db_path=self.db) as service:
+            service.create_film("clip_b", "Clip B", "clip_b.mkv")
+            coat = service.create_object("clip_b", "other", "Coat").object_id
+            service.register_reference_image("clip_b", "object", coat, keyframe_path=still, auto_approve=True, approved_by="colorist")
+            [known] = autofill.colours_of_other_films(autofill.workspace(self.settings), service)
+        self.assertEqual((known["name"], known["film"], known["colour"]), ("Coat", "Clip B", "#be3c3c"))
+        [proposal] = self.find(0).proposals
+        self.decide(proposal, name="Coat", colour_from=known["ref"])
+        with ColorBibleService(db_path=self.db) as service:
+            [reference] = service.list_approved_references("film")
+            self.assertEqual(len(service.list_objects("clip_b")), 1)
+        self.assertEqual(Path(reference.source_keyframe_path).name, "other.png")
+
     def test_the_same_name_joins_the_entry_and_keeps_its_colour(self) -> None:
         first, second = self.find(0, 1).proposals
         self.decide(first, name="Jacket", colour="#be3c3c")

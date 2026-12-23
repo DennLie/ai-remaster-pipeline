@@ -794,10 +794,10 @@ function colourQcSummaryHtml() {
   return `
     <div class="colour-check">
       <strong>Colour check</strong>
-      <p>${passCount + warnCount + failCount ? `${passCount} pass · ${warnCount} warn · ${failCount} fail` : 'Not run yet'}</p>
+      <p>${passCount || hasFailures ? `${passCount} fine · ${warnCount} worth a look · ${failCount} wrong` : 'Not run yet'}</p>
       <div class="actions">
-        <button type="button" class="compact-btn" onclick="runColorQc()" ${state.running || !rows.length ? 'disabled' : ''}>Run Color QC</button>
-        <button type="button" class="compact-btn warn" onclick="rerenderFailedShots()" ${state.running || !hasFailures ? 'disabled' : ''}>Re-Render Failed Shots</button>
+        <button type="button" class="compact-btn" onclick="runColorQc()" ${state.running || !rows.length ? 'disabled' : ''}>Check the colours</button>
+        <button type="button" class="compact-btn" onclick="fixMarkedShots()" title="Adds a coloured still where each marked shot goes wrong, then colours these shots again" ${state.running || !hasFailures ? 'disabled' : ''}>Fix marked shots</button>
       </div>
     </div>
   `;
@@ -1049,8 +1049,11 @@ function colourSegmentCard(context) {
   const hasMasks = Boolean(row.has_masks);
   const qcStatus = String(row.qc_status || '').trim().toLowerCase();
   const qcBadge = qcStatus
-    ? `<span class="approval-badge ${esc(qcStatus)}">QC: ${esc(qcStatus.toUpperCase())}${row.qc_cdc ? ` · CDC ${esc(row.qc_cdc)}` : ''}${row.qc_delta_e ? ` · ΔE ${esc(row.qc_delta_e)}` : ''}</span>`
+    ? `<span class="approval-badge ${esc(qcStatus)}">${{ pass: 'Colours fine', warn: 'Worth a look', fail: 'Colours wrong', approved: 'Approved' }[qcStatus] || 'Check the still'}</span>`
     : '';
+  const fps = Number(row.fps || 24) || 24;
+  const qcNote = row.qc_note && qcStatus !== 'pass'
+    ? `<p class="shot-time">${esc(row.qc_note)}${row.qc_frame ? ` At ${formatSeconds(Number(row.qc_frame) / fps)}.` : ''}</p>` : '';
   const maskBadge = hasMasks
     ? `<span class="approval-badge approved">Masks ready</span>`
     : '<span class="shot-time">No Color Bible object</span>';
@@ -1065,8 +1068,9 @@ function colourSegmentCard(context) {
           ${qcBadge}
           <button type="button" class="compact-btn expert-only" onclick="trackShotMasksSam2(${idx}, '${esc(row.shot_id || '')}')" ${state.running || !segPolicy.allowed ? 'disabled' : ''} title="${esc(segPolicy.allowed ? `Track ${segLabel} masks for this shot` : segPolicy.reason)}">Track Shot Masks (${esc(segLabel)})</button>
         </div>
+        ${qcNote}
       `
-    : (qcBadge ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;">${qcBadge}</div>` : '');
+    : (qcBadge ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;">${qcBadge}</div>${qcNote}` : '');
 
   return `
     <article class="shot-card" data-shot-card-mode="colour" data-shot-card-index="${idx}">

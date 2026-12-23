@@ -13,21 +13,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import tempfile
-from typing import Any
 import unittest
 
 import cv2
 import numpy as np
 
-from ai_remaster_gui.color_bible_db import (
-    Film,
-    QCEvent,
-    ShotRecord,
-    SQLiteColorBibleRepository,
-    apply_migrations,
-    get_connection,
-    record_qc_event,
-)
 from ai_remaster_gui.commercial_policy import CommercialPolicyError
 from ai_remaster_gui.manifests import read_manifest_details, write_manifest_details
 from ai_remaster_gui.paths import ROOT
@@ -41,12 +31,6 @@ from scripts.parallel_colorize_dispatch import (
     main as dispatch_main,
     merge_shard_manifests,
     partition_manifest_rows,
-)
-from scripts.rerender_failed_shots import (
-    extract_shot_identifier,
-    find_failed_shots,
-    main as rerender_main,
-    rerender_failed_shots,
 )
 
 
@@ -84,171 +68,6 @@ def create_sample_manifest(
 
     write_manifest_details(path, source_video, fieldnames, rows)
     return rows
-
-
-class TestSelectiveReRender(unittest.TestCase):
-    """Test selective re-rendering of failed QC shots and preservation of passing shots."""
-
-    def setUp(self) -> None:
-        self.tmp_dir = tempfile.TemporaryDirectory()
-        self.work_dir = Path(self.tmp_dir.name)
-        self.manifest_path = self.work_dir / "shots_manifest.csv"
-        # 4 shots: 2 pass, 1 warn, 1 fail
-        self.rows = create_sample_manifest(
-            self.manifest_path,
-            num_shots=4,
-            statuses=["pass", "pass", "warn", "fail"],
-        )
-
-    def tearDown(self) -> None:
-        try:
-            self.tmp_dir.cleanup()
-        except OSError:
-            pass
-
-    def test_rerender_failed_shots_dry_run_identifies_only_fail_shot(self) -> None:
-        """Verify dry-run targets ONLY the fail shot while strictly preserving others."""
-        res = rerender_failed_shots(self.manifest_path, dry_run=True)
-
-        self.assertEqual(res["total_shots"], 4)
-        self.assertEqual(res["failed_shot_ids"], ["shot_004"])
-        self.assertEqual(res["rerendered_shot_ids"], [])
-        self.assertEqual(res["preserved_shot_ids"], ["shot_001", "shot_002", "shot_003"])
-
-        # Master manifest must remain unmodified
-        _src, _fields, current_rows = read_manifest_details(self.manifest_path)
-        self.assertEqual([r["qc_status"] for r in current_rows], ["pass", "pass", "warn", "fail"])
-
-    def test_rerender_failed_shots_with_mock_executor(self) -> None:
-        """Verify re-rendering only invokes executor on fail shot and accurately updates manifest."""
-        executed_shots: list[str] = []
-
-        def mock_executor(sub_manifest_path: Path) -> None:
-            src, fields, sub_rows = read_manifest_details(sub_manifest_path)
-            if "colorized_video" not in fields:
-                fields.append("colorized_video")
-            for r in sub_rows:
-                executed_shots.append(r["shot_id"])
-                # Simulate successful re-render: fix status and record output
-                r["qc_status"] = "pass"
-                r["colorized_video"] = f"output/{r['shot_id']}_rerendered.mp4"
-            write_manifest_details(sub_manifest_path, src, fields, sub_rows)
-
-        res = rerender_failed_shots(self.manifest_path, execute_fn=mock_executor)
-
-        # 1. Only the 1 fail shot was passed to the executor
-        self.assertEqual(executed_shots, ["shot_004"])
-        self.assertEqual(res["failed_shot_ids"], ["shot_004"])
-        self.assertEqual(res["rerendered_shot_ids"], ["shot_004"])
-
-        # 2. The 2 pass shots and 1 warn shot were strictly preserved and never executed
-        self.assertNotIn("shot_001", executed_shots)
-        self.assertNotIn("shot_002", executed_shots)
-        self.assertNotIn("shot_003", executed_shots)
-        self.assertEqual(res["preserved_shot_ids"], ["shot_001", "shot_002", "shot_003"])
-
-        # 3. Manifest is updated accurately
-        _src, _fields, final_rows = read_manifest_details(self.manifest_path)
-        self.assertEqual(len(final_rows), 4)
-
-        # Pass shots preserved untouched
-        self.assertEqual(final_rows[0]["shot_id"], "shot_001")
-        self.assertEqual(final_rows[0]["qc_status"], "pass")
-        self.assertEqual(final_rows[0].get("colorized_video", ""), "")
-
-        self.assertEqual(final_rows[1]["shot_id"], "shot_002")
-        self.assertEqual(final_rows[1]["qc_status"], "pass")
-        self.assertEqual(final_rows[1].get("colorized_video", ""), "")
-
-        # Warn shot preserved untouched
-        self.assertEqual(final_rows[2]["shot_id"], "shot_003")
-        self.assertEqual(final_rows[2]["qc_status"], "warn")
-        self.assertEqual(final_rows[2].get("colorized_video", ""), "")
-
-        # Fail shot successfully updated
-        self.assertEqual(final_rows[3]["shot_id"], "shot_004")
-        self.assertEqual(final_rows[3]["qc_status"], "pass")
-        self.assertEqual(final_rows[3]["colorized_video"], "output/shot_004_rerendered.mp4")
-
-    def test_rerender_failed_shots_with_color_bible_db(self) -> None:
-        """Verify Color Bible DB qc_events can trigger re-renders even if manifest is unflagged."""
-        # Create manifest where manifest row has empty or 'pass' status
-        clean_manifest = self.work_dir / "db_manifest.csv"
-        create_sample_manifest(clean_manifest, num_shots=3, statuses=["pass", "pass", "pass"])
-
-        # Set up SQLite DB with a failed QCEvent for shot_002
-        db_path = self.work_dir / "color_bible.db"
-        repo = SQLiteColorBibleRepository(db_path)
-        repo.init_db()
-
-        film = Film(film_id="film_rerender_test", title="Test Movie")
-        repo.upsert_film(film)
-
-        shot = ShotRecord(
-            shot_id="shot_002",
-            film_id="film_rerender_test",
-            shot_index=1,
-            start_frame=100,
-            end_frame=200,
-            start_time=4.16,
-            end_time=8.33,
-        )
-        repo.upsert_shot(shot)
-
-        ev_fail = QCEvent(
-            event_id="ev_fail_test_2",
-            film_id="film_rerender_test",
-            shot_id="shot_002",
-            shot_index=1,
-            qc_status="fail",
-            failure_codes=["COLOR_BLEED"],
-            metrics={"delta_e": 12.5},
-        )
-        repo.record_qc_event(ev_fail)
-        repo.close()
-
-        res = rerender_failed_shots(
-            clean_manifest,
-            color_bible_db=db_path,
-            film_id="film_rerender_test",
-            dry_run=True,
-        )
-
-        self.assertEqual(res["total_shots"], 3)
-        self.assertEqual(res["failed_shot_ids"], ["shot_002"])
-        self.assertEqual(res["preserved_shot_ids"], ["shot_001", "shot_003"])
-
-        # Also test with film_id=None to verify find_failed_shots cleanly handles None film_id
-        res_none_film = rerender_failed_shots(
-            clean_manifest,
-            color_bible_db=db_path,
-            film_id=None,
-            dry_run=True,
-        )
-        self.assertEqual(res_none_film["failed_shot_ids"], ["shot_002"])
-
-        _src, _fields, clean_rows = read_manifest_details(clean_manifest)
-        failed_ids, preserved_ids = find_failed_shots(clean_rows, color_bible_db=db_path, film_id=None)
-        self.assertEqual(failed_ids, ["shot_002"])
-        self.assertEqual(preserved_ids, ["shot_001", "shot_003"])
-
-    def test_rerender_no_failures_does_not_invoke_executor(self) -> None:
-        """Verify when zero shots fail, executor is never called."""
-        all_pass_manifest = self.work_dir / "all_pass.csv"
-        create_sample_manifest(all_pass_manifest, num_shots=3, statuses=["pass", "pass", "warn"])
-
-        mock_called = False
-
-        def mock_executor(sub_path: Path) -> None:
-            nonlocal mock_called
-            mock_called = True
-
-        res = rerender_failed_shots(all_pass_manifest, execute_fn=mock_executor)
-        self.assertFalse(mock_called)
-        self.assertEqual(res["total_shots"], 3)
-        self.assertEqual(res["failed_shot_ids"], [])
-        self.assertEqual(res["rerendered_shot_ids"], [])
-        self.assertEqual(res["preserved_shot_ids"], ["shot_001", "shot_002", "shot_003"])
 
 
 class TestMultiWorkerPartitionAndDeterminism(unittest.TestCase):
@@ -470,7 +289,7 @@ class TestMultiWorkerPartitionAndDeterminism(unittest.TestCase):
 
 
 class TestCLIEntryPoints(unittest.TestCase):
-    """Test CLI entry points for rerender_failed_shots and parallel_colorize_dispatch."""
+    """Test CLI entry points for parallel_colorize_dispatch."""
 
     def setUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
@@ -483,11 +302,6 @@ class TestCLIEntryPoints(unittest.TestCase):
             self.tmp_dir.cleanup()
         except OSError:
             pass
-
-    def test_rerender_cli_dry_run(self) -> None:
-        """Verify rerender_failed_shots CLI executes dry run successfully."""
-        exit_code = rerender_main(["--manifest", str(self.manifest_path), "--dry-run"])
-        self.assertEqual(exit_code, 0)
 
     def test_parallel_dispatch_cli_generate_shards(self) -> None:
         """Verify parallel_colorize_dispatch CLI generates all shards."""

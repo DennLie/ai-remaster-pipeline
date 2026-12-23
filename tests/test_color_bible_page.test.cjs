@@ -51,6 +51,19 @@ test('colours that look the same are offered once', () => {
   assert.deepEqual(Array.from(page({}).cbAutoColours(proposal('a', shots)), item => item.shot), [1, 3]);
 });
 
+test('a name decided in another film brings its colour, until another one is picked', () => {
+  const context = page({ proposals: [proposal('a', [shot(1)])], elsewhere: [{ ref: 'r1', name: 'Coat', film: 'Clip B', colour: '#123456' }] });
+  const item = context.cbAuto.data.proposals[0];
+  assert.doesNotMatch(context.cbAutoColoursHtml(item), /Clip B/);
+  const draft = context.cbAutoDraft(item);
+  draft.name = ' coat';
+  assert.match(context.cbAutoColoursHtml(item), /#123456" aria-pressed="true"/);
+  assert.equal(context.cbAutoElsewhere(draft).ref, 'r1');
+  draft.colour = '#ffffff';
+  assert.match(context.cbAutoColoursHtml(item), /#123456" aria-pressed="false"/);
+  assert.equal(context.cbAutoElsewhere(draft), null);
+});
+
 test('the page leads from one step to the next', () => {
   const step = data => /aria-current="step">([^<]+)/.exec(page(data).cbAutoHtml())[1];
   const accepted = proposal('a', [shot(1)], { status: 'accepted', name: 'Coat' });

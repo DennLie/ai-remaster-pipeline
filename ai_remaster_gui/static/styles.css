@@ -1552,12 +1552,7 @@ button:focus-visible {
 .model-env-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 
 .cb-qc-summary-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 16px; }
-.cb-qc-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cb-qc-title { font-size: 13px; color: var(--text); margin-right: 4px; }
-.cb-qc-badge { display: inline-block; padding: 2px 9px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-.cb-qc-badge.pass { background: #16432f; color: #4ee09b; border: 1px solid #236c4b; }
-.cb-qc-badge.warn { background: #433512; color: #ffcb44; border: 1px solid #735a1b; }
-.cb-qc-badge.fail { background: #481414; color: #ff6868; border: 1px solid #732222; }
 .cb-qc-meta { font-size: 12px; color: var(--muted); }
 
 /* References and Palettes */
@@ -1588,12 +1583,23 @@ button:focus-visible {
 .lab-table td:first-child { text-align: left; font-family: system-ui, sans-serif; background: color-mix(in srgb, var(--panel) 50%, var(--bg)); }
 
 /* --- Color Bible: find, decide, make masks --- */
+[hidden] { display:none !important; }
 body:not(.show-advanced) .expert-only { display:none !important; }
 .stage-advanced { margin-top:16px; border-top:1px solid var(--line); }
 .stage-advanced > summary { padding:12px 0; cursor:pointer; font-size:15px; font-weight:600; }
 .show-advanced-switch,.inline-warning > label { display:flex; align-items:center; gap:8px; margin-top:8px; }
 :is(.show-advanced-switch,.inline-warning > label,.shot-pager label) input[type=checkbox] { width:auto; margin:0; flex:none; }
 .colour-check { margin-top:16px; } .colour-check p { margin:4px 0; } .colour-check .actions { flex-wrap:wrap; margin:0; }
+.film-list-panel { margin:16px 0; }
+.film-list-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.film-list-head h2 { margin:0 8px 0 0; }
+.film-list { margin:12px 0; padding:0; list-style:none; }
+.film-list li { display:grid; grid-template-columns:24px minmax(160px,2fr) minmax(120px,1fr) minmax(120px,2fr) 80px; gap:8px 12px; align-items:center; padding:6px 8px; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+.film-list li.is-open { background:var(--panel2); }
+.film-list input { width:auto; margin:0; }
+.film-list .film-name { justify-self:start; max-width:100%; overflow-wrap:anywhere; text-align:left; }
+.film-list li.is-open .film-name { font-weight:600; }
+@media (max-width:760px) { .film-list li { grid-template-columns:24px minmax(0,1fr) auto; } .film-list li > span { grid-column:2/-1; } }
 .shot-pager { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 12px; font-variant-numeric:tabular-nums; }
 .shot-pager label { display:flex; align-items:center; gap:8px; margin:0; }
 .shot-pager input[type=number] { width:88px; }

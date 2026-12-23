@@ -143,7 +143,7 @@ function drawColorBible(followLogs = false) {
         </div>
       </section>
 
-      ${renderColorBibleQcSummaryBar(cbState.qcSummary, cbState.activeFilmId)}
+      ${renderColorBibleQcSummaryBar(cbState.qcSummary)}
 
       <!-- Split Workbench -->
       <div class="color-bible-split">
@@ -163,33 +163,14 @@ function drawColorBible(followLogs = false) {
   `;
 }
 
-function renderColorBibleQcSummaryBar(summary, filmId) {
-  const counts = (summary && summary.status_counts) || { pass: 0, warn: 0, fail: 0 };
-  const total = Number((summary && summary.total_events) || 0);
-  const pass = Number(counts.pass || 0);
-  const warn = Number(counts.warn || 0);
-  const fail = Number(counts.fail || 0);
-  const codes = (summary && summary.failure_codes) || {};
-  const topCodes = Object.entries(codes)
-    .sort((a, b) => Number(b[1]) - Number(a[1]))
-    .slice(0, 3)
-    .map(([code, n]) => `${code} (${n})`)
-    .join(', ');
-  const metaText = !filmId
-    ? 'Select or sync a film to inspect recorded Color QC metrics'
-    : (total > 0
-      ? `${total} QC event${total === 1 ? '' : 's'} recorded${topCodes ? ` · Top flags: ${topCodes}` : ''}`
-      : 'No QC events recorded yet for this film');
-
+function renderColorBibleQcSummaryBar(summary) {
+  const { pass = 0, warn = 0, fail = 0 } = (summary && summary.status_counts) || {};
+  if (!pass && !warn && !fail) return '';
   return `
-    <section class="card cb-qc-summary-bar" aria-label="Color QC Summary">
-      <div class="cb-qc-badges">
-        <strong class="cb-qc-title">Color QC Summary</strong>
-        <span class="cb-qc-badge pass">Pass: ${pass}</span>
-        <span class="cb-qc-badge warn">Warn: ${warn}</span>
-        <span class="cb-qc-badge fail">Fail: ${fail}</span>
-      </div>
-      <span class="cb-qc-meta">${esc(metaText)}</span>
+    <section class="card cb-qc-summary-bar" aria-label="Colour check">
+      <strong class="cb-qc-title">Colour check</strong>
+      <span class="cb-qc-meta">${Number(pass)} fine · ${Number(warn)} worth a look · ${Number(fail)} wrong</span>
+      ${warn || fail ? `<button type="button" class="compact-btn" onclick="selectTab('colour')">Show these shots</button>` : ''}
     </section>
   `;
 }
