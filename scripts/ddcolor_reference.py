@@ -212,18 +212,21 @@ def load_model(model_path: Path | str, device: str = "auto", allow_builtin_arch:
             )
             if is_official:
                 loaded_model = None
-                try:
-                    from ddcolor.builder import build_model  # type: ignore
-
+                # The built-in port reads the model size from the checkpoint and matches upstream exactly.
+                # Upstream's bare `DDColor()` builds another size, so it must not win when both are available.
+                if not allow_builtin_arch:
                     try:
-                        cfg = checkpoint.get("config", {}) if isinstance(checkpoint, dict) else {}
-                        loaded_model = build_model(cfg)
-                    except TypeError:
-                        loaded_model = build_model()
-                except Exception:
-                    pass
+                        from ddcolor.builder import build_model  # type: ignore
 
-                if loaded_model is None:
+                        try:
+                            cfg = checkpoint.get("config", {}) if isinstance(checkpoint, dict) else {}
+                            loaded_model = build_model(cfg)
+                        except TypeError:
+                            loaded_model = build_model()
+                    except Exception:
+                        pass
+
+                if loaded_model is None and not allow_builtin_arch:
                     try:
                         from ddcolor import DDColor  # type: ignore
 
@@ -639,7 +642,8 @@ def process_manifest(
                 target_path = DEFAULT_OUTPUT_ROOT / source_path.name
 
             sig = {
-                "version": 1,
+                # 2: stills made before the DDColor port was corrected have wrong colours.
+                "version": 2,
                 "tool": "ddcolor_reference.py",
                 "shot_index": shot_idx,
                 "reference_index": ref_idx,

@@ -37,6 +37,7 @@ from scripts.ddcolor_reference import (
     write_manifest_lines,
 )
 import scripts.ddcolor_reference as ddcolor_script
+from scripts.ddcolor_arch import DDColorOfficial, _LastPixelShuffleICNR, _UnetBlockWide
 
 
 class DDColorReferenceTests(unittest.TestCase):
@@ -375,6 +376,56 @@ class DDColorReferenceTests(unittest.TestCase):
                 loaded = load_model(dummy_path, device="cpu")
                 mock_builder.assert_called_once()
                 self.assertIs(loaded, mock_built_model)
+
+    def test_builtin_arch_normalizes_input_like_upstream(self):
+        """Upstream DDColor.forward feeds ImageNet-normalized RGB to both the encoder and refine_net."""
+        torch.manual_seed(0)
+        model = DDColorOfficial(encoder_name="convnext-t", dec_layers=1).eval()
+        seen = {}
+        model.encoder.register_forward_pre_hook(lambda _m, args: seen.update(encoder=args[0]))
+        model.refine_net.register_forward_pre_hook(lambda _m, args: seen.update(refine=args[0]))
+        x = torch.rand(1, 3, 64, 64)
+        with torch.no_grad():
+            model(x)
+        expected = (x - torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)) / torch.tensor(
+            [0.229, 0.224, 0.225]
+        ).view(1, 3, 1, 1)
+        torch.testing.assert_close(seen["encoder"], expected)
+        torch.testing.assert_close(seen["refine"][:, -3:], expected)
+
+    def test_builtin_arch_blurs_and_rectifies_like_upstream(self):
+        """Upstream blurs the last pixel shuffle and applies ReLU to the merged skip features."""
+        torch.manual_seed(0)
+        last = _LastPixelShuffleICNR(4, 4, scale=4).eval()
+        x = torch.randn(1, 4, 3, 3)
+        with torch.no_grad():
+            sharp = last.shuf(last.conv(x))
+            padded = nn.functional.pad(sharp, (1, 0, 1, 0), mode="replicate")
+            expected = (padded[..., :-1, :-1] + padded[..., :-1, 1:] + padded[..., 1:, :-1] + padded[..., 1:, 1:]) / 4
+            torch.testing.assert_close(last(x), expected)
+
+        block = _UnetBlockWide(4, 4, 4).eval()
+        merged = {}
+        block.conv.register_forward_pre_hook(lambda _m, args: merged.update(x=args[0]))
+        with torch.no_grad():
+            block(torch.randn(1, 4, 3, 3), torch.randn(1, 4, 6, 6))
+        self.assertGreaterEqual(float(merged["x"].min()), 0.0)
+
+    def test_builtin_arch_wins_over_installed_ddcolor_package(self):
+        """Upstream's bare DDColor() has another size than the released weights and cannot load them."""
+        path = self.tmp_dir / "official.pth"
+        path.write_bytes(b"mock")
+        state = {"params": {"encoder.arch.norm.weight": torch.zeros(1), "refine_net.0.0.bias": torch.zeros(1)}}
+        package = MagicMock()
+        with (
+            patch("torch.load", return_value=state),
+            patch.dict(sys.modules, {"ddcolor": package, "ddcolor.builder": package}),
+            patch("scripts.ddcolor_arch.build_official_ddcolor", return_value=nn.Linear(2, 2)) as builtin,
+        ):
+            loaded = load_model(path, device="cpu", allow_builtin_arch=True)
+        self.assertIs(loaded, builtin.return_value)
+        package.DDColor.assert_not_called()
+        package.build_model.assert_not_called()
 
     def test_ddcolor_references_stage_does_not_require_comfy(self):
         """Verify REV-MAJ-01: DDColor references stage does not trigger ensure_comfy_available_for_stage."""

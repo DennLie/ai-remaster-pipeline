@@ -151,9 +151,11 @@ class _LastPixelShuffleICNR(nn.Module):
             nn.ReLU(inplace=True),
         )
         self.shuf = nn.PixelShuffle(scale)
+        self.pad = nn.ReplicationPad2d((1, 0, 1, 0))
+        self.blur = nn.AvgPool2d(2, stride=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.shuf(self.conv(x))
+        return self.blur(self.pad(self.shuf(self.conv(x))))
 
 
 class _UnetBlockWide(nn.Module):
@@ -169,7 +171,7 @@ class _UnetBlockWide(nn.Module):
 
     def forward(self, up_in: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
         up_out = self.shuf(up_in)
-        cat_x = torch.cat([up_out, self.bn(s)], dim=1)
+        cat_x = F.relu(torch.cat([up_out, self.bn(s)], dim=1))
         return self.conv(cat_x)
 
 
@@ -327,7 +329,7 @@ class _CustomDecoder(nn.Module):
 
 
 class DDColorOfficial(nn.Module):
-    """Official piddnad/DDColor inference module mapping normalized Lab-gray RGB to 2-channel ab."""
+    """Official piddnad/DDColor inference module mapping Lab-gray RGB in [0, 1] to 2-channel ab."""
 
     def __init__(
         self,
@@ -354,6 +356,8 @@ class DDColorOfficial(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # Upstream always normalizes the input; `do_normalize` in config.json concerns the output.
+        x = (x - self.mean) / self.std
         feats = self.encoder(x)
         dec_out = self.decoder(feats)
         return self.refine_net(torch.cat([dec_out, x], dim=1))
