@@ -47,7 +47,7 @@ DEFAULT_LTX25_NEGATIVE_PROMPT = (
     "changed objects, altered composition, duplicate limbs, temporal inconsistency, flicker, invented "
     "text, compression artifacts, film damage, dust, scratches"
 )
-from stream_copy import copy_head, copy_join, count_video_packets, missing_frames, picture_seconds, require_frames
+from stream_copy import copy_head, copy_join, count_video_packets, in_working_colours, missing_frames, picture_seconds, require_frames
 from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, migrate_profile_name
 
 UPSCALE_METHODS = {"flashvsr", "seedvr2", "ltx25", "ltx25cq"}
@@ -1269,7 +1269,7 @@ def prepare_cq_working_frames(
     partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
     vf = (
         f"trim=start_frame={max(0, start)}:end_frame={end},setpts=N/({fps:.8f}*TB),"
-        f"scale={width}:{height}:flags=lanczos,setsar=1,{cq_reverse_filter(fps, reverse)}"
+        f"scale={width}:{height}:flags=lanczos,setsar=1,{store_colours(WORKING_COLOURS)},{cq_reverse_filter(fps, reverse)}"
         f"{cq_working_rate_filter(mode)},trim=end_frame={frames}"
     )
     subprocess.run(
@@ -1294,7 +1294,7 @@ def concat_cq_working(ffmpeg: str, parts: list[Path], target: Path, frames: int)
     joined = "".join(f"[{index}:v]" for index in range(len(parts)))
     subprocess.run(
         [
-            ffmpeg, "-y", *inputs, "-filter_complex", f"{joined}concat=n={len(parts)}:v=1:a=0,setpts=N/({CQ_FPS:g}*TB)",
+            ffmpeg, "-y", *inputs, "-filter_complex", f"{joined}concat=n={len(parts)}:v=1:a=0,setpts=N/({CQ_FPS:g}*TB),{store_colours(WORKING_COLOURS)}",
             "-an", "-r", f"{CQ_FPS:g}", "-fps_mode", "cfr", "-frames:v", str(frames),
             *working_codec_args(), *working_container_args(partial), str(partial),
         ],
@@ -1417,7 +1417,10 @@ def cq_source_chunk(
     if resumable_output(target, sig, width=width, height=height):
         return
     partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
-    vf = f"trim=start_frame={start}:end_frame={end},setpts=N/({fps:.8f}*TB),scale={width}:{height}:flags=lanczos,setsar=1"
+    vf = (
+        f"trim=start_frame={start}:end_frame={end},setpts=N/({fps:.8f}*TB),scale={width}:{height}:flags=lanczos,setsar=1,"
+        f"{store_colours(WORKING_COLOURS)}"
+    )
     subprocess.run(
         [
             ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}", "-fps_mode", "cfr",
@@ -1520,7 +1523,7 @@ def normalize_cq_chunk(
     forwards = f",reverse,setpts=N/({fps:.8f}*TB)" if reverse else ""
     vf = (
         f"{skip}{to_source_rate},trim=start_frame={trim_start}:end_frame={trim_start + keep_frames},"
-        f"setpts=N/({fps:.8f}*TB),scale={width}:{height}:flags=lanczos,setsar=1{forwards}"
+        f"setpts=N/({fps:.8f}*TB),scale={width}:{height}:flags=lanczos,setsar=1,{store_colours(WORKING_COLOURS)}{forwards}"
     )
     subprocess.run(
         [
@@ -1925,7 +1928,7 @@ def crossfade_chunks(
     filters = []
     for index, (chunk, _lead) in enumerate(chunks):
         inputs += ["-i", str(chunk)]
-        filters.append(f"[{index}:v]{frame_clock(fps)}[c{index}]")
+        filters.append(f"[{index}:v]{frame_clock(fps)},{store_colours(WORKING_COLOURS)}[c{index}]")
     current, length = "c0", video_info(chunks[0][0])["frames"]
     for index, (chunk, lead) in enumerate(chunks[1:], start=1):
         chunk_frames = video_info(chunk)["frames"]
@@ -1960,7 +1963,7 @@ def lanczos_upscale_run(ffmpeg: str, source: Path, output: Path, width: int, hei
     partial = output.with_suffix(output.suffix + ".video.partial" + output.suffix)
     print(f"Lanczos-scaling to {width}x{height}: {source}", flush=True)
     subprocess.run([
-        ffmpeg, "-y", "-i", str(source), "-map", "0:v:0", "-vf", f"scale={width}:{height}:flags=lanczos,setsar=1",
+        ffmpeg, "-y", "-i", str(source), "-map", "0:v:0", "-vf", f"scale={width}:{height}:flags=lanczos,setsar=1,{store_colours(WORKING_COLOURS)}",
         "-an", *working_codec_args(), *working_container_args(partial), str(partial),
     ], check=True)
     mux_audio(ffmpeg, partial, audio_source, output)
@@ -2091,7 +2094,8 @@ def normalize_chunk(
     missing = missing_frames(ffmpeg, source, trim_end, f"Upscaled chunk {target.name}")
     vf = (
         f"trim=start_frame={trim_start}:end_frame={trim_end},setpts=N/({fps:.8f}*TB),"
-        f"tpad=stop_mode=clone:stop={missing},fps={fps:.8f},scale={width}:{height}:flags=lanczos,setsar=1"
+        f"tpad=stop_mode=clone:stop={missing},fps={fps:.8f},scale={width}:{height}:flags=lanczos,setsar=1,"
+        f"{store_colours(WORKING_COLOURS)}"
     )
     subprocess.run(
         [
@@ -2138,6 +2142,8 @@ def stitch_chunks(ffmpeg: str, chunks: list[Path], audio_source: Path, output: P
     output.parent.mkdir(parents=True, exist_ok=True)
     video_partial = output.with_suffix(output.suffix + ".video.partial" + output.suffix)
     with tempfile.TemporaryDirectory(prefix="arp_upscale_concat_") as tmp_text:
+        encode = [*working_codec_args(), *working_container_args(video_partial)]
+        chunks = in_working_colours(ffmpeg, chunks, Path(tmp_text), encode)
         list_file = Path(tmp_text) / "chunks.txt"
         list_file.write_text("".join(f"file '{chunk.as_posix()}'\n" for chunk in chunks), encoding="utf-8")
         print(f"Stitching upscaled chunks: {len(chunks)} chunk(s)", flush=True)
@@ -2146,7 +2152,7 @@ def stitch_chunks(ffmpeg: str, chunks: list[Path], audio_source: Path, output: P
         if not copy_join(ffmpeg, chunks, video_partial, frames, working_container_args(video_partial)):
             subprocess.run([
                 ffmpeg, "-y", "-reinit_filter", "0", "-f", "concat", "-safe", "0", "-i", str(list_file),
-                "-an", *working_codec_args(), *working_container_args(video_partial), str(video_partial),
+                "-an", *encode, str(video_partial),
             ], check=True)
             require_frames(ffmpeg, video_partial, frames, "The joined upscale")
     mux_audio(ffmpeg, video_partial, audio_source, output)

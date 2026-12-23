@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -44,7 +45,7 @@ from common import (
     write_signature,
 )
 from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args
-from stream_copy import copy_join, count_video_packets, require_frames
+from stream_copy import copy_join, count_video_packets, in_working_colours, require_frames
 
 try:
     from ai_remaster_gui.commercial_policy import (
@@ -765,12 +766,17 @@ def stitch(ffmpeg: str, chunks: list[Path], output: Path, fps: float) -> None:
     partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
     expected = sum(count_video_packets(ffmpeg, chunk) for chunk in chunks)
     print(f"Joining {len(chunks)} colourised segment(s) into {output.name} ({expected} frames)", flush=True)
+    with tempfile.TemporaryDirectory(prefix="arp_colours_", dir=output.parent) as folder:
+        chunks = in_working_colours(ffmpeg, chunks, Path(folder), [*working_codec_args(), *working_container_args(partial)])
+        join_segments(ffmpeg, chunks, output, partial, fps, expected)
+
+
+def join_segments(ffmpeg: str, chunks: list[Path], output: Path, partial: Path, fps: float, expected: int) -> None:
     if copy_join(ffmpeg, chunks, partial, expected, working_container_args(partial)):
         replace_with_retry(partial, output)
         return
     concat = output.with_suffix(".concat.txt")
     concat.write_text("".join("file '" + str(chunk).replace("'", "'\\''") + "'\n" for chunk in chunks), encoding="utf-8")
-    partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
     cmd = [
         ffmpeg,
         "-y",
@@ -785,7 +791,7 @@ def stitch(ffmpeg: str, chunks: list[Path], output: Path, fps: float) -> None:
         "-i",
         str(concat),
         "-vf",
-        f"setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1",
+        f"setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1,{store_colours(WORKING_COLOURS)}",
         "-an",
         "-r",
         f"{fps:.8f}",

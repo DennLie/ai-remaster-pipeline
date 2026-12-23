@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from common import ffprobe_for
+from common import WORKING_COLOURS, ffprobe_for, store_colours, stored_colours
 
 
 def count_video_packets(ffmpeg: str, path: Path) -> int:
@@ -57,6 +57,24 @@ def stream_format(ffmpeg: str, path: Path) -> tuple:
     if str(stream.get("sample_aspect_ratio", "")) in {"", "N/A", "0:1"}:
         stream["sample_aspect_ratio"] = "1:1"
     return tuple(str(stream.get(key, "")) for key in ("codec_name", "profile", "width", "height", "pix_fmt", "sample_aspect_ratio", "r_frame_rate"))
+
+
+def in_working_colours(ffmpeg: str, clips: list[Path], folder: Path, encode: list[str]) -> list[Path]:
+    """The clips to join, where one that stores its colours in another way is converted first.
+
+    A joined video describes its colours once, for all of its parts.
+    """
+    ready = []
+    for index, clip in enumerate(clips):
+        if stored_colours(ffmpeg, clip) not in {"", WORKING_COLOURS, "bt470bg"}:
+            converted = folder / f"colours_{index:05d}.mkv"
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", store_colours(WORKING_COLOURS), "-an", *encode, str(converted)],
+                check=True,
+            )
+            clip = converted
+        ready.append(clip)
+    return ready
 
 
 def require_frames(ffmpeg: str, path: Path, expected_frames: int, what: str) -> None:

@@ -5471,7 +5471,8 @@ class GuiSmokeTests(unittest.TestCase):
                 upscale_video.normalize_chunk("ffmpeg", source, target, 1920, 1080, 4, 96, 23.97602398)
 
         command = run.call_args.args[0]
-        self.assertEqual(command[command.index("-vf") + 1], "trim=start_frame=4:end_frame=100,setpts=N/(23.97602398*TB),tpad=stop_mode=clone:stop=2,fps=23.97602398,scale=1920:1080:flags=lanczos,setsar=1")
+        self.assertEqual(command[command.index("-vf") + 1], "trim=start_frame=4:end_frame=100,setpts=N/(23.97602398*TB),tpad=stop_mode=clone:stop=2,fps=23.97602398,scale=1920:1080:flags=lanczos,setsar=1,"
+            + common.store_colours(common.WORKING_COLOURS))
         self.assertIn("-fps_mode", command)
 
     def test_upscale_mux_audio_uses_distinct_partial_output(self) -> None:
