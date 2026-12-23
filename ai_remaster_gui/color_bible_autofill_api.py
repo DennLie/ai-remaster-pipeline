@@ -1,0 +1,91 @@
+"""What the Color Bible page asks for and sends: proposals, decisions, drawings, background jobs."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import sys
+from collections.abc import Callable
+from dataclasses import asdict
+from typing import Any
+
+from . import color_bible_autofill as autofill
+from .color_bible_service import ColorBibleService
+from .paths import rel
+from .shot_masks import shot_spans
+
+FIND_LABEL, MASKS_LABEL = "Find objects for the Color Bible", "Make Color Bible masks"
+
+
+def _proposals(app: Any) -> dict[str, Any]:
+    try:
+        space = autofill.workspace(app.settings)
+    except ValueError as exc:
+        return {"ready": False, "reason": str(exc), "proposals": [], "jobs": [], "notes": [], "stills": [], "entries": []}
+    spans = shot_spans(space.manifest)
+    stills = autofill.film_stills(space, spans)
+    content = autofill.load(space)
+    with ColorBibleService(db_path=space.db_path) as service:
+        names = sorted({item.name for item in service.list_objects(space.film_id)}, key=str.casefold)
+    reason = ""
+    if not spans:
+        reason = "The film of this shot list was not found, or every shot is switched off."
+    elif not stills:
+        reason = "The shots have no coloured stills yet. Make them on the References page first."
+    return {
+        "ready": not reason, "reason": reason, "film_id": space.film_id, "updated_at": content.updated_at,
+        "proposals": [asdict(item) for item in content.proposals], "jobs": [asdict(item) for item in content.jobs],
+        "notes": content.notes, "entries": names, "shot_count": len(spans),
+        "stills": [{"shot": number, "grey": rel(still.grey), "colour": rel(still.colour)} for number, still in stills.items()],
+    }
+
+
+def state(app: Any) -> dict[str, Any]:
+    return {
+        **_proposals(app),
+        "recognition": autofill.installed_recogniser(app.settings, say=lambda _text: None) is not None,
+        "tracker": autofill.installed_tracker(app.settings) is not None,
+        "labels": autofill.DEFAULT_LABELS,
+    }
+
+
+def _start(app: Any, label: str, *arguments: str) -> str:
+    ok, message = app.start_background_command(label, [sys.executable, "-u", "scripts/color_bible_autofill.py", *arguments])
+    if not ok:
+        raise ValueError(message)
+    return message
+
+
+def _find(app: Any, data: dict[str, Any]) -> dict[str, Any]:
+    labels = ", ".join(part.strip() for part in str(data.get("labels") or autofill.DEFAULT_LABELS).split(",") if part.strip())
+    # "--labels=...": a word that starts with a dash is still a word.
+    return {"message": _start(app, FIND_LABEL, "find", f"--labels={labels}")}
+
+
+def _masks(app: Any, _data: dict[str, Any]) -> dict[str, Any]:
+    return {"message": _start(app, MASKS_LABEL, "masks")}
+
+
+def _decide(app: Any, data: dict[str, Any]) -> dict[str, Any]:
+    colour_shot = data.get("colour_shot")
+    autofill.decide(
+        app.settings, str(data.get("id", "")), str(data.get("action", "")), name=str(data.get("name", "")),
+        shots=data.get("shots"), colour_shot=None if colour_shot is None else int(colour_shot), colour=str(data.get("colour", "")),
+    )
+    return _proposals(app)
+
+
+def _draw(app: Any, data: dict[str, Any]) -> dict[str, Any]:
+    if app.process and app.process.poll() is None:
+        raise ValueError("Wait until the running step is finished, then save the drawing.")
+    try:
+        picture = base64.b64decode(str(data.get("image", "")).split(",", 1)[-1], validate=True)
+    except binascii.Error as exc:
+        raise ValueError("The drawing could not be read.") from exc
+    name = autofill.draw_object(app.settings, int(data.get("shot", -1)), str(data.get("name", "")), picture)
+    return {"message": _start(app, FIND_LABEL, "find", f"--drawn={name}")}
+
+
+ACTIONS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
+    "find": _find, "masks": _masks, "decide": _decide, "draw": _draw,
+}

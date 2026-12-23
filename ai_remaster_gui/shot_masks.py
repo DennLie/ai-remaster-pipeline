@@ -101,16 +101,18 @@ def add_to_archive(path: Path, new: ShotMaskArchive) -> ShotMaskArchive:
     since belong to other frames and are dropped.
     """
     objects: list[tuple[ShotMaskArchive, MaskObjectMetadata]] = [(new, item) for item in new.objects]
+    height, width = new.height, new.width
     if path.is_file():
         old = ShotMaskArchive.load_npz(path)
-        if (old.frame_count, old.height, old.width) == (new.frame_count, new.height, new.width):
+        if old.frame_count == new.frame_count and abs(old.width * new.height - new.width * old.height) <= 0.01 * new.width * old.height:
             kept = [item for item in old.objects if not any(_same_object(item, other) for other in new.objects)]
             objects = [(old, item) for item in kept] + objects
-    merged = ShotMaskArchive(new.shot_id, new.frame_count, new.height, new.width, [])
+            height, width = max((old.height, old.width), (new.height, new.width))
+    merged = ShotMaskArchive(new.shot_id, new.frame_count, height, width, [])
     for obj_id, (source, item) in enumerate(objects, start=1):
         merged.add_object(replace(item, obj_id=obj_id))
         for frame in range(new.frame_count):
-            mask = source.get_mask(frame, item.obj_id)
+            mask = source.get_mask_at_size(frame, item.obj_id, height, width)
             if mask is not None:
                 merged.set_mask(frame, obj_id, mask)
     partial = path.with_name(f".{path.name}.partial.npz")

@@ -319,6 +319,17 @@ class EVFSAM2ImageSegmenter(BaseImageSegmenter):
         super().close()
 
 
+def _with_margin(box: Sequence[float], width: int, height: int) -> tuple[int, int, int, int]:
+    left, top, right, bottom = box
+    across, down = 0.05 * (right - left), 0.05 * (bottom - top)
+    return max(0, int(left - across)), max(0, int(top - down)), min(width, int(right + across)), min(height, int(bottom + down))
+
+
+def _covers_the_same(first: np.ndarray, second: np.ndarray) -> bool:
+    a, b = first > 0, second > 0
+    return bool((a & b).sum() > 0.6 * min(a.sum(), b.sum()))
+
+
 class Florence2ImageSegmenter(BaseImageSegmenter):
     """Microsoft Florence-2 referring-expression image segmentation adapter (MIT)."""
 
@@ -343,9 +354,17 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
             "transformers",
             "Install transformers (for Microsoft Florence-2, MIT, https://huggingface.co/microsoft/Florence-2-large).",
         )
-        model_id = str(self.checkpoint_path or "microsoft/Florence-2-large")
-        processor = transformers_mod.AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
-        model = transformers_mod.AutoModelForCausalLM.from_pretrained(model_id, trust_remote_code=True)
+        native = getattr(transformers_mod, "Florence2ForConditionalGeneration", None)
+        if native is not None:
+            # The same weights (MIT) for the implementation inside transformers 4.56 and later. The
+            # original repository instead downloads and runs its own code, written for older versions.
+            model_id = str(self.checkpoint_path or "florence-community/Florence-2-large")
+            processor = transformers_mod.AutoProcessor.from_pretrained(model_id)
+            model = native.from_pretrained(model_id)
+        else:
+            model_id = str(self.checkpoint_path or "microsoft/Florence-2-large")
+            processor = transformers_mod.AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
+            model = transformers_mod.AutoModelForCausalLM.from_pretrained(model_id, trust_remote_code=True)
         dev = self._resolve_device()
         if hasattr(model, "to"):
             model = model.to(dev)
@@ -371,16 +390,7 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
                 if hasattr(self.runner, "predict"):
                     parsed = self.runner.predict(image_rgb, text_prompt=prompt_str)
                 elif isinstance(self.runner, Mapping) and "model" in self.runner:
-                    proc = self.runner["processor"]
-                    model = self.runner["model"]
-                    pil_img = Image.fromarray(image_rgb)
-                    full_prompt = f"{task_tag}{prompt_str}"
-                    inputs = proc(text=full_prompt, images=pil_img, return_tensors="pt")
-                    if hasattr(inputs, "to"):
-                        inputs = inputs.to(self.runner.get("device", "cpu"))
-                    gen_ids = model.generate(**inputs, max_new_tokens=1024, num_beams=3)
-                    gen_text = proc.batch_decode(gen_ids, skip_special_tokens=False)[0]
-                    parsed = proc.post_process_generation(gen_text, task=task_tag, image_size=(w, h))
+                    parsed = self._generate(image_rgb, task_tag, prompt_str, beams=3)
                 else:
                     raise RuntimeError("Invalid Florence-2 runner configuration.")
 
@@ -424,6 +434,74 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
             )
         finally:
             self._release_gpu_memory()
+
+    def _generate(self, image_rgb: np.ndarray, task: str, text: str = "", beams: int = 1) -> Any:
+        proc, model = self.runner["processor"], self.runner["model"]
+        inputs = proc(text=f"{task}{text}", images=Image.fromarray(image_rgb), return_tensors="pt")
+        if hasattr(inputs, "to"):
+            inputs = inputs.to(self.runner.get("device", "cpu"))
+        generated = model.generate(**inputs, max_new_tokens=1024, num_beams=beams, do_sample=False)
+        height, width = image_rgb.shape[:2]
+        return proc.post_process_generation(
+            proc.batch_decode(generated, skip_special_tokens=False)[0], task=task, image_size=(width, height)
+        )
+
+    def find_objects(self, image_rgb: np.ndarray, words: Sequence[str]) -> list[tuple[str, np.ndarray]]:
+        """The clothes of every person (word "clothes"), and one mask for each other word."""
+        height, width = image_rgb.shape[:2]
+        found: list[tuple[str, np.ndarray]] = []
+
+        def keep(word: str, mask: np.ndarray, left: int = 0, top: int = 0) -> None:
+            whole = np.zeros((height, width), dtype=np.uint8)
+            whole[top:top + mask.shape[0], left:left + mask.shape[1]] = mask
+            if mask.any() and not any(_covers_the_same(whole, other) for _word, other in found):
+                found.append((word, whole))
+
+        with _inference_context():
+            for word in words:
+                if word.strip().casefold() != "clothes":
+                    keep(word, self._outlined(image_rgb, "<REFERRING_EXPRESSION_SEGMENTATION>", word))
+                    continue
+                present = self._generate(image_rgb, "<OD>")["<OD>"]
+                for label, box in zip(present["labels"], present["bboxes"]):
+                    if label.strip().casefold() not in ("person", "man", "woman", "boy", "girl"):
+                        continue
+                    left, top, right, bottom = _with_margin(box, width, height)
+                    if right - left >= 0.03 * width and bottom - top >= 0.05 * height:
+                        keep(word, self._clothes(image_rgb[top:bottom, left:right], box, left, top), left, top)
+        return found
+
+    def _clothes(self, person: np.ndarray, box: Sequence[float], left: int, top: int) -> np.ndarray:
+        """Clothes of one person: the outline within the clothes' boxes, without head and hands.
+
+        Asked for the clothes directly, the model often marks the whole person or a shapeless
+        part. Where outline and boxes do not fit together, the result is empty.
+        """
+        height, width = person.shape[:2]
+        corners = zip(box, (left, top) * 2, (width, height) * 2)
+        place = "".join(f"<loc_{min(999, max(0, int((value - start) / size * 1000)))}>" for value, start, size in corners)
+        outline = self._outlined(person, "<REGION_TO_SEGMENTATION>", place)
+        boxes = np.zeros_like(outline)
+        for x1, y1, x2, y2 in self._generate(person, "<OPEN_VOCABULARY_DETECTION>", "clothing")["<OPEN_VOCABULARY_DETECTION>"]["bboxes"]:
+            if (x2 - x1) * (y2 - y1) > 0.1 * height * width:
+                boxes[max(0, int(y1)):int(y2), max(0, int(x1)):int(x2)] = 255
+        clothes = cv2.bitwise_and(outline, boxes)
+        if (clothes > 0).sum() < 0.35 * (boxes > 0).sum():
+            return np.zeros_like(outline)
+        border = np.ones((2 * max(1, height // 100) + 1,) * 2, np.uint8)
+        for part in ("head", "hands"):
+            skin = self._outlined(person, "<REFERRING_EXPRESSION_SEGMENTATION>", part)
+            if (skin > 0).sum() < 0.35 * (outline > 0).sum():  # larger: it marked the whole person
+                clothes[cv2.dilate(skin, border) > 0] = 0
+        return clothes
+
+    def _outlined(self, image_rgb: np.ndarray, task: str, text: str) -> np.ndarray:
+        mask = np.zeros(image_rgb.shape[:2], dtype=np.uint8)
+        for outline in (outline for group in self._generate(image_rgb, task, text)[task]["polygons"] for outline in group):
+            points = np.array(outline, dtype=np.int32).reshape(-1, 2)
+            if len(points) >= 3:
+                cv2.fillPoly(mask, [points], 255)
+        return mask
 
     def close(self) -> None:
         if self._owns_runner and isinstance(self.runner, Mapping):
@@ -1749,7 +1827,43 @@ def run_keyframe_segmentation(
     }
 
 
+def find_objects_in_stills(
+    jobs: Sequence[Mapping[str, str]], words: Sequence[str], *, device: str = "auto",
+    settings: Mapping[str, Mapping[str, str]] | None = None, backend: Any = None,
+) -> None:
+    """Find objects in many stills with one loaded model.
+
+    Each job names an ``image`` and the ``output`` list to write: a JSON file with label and mask
+    file of every object. A list is written last, so one that exists is complete.
+    """
+    name = "florence2"
+    registry = DEFAULT_IMAGE_SEGMENTER_REGISTRY
+    registry.check_policy(name, settings=settings)
+    if backend is None and not _module_available(registry.get_spec(name).probe_modules):
+        env_name = env_for_model(name) or "transformers_seg"
+        with tempfile.TemporaryDirectory(prefix="arp-stills-") as folder:
+            listed = Path(folder) / "jobs.json"
+            listed.write_text(json.dumps({"jobs": [dict(job) for job in jobs], "words": list(words)}), encoding="utf-8")
+            run_in_managed_env(
+                env_name, ROOT / "scripts" / "segment_keyframe_mask.py", ["--jobs-json", str(listed), "--device", device],
+                settings=settings, capture_output=False,
+            )
+        return
+    with backend or registry.create(name, settings=settings, device=device) as model:
+        for number, job in enumerate(jobs, start=1):
+            print(f"Still {number}/{len(jobs)}: {Path(job['image']).name}", flush=True)
+            listed = Path(job["output"])
+            listed.parent.mkdir(parents=True, exist_ok=True)
+            entries = []
+            for index, (word, mask) in enumerate(model.find_objects(load_image_rgb_array(job["image"]), words)):
+                file = listed.with_name(f"{listed.stem}_{index:02d}.png")
+                Image.fromarray(mask, mode="L").save(file, format="PNG")
+                entries.append({"label": word, "file": file.name})
+            listed.write_text(json.dumps(entries) + "\n", encoding="utf-8")
+
+
 __all__ = [
+    "find_objects_in_stills",
     "BiRefNetImageSegmenter",
     "BaseImageSegmenter",
     "DEFAULT_IMAGE_SEGMENTER_REGISTRY",

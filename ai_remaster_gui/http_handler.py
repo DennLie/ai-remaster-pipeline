@@ -10,6 +10,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import Request, urlopen
 
+from . import color_bible_autofill_api as autofill_api
 from . import state
 from .color_bible_context import canonical_shot_id, resolve_color_bible_context
 from .frame_inspector import inspection as inspect_frame
@@ -437,6 +438,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_json({"ok": True, "preview": preview})
             except Exception as exc:
                 self.send_json({"ok": False, "error": str(exc)})
+        elif parsed.path == "/api/color-bible/autofill":
+            self._send_result("Color Bible proposals", lambda: autofill_api.state(state.APP))
         elif parsed.path == "/api/color-bible/state":
             query = parse_qs(parsed.query)
             req_film = query.get("film_id", [""])[0].strip()
@@ -757,6 +760,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         data = self.read_json()
+        if parsed.path.startswith("/api/color-bible/"):
+            # The page sends null for a field it leaves open; str(None) would become the word "None".
+            data = {key: value for key, value in data.items() if value is not None}
         if parsed.path == "/api/settings":
             self._send_result('Settings', lambda: state.APP.update_settings(str(data.get('stage', '')), data.get('values', {}), project_expected=data.get('project')) or {})
         elif parsed.path == "/api/run":
@@ -1113,6 +1119,9 @@ class Handler(BaseHTTPRequestHandler):
                 return {**result, "state": state.APP.state()}
 
             self._send_result("Cache delete", cache_delete)
+        elif parsed.path.removeprefix("/api/color-bible/autofill/") in autofill_api.ACTIONS:
+            act = autofill_api.ACTIONS[parsed.path.rsplit("/", 1)[1]]
+            self._send_result("Color Bible", lambda: act(state.APP, data))
         elif parsed.path == "/api/color-bible/sync-manifest":
             manifest_str = str(data.get("manifest", "")).strip()
             resolved_manifest = resolve_served(manifest_str, served_source_paths()) if manifest_str else None

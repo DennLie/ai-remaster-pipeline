@@ -274,32 +274,38 @@ function setOutpaintMaskTool(subtract) {
   document.getElementById('outpaintMaskSubtract')?.classList.toggle('active', !!subtract);
 }
 
-function drawOutpaintMaskPoint(event) {
-  const canvas = document.getElementById('outpaintMaskPaintCanvas');
-  if (!canvas) return;
+// Draws from the last point to the pointer, and returns the pointer's place as the next last point.
+function paintMaskStroke(canvas, event, { size, subtract, last }) {
   const rect = canvas.getBoundingClientRect();
   const point = {
     x: (event.clientX - rect.left) * canvas.width / rect.width,
     y: (event.clientY - rect.top) * canvas.height / rect.height,
   };
   const ctx = canvas.getContext('2d');
-  const last = outpaintMaskEditor.lastPoint || point;
+  const from = last || point;
   ctx.save();
-  ctx.globalCompositeOperation = outpaintMaskEditor.subtract ? 'destination-out' : 'source-over';
+  ctx.globalCompositeOperation = subtract ? 'destination-out' : 'source-over';
   ctx.strokeStyle = 'rgba(224,92,73,.62)';
   ctx.fillStyle = 'rgba(224,92,73,.62)';
-  ctx.lineWidth = outpaintMaskEditor.brushSize;
+  ctx.lineWidth = size;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.moveTo(last.x, last.y);
+  ctx.moveTo(from.x, from.y);
   ctx.lineTo(point.x, point.y);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(point.x, point.y, outpaintMaskEditor.brushSize / 2, 0, Math.PI * 2);
+  ctx.arc(point.x, point.y, size / 2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  outpaintMaskEditor.lastPoint = point;
+  return point;
+}
+
+function drawOutpaintMaskPoint(event) {
+  const canvas = document.getElementById('outpaintMaskPaintCanvas');
+  if (!canvas) return;
+  const { brushSize: size, subtract, lastPoint: last } = outpaintMaskEditor;
+  outpaintMaskEditor.lastPoint = paintMaskStroke(canvas, event, { size, subtract, last });
 }
 
 function resetOutpaintMaskCanvas() {

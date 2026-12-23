@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 from ai_remaster_gui.commercial_policy import CommercialPolicyError
 from ai_remaster_gui.image_segmenters import (
     DEFAULT_IMAGE_SEGMENTER_REGISTRY,
+    find_objects_in_stills,
     normalize_target_classes,
     run_keyframe_segmentation,
 )
@@ -30,6 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--list-segmenters",
         action="store_true",
         help="List all registered image segmenters with license and capability metadata as JSON.",
+    )
+    parser.add_argument(
+        "--jobs-json", type=str, default="",
+        help="Find objects in many stills: JSON file with 'jobs' (image, output) and 'words'.",
     )
     parser.add_argument(
         "--segmenter",
@@ -100,6 +105,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             for s in DEFAULT_IMAGE_SEGMENTER_REGISTRY.list_specs()
         ]
         print(json.dumps({"image_segmenters": items}, indent=2))
+        return 0
+
+    if args.jobs_json:
+        listed = json.loads(Path(args.jobs_json).read_text(encoding="utf-8"))
+        try:
+            find_objects_in_stills(listed["jobs"], listed["words"], device=args.device)
+        except CommercialPolicyError as exc:
+            print(f"Commercial Policy Error: {exc}", file=sys.stderr)
+            return 2
         return 0
 
     if not args.image:

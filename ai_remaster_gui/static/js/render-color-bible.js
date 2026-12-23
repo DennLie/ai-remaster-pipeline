@@ -114,8 +114,12 @@ function drawColorBible(followLogs = false) {
 
   document.getElementById('app').innerHTML = `
     <div class="color-bible-container">
-      ${cbState.error ? `<div class="cb-error-banner" role="alert"><span>&#9888; ${esc(cbState.error)}</span> <button type="button" class="icon-button" onclick="cbDismissError()">Dismiss</button></div>` : ''}
+      ${cbState.error ? `<div class="cb-error-banner" role="alert"><span>&#9888; ${esc(cbState.error)}</span> <button type="button" class="small" onclick="cbDismissError()">Dismiss</button></div>` : ''}
 
+      ${cbAutoHtml()}
+
+      <details class="cb-by-hand" ${cbState.byHand ? 'open' : ''} ontoggle="cbState.byHand = this.open">
+      <summary>All entries, and editing by hand</summary>
       <!-- Top Toolbar -->
       <section class="card color-bible-top-bar">
         <div class="cb-top-left">
@@ -134,7 +138,7 @@ function drawColorBible(followLogs = false) {
           <div class="cb-hash-badge-wrap">
             <span class="cb-hash-label">Snapshot Hash:</span>
             <code class="cb-hash-code" id="cbSnapshotHashDisplay" title="${esc(data.snapshot_hash || 'No approved references/assignments')}">${data.snapshot_hash ? esc(data.snapshot_hash.slice(0, 19) + '…') : 'None'}</code>
-            ${data.snapshot_hash ? `<button type="button" class="small icon-button" onclick="cbCopyHash('${esc(data.snapshot_hash)}')" title="Copy full snapshot hash">&#128203; Copy</button>` : ''}
+            ${data.snapshot_hash ? `<button type="button" class="small" onclick="cbCopyHash('${esc(data.snapshot_hash)}')" title="Copy full snapshot hash">&#128203; Copy</button>` : ''}
           </div>
         </div>
       </section>
@@ -154,6 +158,7 @@ function drawColorBible(followLogs = false) {
           ${renderReferencesCard(data)}
         </div>
       </div>
+      </details>
     </div>
   `;
 }
@@ -254,7 +259,7 @@ function renderCharactersList(characters, variants) {
               <div class="cb-variants-container">
                 <div class="cb-variants-header">
                   <span>Costume / Appearance Variants:</span>
-                  <button type="button" class="small icon-button" onclick="cbToggleNewVar()" title="Add variant">${cbState.newVarOpen ? '&#10005;' : '+ Add Variant'}</button>
+                  <button type="button" class="small" onclick="cbToggleNewVar()" title="Add variant">${cbState.newVarOpen ? '&#10005;' : '+ Add Variant'}</button>
                 </div>
 
                 ${cbState.newVarOpen ? `
@@ -440,7 +445,7 @@ function renderAssignmentsCard(data) {
                 return `
                   <tr>
                     <td><strong>${esc(entityName)}</strong></td>
-                    <td><span class="range-badge">Shots ${a.valid_shot_range_start} – ${a.valid_shot_range_end}</span></td>
+                    <td><span class="range-badge">${a.valid_shot_range_start === a.valid_shot_range_end ? `Shot ${a.valid_shot_range_start + 1}` : `Shots ${a.valid_shot_range_start + 1} – ${a.valid_shot_range_end + 1}`}</span></td>
                     <td><span class="approval-badge ${esc(a.approval_status)}">${esc(a.approval_status)}</span></td>
                     <td>${(a.confidence * 100).toFixed(0)}%</td>
                     <td>
@@ -743,19 +748,13 @@ function labPercentileValue(row, index, key) {
 }
 
 function cbShotReferencePickerHtml() {
-  const shotRows = (typeof state !== 'undefined' && state.shot_views && (state.shot_views.references || state.shot_views.colour || state.shot_views.shots)) || [];
-  const options = [];
-  for (const r of shotRows) {
-    const imgPath = r.color_reference || r.source_reference || '';
-    if (imgPath) {
-      const idx = Number(r.index ?? 0);
-      const selected = (cbState.focusShotIndex !== null && cbState.focusShotIndex !== undefined && idx === Number(cbState.focusShotIndex)) ? 'selected' : '';
-      options.push(`<option value="${esc(imgPath)}" ${selected}>Shot ${idx + 1} (${esc(imgPath)})</option>`);
-    }
-  }
+  const options = (cbAuto.data?.stills || []).map(still => {
+    const selected = cbState.focusShotIndex != null && still.shot === Number(cbState.focusShotIndex) ? 'selected' : '';
+    return `<option value="${esc(still.colour)}" ${selected}>Shot ${still.shot + 1}</option>`;
+  });
   if (!options.length) return '';
   return `
-    <label>Or pick from manifest shot still:
+    <label>Or take the still of a shot:
       <select onchange="if (this.value) { const inp = document.getElementById('cbRefKeyframePath'); if (inp) inp.value = this.value; }">
         <option value="">-- Choose shot reference --</option>
         ${options.join('')}
@@ -909,6 +908,18 @@ async function cbSubmitLocation(event) {
   }
 }
 
+// People count shots from 1, as every page does; the Color Bible stores them from 0.
+function cbParseShotRanges(text, shotCount) {
+  return text.split(',').map(part => part.trim()).filter(Boolean).map(part => {
+    const match = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    const first = match && Number(match[1]);
+    const last = match && Number(match[2] ?? match[1]);
+    if (!match || first < 1 || last < first) throw new Error(`"${part}" is not a shot or a range such as 12-18.`);
+    if (shotCount && last > shotCount) throw new Error(`The film has ${shotCount} shots; "${part}" goes beyond that.`);
+    return [first - 1, last - 1];
+  });
+}
+
 async function cbSubmitRangeAssignment(event) {
   event.preventDefault();
   if (!cbState.selectedEntityId) {
@@ -919,6 +930,7 @@ async function cbSubmitRangeAssignment(event) {
   if (!rangesText) return;
 
   try {
+    const ranges = cbParseShotRanges(rangesText, cbAuto.data?.shot_count || 0);
     const res = await api('/api/color-bible/assign-ranges', {
       method: 'POST',
       body: JSON.stringify({
@@ -926,7 +938,7 @@ async function cbSubmitRangeAssignment(event) {
         entity_type: cbState.activeTab,
         entity_id: cbState.selectedEntityId,
         variant_id: cbState.selectedVariantId,
-        ranges: rangesText,
+        ranges,
         confidence: 1.0,
         approval_status: 'approved',
         provenance: 'manual',

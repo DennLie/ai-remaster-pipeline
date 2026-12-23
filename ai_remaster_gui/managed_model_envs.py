@@ -69,7 +69,7 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
         aliases=("florence-2", "birefnet-lite", "birefnet_lite", "mask2-former", "one-former", "rf-detr-seg", "rfdetr-seg", "rfdetr"),
         torch_packages=("torch", "torchvision"),
         packages=(
-            "transformers>=4.45.0",
+            "transformers>=4.56.0",
             "timm",
             "einops",
             "accelerate",

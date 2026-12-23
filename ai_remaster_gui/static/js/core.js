@@ -131,6 +131,13 @@ async function _refreshInner(force = false) {
     return;
   }
 
+  if (!force && active === 'color_bible' && document.querySelector('.cb-auto')) {
+    cbAutoUpdate();
+    updateRunLogs();
+    lastRenderSignature = sig;
+    return;
+  }
+
   if (!force && !editing && active === 'references' && document.getElementById('app')?.children.length) {
     updateReferencesDynamicStatus();
     updateRunLogs();

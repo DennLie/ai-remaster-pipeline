@@ -50,6 +50,7 @@ EXPECTED_GET_ROUTES = {
     "/api/color-bible/shot-assignments",
     "/api/color-bible/snapshot-hash",
     "/api/color-bible/qc-summary",
+    "/api/color-bible/autofill",
     "/api/segmenters",
     "/api/model-envs",
     "/media",

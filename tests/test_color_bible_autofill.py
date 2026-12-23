@@ -1,0 +1,367 @@
+"""Automatic filling: find objects, let a person decide, make the masks, colour the shots."""
+
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import colorize_video  # noqa: E402
+
+from ai_remaster_gui import color_bible_autofill as autofill, image_segmenters, state  # noqa: E402
+from ai_remaster_gui.color_bible_service import ColorBibleService  # noqa: E402
+from ai_remaster_gui.http_handler import Handler  # noqa: E402
+from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive  # noqa: E402
+from ai_remaster_gui.still_matching import StillMatcher  # noqa: E402
+
+WIDTH, HEIGHT, SHOT, STILL = 320, 180, 6, 2
+SIZE = (70, 60)
+RED, BLUE = (190, 60, 60), (60, 70, 170)
+
+
+def texture(seed: int, width: int, height: int) -> np.ndarray:
+    noise = np.random.default_rng(seed).integers(0, 256, (height // 3 + 2, width // 3 + 2), dtype=np.uint8)
+    return cv2.resize(noise, (width, height), interpolation=cv2.INTER_CUBIC)
+
+
+def picture(setup: int, left: int, top: int = 60) -> np.ndarray:
+    frame = (texture(setup, WIDTH, HEIGHT) * 0.4 + 40).astype(np.uint8)
+    frame[top:top + SIZE[1], left:left + SIZE[0]] = (texture(90 + setup, *SIZE) * 0.5 + 90).astype(np.uint8)
+    return frame
+
+
+def area(left: int, top: int = 60) -> np.ndarray:
+    mask = np.zeros((HEIGHT, WIDTH), dtype=np.uint8)
+    mask[top:top + SIZE[1], left:left + SIZE[0]] = 255
+    return mask
+
+
+def overlap(first: np.ndarray, second: np.ndarray) -> float:
+    if first.shape != second.shape:
+        first = cv2.resize(first, second.shape[::-1], interpolation=cv2.INTER_NEAREST)
+    return float(((first > 0) & (second > 0)).sum() / ((first > 0) | (second > 0)).sum())
+
+
+class Film(unittest.TestCase):
+    """Shots 0 and 2 come from the same camera setup; shot 1 shows the jacket from behind. It moves 2 pixels a frame."""
+
+    SETUPS, LEFTS, COLOURS = (1, 2, 1), (60, 200, 90), (RED, BLUE, BLUE)
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="arp-autofill-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for name in ("ai_remaster_gui.color_bible_autofill.ROOT", "ai_remaster_gui.paths.ROOT", "ai_remaster_gui.shot_masks.ROOT"):
+            patched = mock.patch(name, self.dir)
+            patched.start()
+            self.addCleanup(patched.stop)
+        self.video, self.manifest, self.db = self.dir / "film.avi", self.dir / "shots.csv", self.dir / "bible.db"
+        writer = cv2.VideoWriter(str(self.video), cv2.VideoWriter_fourcc(*"FFV1"), 24, (WIDTH, HEIGHT))
+        for shot, (setup, left) in enumerate(zip(self.SETUPS, self.LEFTS)):
+            for frame in range(SHOT):
+                writer.write(cv2.cvtColor(self.grey(setup, left, frame), cv2.COLOR_GRAY2BGR))
+            still = cv2.cvtColor(self.grey(setup, left, STILL), cv2.COLOR_GRAY2BGR)
+            cv2.imwrite(str(self.dir / f"grey{shot}.png"), still)
+            inside = self.truth(shot) > 0
+            lab = cv2.cvtColor(still, cv2.COLOR_BGR2LAB)
+            lab[inside, 1:] = cv2.cvtColor(np.uint8([[self.COLOURS[shot]]]), cv2.COLOR_RGB2LAB)[0, 0, 1:]
+            cv2.imwrite(str(self.dir / f"colour{shot}.png"), cv2.cvtColor(lab, cv2.COLOR_LAB2BGR))
+        writer.release()
+        rows = [{
+            "enabled": "true", "start_frame": shot * SHOT, "end_frame": (shot + 1) * SHOT, "selected_frame": shot * SHOT + STILL,
+            "source_reference": str(self.dir / f"grey{shot}.png"), "color_reference": str(self.dir / f"colour{shot}.png"),
+        } for shot in range(len(self.SETUPS))]
+        with self.manifest.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(f"# source_video={self.video}\n")
+            table = csv.DictWriter(handle, list(rows[0]))
+            table.writeheader()
+            table.writerows(rows)
+        self.settings = {
+            "global": {"source": str(self.video), "color_bible_db": str(self.db)}, "references": {"manifest": str(self.manifest)},
+            "colour": {"manifest": str(self.manifest), "masks_dir": str(self.dir / "masks")},
+        }
+
+    @staticmethod
+    def grey(setup: int, left: int, frame: int) -> np.ndarray:
+        return picture(setup, left + 2 * frame)
+
+    def truth(self, shot: int, frame: int = STILL) -> np.ndarray:
+        return area(self.LEFTS[shot] + 2 * frame)
+
+    def recognise(self, *shots: int):
+        """A recognition model that knows the jacket in these shots."""
+        self.asked: list[str] = []
+
+        def run(jobs, words) -> None:
+            for job in jobs:
+                self.asked.append(Path(job["image"]).stem)
+                shot = int(Path(job["image"]).stem[-1])
+                listed = Path(job["output"])
+                listed.parent.mkdir(parents=True, exist_ok=True)
+                entries = []
+                if shot in shots:
+                    cv2.imwrite(str(listed.with_name(f"{listed.stem}_00.png")), self.truth(shot))
+                    entries = [{"label": words[0], "file": f"{listed.stem}_00.png"}]
+                listed.write_text(json.dumps(entries), encoding="utf-8")
+
+        return run
+
+    def find(self, *shots: int, **options) -> autofill.Autofill:
+        return autofill.find_objects(self.settings, labels=["clothes"], recognise=self.recognise(*shots), say=lambda _text: None, **options)
+
+    def decide(self, proposal: autofill.Proposal, action: str = "accept", **options) -> autofill.Autofill:
+        return autofill.decide(self.settings, proposal.id, action, **options)
+
+    def masks(self) -> int:
+        return autofill.make_masks(self.settings, say=lambda _text: None)
+
+    def assigned(self, name: str = "Jacket") -> list[int]:
+        with ColorBibleService(db_path=self.db) as service:
+            wanted = {item.object_id for item in service.list_objects("film") if item.name == name}
+            return sorted(
+                number for item in service.list_assignments("film") if item.entity_id in wanted
+                for number in range(item.valid_shot_range_start, item.valid_shot_range_end + 1)
+            )
+
+
+class FindTests(Film):
+    def test_one_marked_object_brings_the_other_shot_of_the_same_setup(self) -> None:
+        [proposal] = self.find(0).proposals
+        self.assertEqual([item.shot for item in proposal.shots], [0, 2])
+        self.assertTrue(all(item.ticked for item in proposal.shots))
+        self.assertGreater(proposal.difference, 40)  # the two stills colour it differently
+        found = cv2.imread(str(self.dir / proposal.shots[1].mask), cv2.IMREAD_GRAYSCALE)
+        self.assertGreater(overlap(found, self.truth(2)), 0.85)
+
+    def test_marks_of_the_same_object_become_one_proposal(self) -> None:
+        self.assertEqual([[item.shot for item in found.shots] for found in self.find(0, 1, 2).proposals], [[0, 2], [1]])
+
+    def test_a_second_run_does_not_ask_the_model_again_and_keeps_decisions(self) -> None:
+        first, second = self.find(0, 1).proposals
+        self.decide(second, "reject")
+        self.decide(first, name="Jacket")
+        again = self.find(0, 1)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(sorted(item.status for item in again.proposals), ["accepted", "rejected"])
+        self.assertEqual({item.status for item in self.decide(second, "reopen").proposals}, {"accepted", "open"})
+
+    def test_a_film_without_coloured_stills_says_what_to_do(self) -> None:
+        for path in self.dir.glob("colour*.png"):
+            path.unlink()
+        with self.assertRaisesRegex(ValueError, "Colour the stills first"):
+            self.find(0)
+
+    def test_nothing_reaches_the_color_bible_before_a_decision(self) -> None:
+        self.find(0, 1)
+        self.assertEqual(self.assigned(), [])
+        with ColorBibleService(db_path=self.db) as service:
+            self.assertEqual((service.list_objects("film"), service.list_references("film")), ([], []))
+
+
+class OneShotFilm(Film):
+    """A single scene takes the same way as a whole film."""
+
+    SETUPS, LEFTS, COLOURS = (1,), (60,), (RED,)
+
+    def test_from_one_still_to_a_mask_for_every_frame(self) -> None:
+        [proposal] = self.find(0).proposals
+        self.decide(proposal, name="Jacket")
+        self.assertEqual(self.masks(), 0)
+        archive = ShotMaskArchive.load_npz(self.dir / "masks" / "film_0.masks.npz")
+        self.assertEqual(archive.frame_count, SHOT)
+        for frame in range(SHOT):
+            self.assertGreater(overlap(archive.get_mask(frame, 1), self.truth(0, frame)), 0.85, frame)
+
+
+class DecideTests(Film):
+    def test_accepted_colour_reaches_every_ticked_shot(self) -> None:
+        [proposal] = self.find(0).proposals
+        self.decide(proposal, name="Jacket", colour_shot=0)
+        self.assertEqual(self.assigned(), [0, 2])
+        self.assertEqual(self.masks(), 0)
+        self.assertEqual(autofill.load(autofill.workspace(self.settings)).jobs, [])
+        output = self.dir / "out.mkv"
+        argv = [
+            "colorize_video.py", "--manifest", str(self.manifest), "--method", "osi_masked_lab", "--output", str(output), "--film-id", "film",
+            "--masks-dir", str(self.dir / "masks"), "--color-bible-db", str(self.db), "--compliance-output-dir", "",
+        ]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(colorize_video, "ROOT", self.dir), redirect_stdout(io.StringIO()):
+            self.assertEqual(colorize_video.main(), 0)
+        capture = cv2.VideoCapture(str(output))
+        frames = []
+        while (read := capture.read())[0]:
+            frames.append(read[1].astype(int))
+        for shot, red in ((0, True), (1, False), (2, True)):
+            jacket = frames[shot * SHOT + 4][self.truth(shot, 4) > 0].mean(axis=0)
+            self.assertEqual(jacket[2] - jacket[0] > 25, red, (shot, jacket))
+
+    def test_unticked_shots_stay_out(self) -> None:
+        [proposal] = self.find(0).proposals
+        content = self.decide(proposal, name="Jacket", shots=[2])
+        self.assertEqual(self.assigned(), [2])
+        self.assertEqual([job.shot for job in content.jobs], [2])
+
+    def test_the_same_name_joins_the_entry_and_keeps_its_colour(self) -> None:
+        first, second = self.find(0, 1).proposals
+        self.decide(first, name="Jacket", colour="#be3c3c")
+        self.decide(second, name=" jacket ")
+        self.assertEqual(self.assigned(), [0, 1, 2])
+        with ColorBibleService(db_path=self.db) as service:
+            [reference] = service.list_approved_references("film")
+        self.assertGreater(json.loads(reference.lab_stats_json)["a"][2], 40)
+
+    def test_an_accepted_proposal_can_be_taken_back(self) -> None:
+        first, second = self.find(0, 1).proposals
+        self.decide(first, name="Jacket")
+        self.decide(second, name="Jacket")
+        content = self.decide(second, "reopen")
+        self.assertEqual((self.assigned(), sorted(job.shot for job in content.jobs)), ([0, 2], [0, 2]))
+        content = self.decide(first, "reopen")
+        self.assertEqual((content.jobs, {item.status for item in content.proposals}), ([], {"open"}))
+        with ColorBibleService(db_path=self.db) as service:
+            self.assertEqual((service.list_objects("film"), service.list_references("film")), ([], []))
+        self.decide(first, name="Coat")
+        self.assertEqual(self.assigned("Coat"), [0, 2])
+
+    def test_mistakes_are_named_and_change_nothing(self) -> None:
+        [proposal] = self.find(0).proposals
+        for options, message in (({}, "Give the object a name"), ({"name": "x", "shots": []}, "Tick at least one"),
+                                 ({"name": "x", "colour": "reddish"}, "not a colour")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.decide(proposal, **options)
+        self.assertEqual(self.find(0).proposals[0].status, "open")
+
+
+class MaskTests(Film):
+    def test_a_second_object_does_not_replace_the_first(self) -> None:
+        [proposal] = self.find(0).proposals
+        self.decide(proposal, name="Jacket", shots=[0])
+        path = self.dir / "masks" / "film_0.masks.npz"
+        path.parent.mkdir()
+        hat = ShotMaskArchive("film_0", SHOT, HEIGHT, WIDTH, [MaskObjectMetadata(1, "Hat", "object", "obj_hat")])
+        for frame in range(SHOT):
+            hat.set_mask(frame, 1, area(10, 5))
+        hat.save_npz(path)
+        self.assertEqual(self.masks(), 0)
+        self.assertEqual({item.name for item in ShotMaskArchive.load_npz(path).objects}, {"Hat", "Jacket"})
+
+    def test_a_mask_that_fails_is_reported_and_the_others_are_made(self) -> None:
+        [proposal] = self.find(0).proposals
+        self.decide(proposal, name="Jacket")
+
+        def track(**call):
+            if call["shot_id"].endswith("0"):
+                raise RuntimeError("out of memory")
+            return ShotMaskArchive("x", SHOT, HEIGHT, WIDTH, [MaskObjectMetadata(1, "Jacket", "object")]).save_npz(call["output_npz_path"])
+
+        self.assertEqual(autofill.make_masks(self.settings, track=track, say=lambda _text: None), 1)
+        [job] = autofill.load(autofill.workspace(self.settings)).jobs
+        self.assertEqual((job.shot, job.error), (0, "out of memory"))
+
+
+class MatcherTests(Film):
+    def test_another_place_is_not_found(self) -> None:
+        self.assertIsNone(StillMatcher().find(self.dir / "grey0.png", area(5, 5), self.dir / "grey1.png"))
+
+
+class _Request(Handler):
+    def __init__(self, path: str, body: dict) -> None:
+        self.path, self.body, self.answer = path, body, {}
+        self.headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+
+    def read_json(self) -> dict:
+        return self.body
+
+    def send_json(self, value: dict, status: int = 200) -> None:
+        self.answer = value
+
+
+class PageTests(Film):
+    def setUp(self) -> None:
+        super().setUp()
+        self.app = mock.MagicMock(log=[], settings=self.settings, process=None)
+        self.app.start_background_command.return_value = (True, "Started")
+        patched = mock.patch.object(state, "APP", self.app)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def post(self, route: str, /, **body) -> dict:
+        request = _Request(f"/api/color-bible/{route}", body)
+        request.do_POST()
+        return request.answer
+
+    def test_page_shows_proposals_and_passes_the_decision_on(self) -> None:
+        self.find(0)
+        request = _Request("/api/color-bible/autofill", {})
+        request.do_GET()
+        shown = request.answer
+        self.assertTrue(shown["ok"] and shown["ready"], shown)
+        self.assertEqual((shown["shot_count"], len(shown["stills"]), len(shown["proposals"])), (3, 3, 1))
+        answer = self.post("autofill/decide", id=shown["proposals"][0]["id"], action="accept", name="Jacket", shots=[0, 2], colour_shot=None)
+        self.assertEqual((answer["ok"], answer["entries"], len(answer["jobs"])), (True, ["Jacket"], 2))
+
+    def test_a_drawn_object_is_stored_and_looked_for(self) -> None:
+        drawing = np.zeros((HEIGHT, WIDTH, 4), dtype=np.uint8)
+        drawing[self.truth(0) > 0] = (73, 92, 224, 156)
+        image = "data:image/png;base64," + base64.b64encode(cv2.imencode(".png", drawing)[1].tobytes()).decode()
+        self.assertTrue(self.post("autofill/draw", shot=0, name="Red  jacket", image=image)["ok"])
+        command = self.app.start_background_command.call_args.args[1]
+        self.assertEqual(command[-2:], ["find", "--drawn=Red jacket"])
+        [proposal] = autofill.find_objects(self.settings, drawn_only="Red jacket", say=lambda _text: None).proposals
+        self.assertEqual((proposal.name, [item.shot for item in proposal.shots]), ("Red jacket", [0, 2]))
+
+    def test_an_entry_without_a_costume_can_be_filled_by_hand(self) -> None:
+        """The page sends null for the costume; that used to be stored as the word "None"."""
+        entry = self.post("object", film_id="film", kind="prop", name="Hat")["object"]["object_id"]
+        with mock.patch("ai_remaster_gui.http_handler.resolve_served", return_value=self.dir / "colour0.png"), \
+                mock.patch("ai_remaster_gui.http_handler.served_source_paths", return_value=[]):
+            answer = self.post("reference", film_id="film", entity_type="object", entity_id=entry, variant_id=None,
+                               keyframe_path="colour0.png", mask_uri=None, source_shot_id=None, auto_approve=True)
+        self.assertTrue(answer["ok"], answer)
+        self.assertTrue(self.post("assign-ranges", film_id="film", entity_type="object", entity_id=entry, variant_id=None, ranges="1-2")["ok"])
+        self.assertEqual(self.assigned("Hat"), [1, 2])
+
+
+class RecognitionTests(unittest.TestCase):
+    def clothes(self, outline: list[int]) -> tuple[list[tuple[str, np.ndarray]], list[tuple[str, str]]]:
+        """One man at 50..150 x 10..90 in a picture of 200 x 100; the answers are places in his part of it."""
+        backend = image_segmenters.Florence2ImageSegmenter(runner={"processor": None, "model": None})
+        asked = []
+
+        def generate(image, task, text="", beams=1):
+            asked.append((task, "" if text.startswith("<loc") else text))
+            if task == "<OD>":
+                return {task: {"labels": ["man", "chair"], "bboxes": [[50, 10, 150, 90], [0, 0, 40, 40]]}}
+            if task == "<OPEN_VOCABULARY_DETECTION>":
+                return {task: {"bboxes": [[5, 30, 105, 88]], "bboxes_labels": ["clothing"]}}
+            shape = {"head": [40, 0, 70, 0, 70, 33, 40, 33], "hands": [5, 60, 20, 60, 20, 75, 5, 75]}.get(text, outline)
+            return {task: {"polygons": [[shape]], "labels": [""]}}
+
+        with mock.patch.object(backend, "_generate", generate):
+            return backend.find_objects(np.zeros((100, 200, 3), dtype=np.uint8), ["clothes"]), asked
+
+    def test_clothes_are_the_person_without_head_and_hands(self) -> None:
+        found, asked = self.clothes([5, 0, 105, 0, 105, 88, 5, 88])
+        [(word, mask)] = found
+        self.assertEqual((word, len(asked)), ("clothes", 5))
+        self.assertEqual([bool(mask[y, x]) for x, y in ((100, 70), (100, 30), (55, 73), (20, 20))], [True, False, False, False])
+
+    def test_an_outline_beside_the_clothes_is_no_find(self) -> None:
+        self.assertEqual(self.clothes([80, 0, 109, 0, 109, 40, 80, 40])[0], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
