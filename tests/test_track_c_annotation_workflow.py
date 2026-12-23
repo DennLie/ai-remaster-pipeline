@@ -283,6 +283,8 @@ def test_three_tier_validation_conflicts_review_and_http_roundtrip(tmp_path: Pat
 
 
 def test_evaluator_excludes_127_and_blocks_empty_pack(tmp_path: Path) -> None:
+    if not (Path(__file__).resolve().parents[1] / "tools/checkpoints/film_artefact_segmenter/film_artefact_segmenter.pt").is_file():
+        pytest.skip("git-ignored film_artefact_segmenter checkpoint is not installed")
     pack_dir, manifest_p = _create_temp_pilot_pack(tmp_path, with_video=True)
     with pytest.raises(RuntimeError, match="0 completed human annotations"):
         run_track_c_evaluation(manifest_path=manifest_p, pack_dir=pack_dir, project_root=tmp_path)
@@ -358,6 +360,8 @@ def test_evaluator_excludes_127_and_blocks_empty_pack(tmp_path: Path) -> None:
 def test_real_track_c_pilot_pack_templates_valid() -> None:
     if not MANIFEST_OUT.exists():
         pytest.skip("Track C manifest not present")
+    if not (Path(__file__).resolve().parents[1] / ".cache/benchmarks/track_c_pilot_pack").is_dir():
+        pytest.skip("git-ignored Track C pilot pack is not installed")
     report = verify_human_labels(manifest_path=MANIFEST_OUT)
     assert report["total_keyframes"] == 14
     assert report["invalid_files"] == []

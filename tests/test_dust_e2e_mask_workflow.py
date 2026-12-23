@@ -483,7 +483,8 @@ def test_full_synthetic_editable_mask_e2e_workflow() -> None:
 
 def test_real_neighbors_film_frame_e2e_workflow() -> None:
     neighbors_path = ROOT_DIR / "evaluation" / "Neighbors_72.mkv"
-    assert neighbors_path.is_file(), f"Required evaluation fixture missing: {neighbors_path}"
+    if not neighbors_path.is_file():
+        pytest.skip(f"git-ignored evaluation clip missing: {neighbors_path.name}")
     neighbors_sha_before = dust_stage.digest(neighbors_path)
     neighbors_mtime_before = neighbors_path.stat().st_mtime_ns
 

@@ -57,6 +57,8 @@ from scripts.neural_defects_adapter import (
     CorrelNetDetectorAdapter,
     FilmArtefactSegmenterAdapter,
 )
+for _module in ("tools.anomalib.models", "tools.bopb.models", "tools.neural_defects.models"):
+    pytest.importorskip(_module, reason="git-ignored detector code is not installed")
 from tools.anomalib.models import (
     PaDiMAnomalyDetector,
     PatchCoreAnomalyDetector,

@@ -8,6 +8,7 @@ request handler directly with hand-built headers rather than over a real socket.
 from __future__ import annotations
 
 import tempfile
+import os
 import unittest
 from pathlib import Path
 
@@ -28,7 +29,8 @@ class ResolveServedTests(unittest.TestCase):
 
     def test_parent_directory_traversal_is_rejected(self) -> None:
         self.assertIsNone(resolve_served("../../etc/passwd"))
-        self.assertIsNone(resolve_served("..\\..\\Windows\\win.ini"))
+        if os.name == "nt":  # elsewhere a backslash is an ordinary filename character
+            self.assertIsNone(resolve_served("..\\..\\Windows\\win.ini"))
 
     def test_empty_path_is_rejected(self) -> None:
         self.assertIsNone(resolve_served(""))

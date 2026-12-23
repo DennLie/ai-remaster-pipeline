@@ -20,6 +20,7 @@ from scripts.film_defect_detectors import (
     MultiChannelDefectMask,
     build_default_registry,
 )
+pytest.importorskip("tools.anomalib.models", reason="git-ignored detector code is not installed")
 from tools.anomalib.models import (
     PaDiMAnomalyDetector,
     PatchCoreAnomalyDetector,

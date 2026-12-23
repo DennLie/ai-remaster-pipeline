@@ -7112,7 +7112,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--shot-manifest") + 1], "work/shots.csv")
         self.assertEqual(command[command.index("--chunk-seconds") + 1], "6")
         self.assertEqual(command[command.index("--overlap-frames") + 1], "8")
-        self.assertIn("scripts\\upscale_video.py", " ".join(command))
+        self.assertIn(str(Path("scripts") / "upscale_video.py"), " ".join(command))
 
     def test_upscale_can_request_flashvsr_unload_dit(self) -> None:
         app.APP.settings["global"].update({"source": "input/example.mp4", "expand_outpaint": "false", "colorize": "false", "upscale": "true", "section_start": "0", "section_end": ""})
@@ -9085,6 +9085,7 @@ class GuiSmokeTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             app.media_clip_path(app.ROOT / "does-not-exist.mp4", 0, 1, "smoke")
 
+    @unittest.skipUnless(os.name == "nt", "splits a Windows path")
     def test_preview_cache_name_uses_short_stem_and_hash(self) -> None:
         source = Path(r"C:\Users\mdamberger\AppData\Local\Programs\ai-remaster-pipeline\intermediate\source_sections\DrWho_Wheel_in_space_0000000000_0000154040.mp4")
 

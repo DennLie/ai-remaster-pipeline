@@ -22,6 +22,7 @@ from scripts.neural_defects_adapter import (
     FilmArtefactSegmenterAdapter,
     register_neural_defects,
 )
+pytest.importorskip("tools.neural_defects.models", reason="git-ignored detector code is not installed")
 from tools.neural_defects.models import (
     CNNBlotchesScratches,
     CorrelNet,

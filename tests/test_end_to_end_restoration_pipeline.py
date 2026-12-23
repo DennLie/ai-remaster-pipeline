@@ -125,6 +125,8 @@ class TestEndToEndExecutionChain(unittest.TestCase):
 
     def test_e2e_real_neural_model_selection_to_repaired_frame(self) -> None:
         """Full pipeline: Select FAS -> real inference -> MultiChannelDefectMask -> adopt -> Telea repair."""
+        if not (Path(__file__).resolve().parents[1] / "tools/checkpoints/film_artefact_segmenter/film_artefact_segmenter.pt").is_file():
+            self.skipTest("git-ignored film_artefact_segmenter checkpoint is not installed")
         fas_detector = DEFAULT_REGISTRY.get("film_artefact_segmenter", commercial_only=False)
         self.assertEqual(fas_detector.readiness_state, ReadinessState.PRETRAINED_OPERATIONAL)
 

@@ -69,6 +69,14 @@ class _MockRestrictedDetector(_MockCustomDetector):
     commercial_cleared = False
 
 
+NEURAL_CHECKPOINTS = {
+    "film_artefact_segmenter": "film_artefact_segmenter/film_artefact_segmenter.pt",
+    "cnn_blotches": "cnn_blotches/cnn_blotches.pt",
+    "patchcore": "patchcore/patchcore_memory_bank.pt",
+    "padim": "padim/padim_distribution.pt",
+}
+
+
 class DefectDetectorRegistryTests(unittest.TestCase):
     def setUp(self) -> None:
         rng = np.random.default_rng(77)
@@ -228,6 +236,9 @@ class DefectDetectorRegistryTests(unittest.TestCase):
         for name in fdd.list_defect_detectors(commercial_only=True):
             detector = fdd.get_defect_detector(name)
             cfg = {"sensitivity": 0.65} if "sensitivity" in detector.schema else {"threshold": 0.5}
+            weights = NEURAL_CHECKPOINTS.get(name)
+            if weights and not (Path(__file__).resolve().parents[1] / "tools/checkpoints" / weights).is_file():
+                continue  # git-ignored weights are not installed on this machine
             with self.subTest(detector=name):
                 res_s = detector.detect(scratch_frames, cfg)
                 res_d = detector.detect(dust_frames, cfg)
@@ -349,6 +360,7 @@ class DefectDetectorRegistryTests(unittest.TestCase):
             "patchcore",
             "padim",
             "temporal_scratch",
+            "experimental_e2",
         }
         self.assertEqual(avail_names, expected_avail)
 

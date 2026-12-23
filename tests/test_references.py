@@ -305,6 +305,10 @@ class ColorBibleIntegrationTests(unittest.TestCase):
                     "color_references": [],
                 }
             ]
+            # shot_rows only asks the Color Bible for entities once its database file exists.
+            color_bible_db = folder / "color_bible.db"
+            color_bible_db.touch()
+            state.APP.settings["references"]["color_bible_db"] = str(color_bible_db)
 
             with (
                 mock.patch("ai_remaster_gui.color_bible_service.ColorBibleService", return_value=mock_service),

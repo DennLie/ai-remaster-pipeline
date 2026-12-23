@@ -1,4 +1,5 @@
 import tempfile
+import os
 import unittest
 from pathlib import Path
 
@@ -22,6 +23,7 @@ class FootprintTests(unittest.TestCase):
     def test_identity_retains_the_entire_canvas(self):
         self.assertEqual(self.check_replay(), [8000, 8000])
 
+    @unittest.skipUnless(os.name == "nt", "distribution builds of libvidstab abort on odd frame sizes")
     def test_odd_dimensions_are_not_silently_rounded_by_the_mask_source(self):
         self.assertEqual(self.check_replay(width=97, height=81), [7857, 7857])
 

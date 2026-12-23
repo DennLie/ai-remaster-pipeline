@@ -23,6 +23,7 @@ from scripts.setup_bopb import (
     check_readiness,
     get_weights_path,
 )
+pytest.importorskip("tools.bopb.models", reason="git-ignored detector code is not installed")
 from tools.bopb.models import BOPBScratchUNet, load_bopb_model
 from tools.bopb.run_bopb_detector import run_inference
 

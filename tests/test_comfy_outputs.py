@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ from ai_remaster_gui.config import comfy_output_root_for  # noqa: E402
 
 
 class ComfyOutputTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "asserts a Windows drive path")
     def test_gui_comfy_output_root_follows_active_comfy_dir(self) -> None:
         config = {"comfy_dir": r"D:\dtaddis\ai-remaster-pipeline\tools\comfyui"}
 
@@ -108,7 +110,9 @@ class ComfyOutputTests(unittest.TestCase):
                 mock.patch.object(comfy_api.time, "sleep") as sleep:
             comfy_api.free_comfy_models("http://127.0.0.1:8188/")
 
-        self.assertEqual(sent, [("http://127.0.0.1:8188/free", "POST", b'{"unload_models": true, "free_memory": true}')])
+        # The unload request comes first; the VRAM check that follows must tolerate an empty reply.
+        self.assertEqual(sent[0], ("http://127.0.0.1:8188/free", "POST", b'{"unload_models": true, "free_memory": true}'))
+        self.assertEqual({url for url, _method, _data in sent[1:]}, {"http://127.0.0.1:8188/system_stats"})
         sleep.assert_called_once()
 
     def test_free_comfy_models_does_not_fail_the_run_when_comfy_is_unreachable(self) -> None:

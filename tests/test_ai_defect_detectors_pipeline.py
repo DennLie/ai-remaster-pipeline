@@ -58,6 +58,7 @@ class TestBenchmarkPresets(unittest.TestCase):
             "cnn_blotches_precision",
             "patchcore_anomaly_research",
             "padim_anomaly_research",
+            "temporal_scratch_balanced",
         }
         self.assertEqual(set(fdd.BENCHMARK_PRESETS.keys()), expected)
 
@@ -85,10 +86,10 @@ class TestBenchmarkPresets(unittest.TestCase):
 
     def test_commercial_preset_filtering(self) -> None:
         all_presets = fdd.list_presets(commercial_only=False)
-        self.assertEqual(len(all_presets), 25)
+        self.assertEqual(len(all_presets), 26)
 
         comm_presets = fdd.list_presets(commercial_only=True)
-        self.assertEqual(len(comm_presets), 17)
+        self.assertEqual(len(comm_presets), 18)
         self.assertIn("balanced", comm_presets)
         self.assertIn("fast_preview", comm_presets)
         self.assertIn("high_quality_precision", comm_presets)

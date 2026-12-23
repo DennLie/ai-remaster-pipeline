@@ -39,7 +39,7 @@ class BenchmarkInfrastructureTests(unittest.TestCase):
         iso = pbr.audit_environment_isolation()
         self.assertTrue(iso["is_isolated"], f"Isolation failed with violations: {iso['violations']}")
         self.assertEqual(iso["violations"], [])
-        self.assertIn("python.exe", iso["current_python"].lower())
+        self.assertIn("python", iso["current_python"].lower())
 
         # Ensure prohibited packages cannot be imported in current process
         for pkg in pbr.PROHIBITED_ARP_PACKAGES:
