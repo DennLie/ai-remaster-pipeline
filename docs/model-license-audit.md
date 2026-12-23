@@ -91,8 +91,11 @@ relevant NOTICE files.
 ## Second evidence pass (2026-12-23): exact files, revisions and hashes
 
 Read from the publishers' repositories. The links point at the revision that was
-current on that date; the hashes are the publishers' own LFS SHA-256 values. **This
-section is evidence for step 5 below. It does not change what the guard allows.**
+current on that date; the hashes are the publishers' own LFS SHA-256 values.
+
+**Decision (step 5 below), 2026-12-23:** the project owner cleared **FlashVSR** and
+**SeedVR2** for commercial use, limited to the files listed here. The other models in
+the table keep the state described in [commercial-model-guard.md](commercial-model-guard.md).
 
 | Stage | Repository (revision) | Declared licence | File | SHA-256 |
 | --- | --- | --- | --- | --- |
@@ -145,6 +148,8 @@ section is evidence for step 5 below. It does not change what the guard allows.*
   counted across affiliated companies. A paid licence is needed from that amount on. Both
   licences require generated content to be disclosed as machine-generated and
   the [Acceptable Use Policy](https://static.lightricks.com/legal/ltx-acceptable-use-policy.pdf) to be followed.
+- **Not enforced at run time:** the guard checks which model is selected. SeedVR2's node
+  validates its downloads; FlashVSR's node downloads the current revision without a hash check.
 - **Limits of this pass:** licences are taken as the publishers declare them. Training
   data rights were not investigated, and the converted files were not compared with
   the original weights.

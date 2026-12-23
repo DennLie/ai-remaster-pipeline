@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ai_remaster_gui.commercial_policy import (
     CommercialPolicyError,
@@ -18,6 +19,7 @@ from ai_remaster_gui.commercial_policy import (
     stage_issue,
 )
 from ai_remaster_gui.config import ROOT
+from ai_remaster_gui.models import STAGES
 from ai_remaster_gui.runtime_settings import base_settings, normalize_settings
 
 
@@ -135,12 +137,40 @@ class CommercialModelPolicyTests(unittest.TestCase):
         for stage in ("stabilize", "shots", "recomp", "output"):
             self.assertEqual(stage_issue(self.settings, stage), "")
 
-    def test_audio_and_upscale_await_audit(self):
+    def test_audio_and_unaudited_upscalers_blocked(self):
         self.guard()
         self.assertTrue(stage_issue(self.settings, "audio"))
-        for model in ("flashvsr", "seedvr2", "ltx25", "ltx25cq"):
+        for model in ("ltx25", "ltx25cq", "future-model"):
             self.settings["upscale"]["method"] = model
             self.assertTrue(stage_issue(self.settings, "upscale"))
+
+    def test_audited_upscaler_files_are_cleared(self):
+        self.guard()
+        fields = {f[0]: f[2] for s in STAGES if s.key == "upscale" for f in s.fields}
+        upscale = self.settings["upscale"]
+        for method in ("flashvsr", "seedvr2"):
+            upscale["method"] = method
+            for name in fields[f"{method}_model"].split(":", 1)[1].split("|"):
+                with self.subTest(model=name):
+                    upscale[f"{method}_model"] = name
+                    self.assertEqual(stage_issue(self.settings, "upscale"), "")
+            upscale[f"{method}_model"] = "someone-elses-finetune.safetensors"
+            self.assertIn("not among the audited files", stage_issue(self.settings, "upscale"))
+
+    def test_upscalers_stay_blocked_without_registry(self):
+        self.guard()
+        with patch("ai_remaster_gui.commercial_policy.load_policy_registry", return_value={"policies": {}}):
+            for method in ("flashvsr", "seedvr2"):
+                self.settings["upscale"]["method"] = method
+                self.assertTrue(stage_issue(self.settings, "upscale"))
+
+    def test_cq_finisher_needs_its_own_clearance(self):
+        self.guard()
+        self.settings["global"].update(company_revenue_under_10m_usd="true", ltx_components_audited="true")
+        self.settings["upscale"].update(method="ltx25cq", cq_finish="seedvr2")
+        self.assertEqual(stage_issue(self.settings, "upscale"), "")
+        self.settings["upscale"]["seedvr2_model"] = "someone-elses-finetune.safetensors"
+        self.assertIn("not among the audited files", stage_issue(self.settings, "upscale"))
 
     def test_whole_pipeline_preflight(self):
         self.guard()

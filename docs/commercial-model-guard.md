@@ -56,11 +56,13 @@ reporting enabled. Existing outputs are not audited.
 | Mask2Former (`mask2former`) | Blocked | Code is MIT, but every published checkpoint is CC BY-NC 4.0 |
 | Keyframe still segmenters (`sam3_image`, `sam31_image`) | Blocked | Meta SAM License — non-commercial / benchmark-only unless guard override is explicitly active |
 | Stable Audio Open / MMAudio | Pending audit, blocked | Weight and dependency terms need review |
-| FlashVSR / SeedVR2 / LTX upscale | Pending audit or restricted, blocked | Checkpoint / dependency clearance incomplete |
+| FlashVSR / SeedVR2 upscale | Allowed (OSI) | Apache-2.0 weights; only the model files listed in the registry. The guard checks the selected model name, not the file content on disk |
+| LTX upscale | Blocked | Revenue limit and LoRA clearance |
 | Stabilization / shot detection / recomposition | Not blocked | No AI checkpoint selected; other obligations remain |
 
 DDColor is cleared under Apache-2.0 as an OSI-compliant reference still colorizer.
 OSI Masked LAB is cleared under Apache-2.0 as an OSI-compliant video colorizer.
+FlashVSR and SeedVR2 are cleared under Apache-2.0 for upscaling.
 Other generative backends remain subject to audit and clearance before being allowed
 under strict guard mode.
 

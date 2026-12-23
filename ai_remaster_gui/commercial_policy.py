@@ -314,6 +314,19 @@ def enforce_component(
     return decision
 
 
+def _upscaler_issue(method: str, values: Mapping[str, str]) -> str:
+    """Clear an upscaler only when the registry lists the exact model that is selected."""
+    models = load_policy_registry().get("policies", {}).get("ALLOWED_OSI", {}).get("models", {})
+    audited = models.get(method, {}).get("audited_models", [])
+    if not audited:
+        return f"{method} upscaler weights and dependencies have not been fully audited"
+    default = {"flashvsr": "FlashVSR-v1.1", "seedvr2": "seedvr2_ema_3b_fp8_e4m3fn.safetensors"}.get(method, "")
+    selected = values.get(f"{method}_model") or default
+    if selected not in audited:
+        return f"{method} model {selected!r} is not among the audited files"
+    return ""
+
+
 def _on(values: Mapping[str, str], key: str, default: str = "false") -> bool:
     return values.get(key, default) == "true"
 
@@ -474,8 +487,12 @@ def stage_issue(
             )
             if not (revenue_ok and components_ok):
                 reasons.append("LTX upscaling models/LoRAs are not cleared for unrestricted commercial use")
-        else:
-            reasons.append(f"{model} upscaler weights and dependencies have not been fully audited")
+            # The CQ enhancer hands its result to a second upscaler, which needs its own clearance.
+            finish = values.get("cq_finish", "flashvsr") if model == "ltx25cq" else "none"
+            if finish not in {"ltx25", "lanczos", "none"} and (issue := _upscaler_issue(finish, values)):
+                reasons.append(issue)
+        elif issue := _upscaler_issue(model, values):
+            reasons.append(issue)
     elif stage not in {"denoise", "deflicker", "stabilize", "shots", "recomp", "output"}:
         reasons.append(f"unrecognized stage {stage!r} has not been reviewed")
 

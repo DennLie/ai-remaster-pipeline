@@ -455,8 +455,8 @@
       "stage": "upscale",
       "field": "method",
       "value": "flashvsr",
-      "status": "incomplete",
-      "reason": "Weights and upstream code Apache-2.0, vendored node GPL-3.0; files, hashes and dependencies recorded 2026-12-23; clearance decision pending",
+      "status": "cleared",
+      "reason": "Weights and upstream code Apache-2.0, vendored node GPL-3.0; files, hashes and dependencies recorded 2026-12-23; cleared by the project owner 2026-12-23",
       "evidence": [
         "https://github.com/OpenImagingLab/FlashVSR"
       ]
@@ -466,8 +466,8 @@
       "stage": "upscale",
       "field": "method",
       "value": "seedvr2",
-      "status": "incomplete",
-      "reason": "Original and repackaged weights, upstream code and node Apache-2.0; files, hashes and dependencies recorded 2026-12-23; clearance decision pending",
+      "status": "cleared",
+      "reason": "Original and repackaged weights, upstream code and node Apache-2.0; files, hashes and dependencies recorded 2026-12-23; cleared by the project owner 2026-12-23",
       "evidence": [
         "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler"
       ]
