@@ -279,8 +279,8 @@
       "stage": "colour",
       "field": "segmenter",
       "value": "videomama",
-      "status": "cleared",
-      "reason": "VideoMaMa video matting adapter licensed under Apache-2.0",
+      "status": "restricted",
+      "reason": "VideoMaMa code is CC BY-NC 4.0; its checkpoints are under the Stability AI Community License",
       "evidence": [
         "https://github.com/cvlab-kaist/VideoMaMa"
       ]
@@ -345,10 +345,10 @@
       "stage": "colour",
       "field": "image_segmenter",
       "value": "mask2former",
-      "status": "cleared",
-      "reason": "Mask2Former code and Swin checkpoints licensed under MIT / Apache-2.0",
+      "status": "restricted",
+      "reason": "Mask2Former code is MIT, but every published checkpoint is CC BY-NC 4.0",
       "evidence": [
-        "https://github.com/facebookresearch/Mask2Former"
+        "https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md"
       ]
     },
     {

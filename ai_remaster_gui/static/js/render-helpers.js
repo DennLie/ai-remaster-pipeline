@@ -554,13 +554,13 @@ function selectOptionLabel(key, option) {
   if (key === 'segmenter' && option === 'cutie') return 'Cutie VOS (object memory, MIT)';
   if (key === 'segmenter' && option === 'grounded_sam2') return 'Grounded-SAM-2 (Text + SAM 2.1, Apache-2.0)';
   if (key === 'segmenter' && option === 'rf_detr_seg') return 'RF-DETR-Seg (real-time instance, Apache-2.0)';
-  if (key === 'segmenter' && option === 'videomama') return 'VideoMaMa (video matting, Apache-2.0)';
+  if (key === 'segmenter' && option === 'videomama') return 'VideoMaMa (video matting, Non-Commercial)';
   if (key === 'segmenter' && option === 'sam3') return 'SAM 3 (Meta SAM License — Non-Commercial / Benchmark Only)';
   if (key === 'segmenter' && option === 'sam31') return 'SAM 3.1 (Meta SAM License — Non-Commercial / Benchmark Only)';
   if (key === 'image_segmenter' && option === 'evf_sam2') return 'EVF-SAM-2 (Text Prompt Still, Apache-2.0)';
   if (key === 'image_segmenter' && option === 'florence2') return 'Florence-2 (Text Referring Seg, MIT)';
   if (key === 'image_segmenter' && option === 'birefnet') return 'BiRefNet / BiRefNet_lite (Sharp Foreground, MIT)';
-  if (key === 'image_segmenter' && option === 'mask2former') return 'Mask2Former (Panoptic Scene Classes, MIT/Apache-2.0)';
+  if (key === 'image_segmenter' && option === 'mask2former') return 'Mask2Former (Panoptic Scene Classes, Non-Commercial weights)';
   if (key === 'image_segmenter' && option === 'oneformer') return 'OneFormer (Universal Panoptic / Instance, MIT)';
   if (key === 'image_segmenter' && option === 'grounding_dino') return 'Grounding DINO (Open-Vocab Boxes, Apache-2.0)';
   if (key === 'image_segmenter' && option === 'rf_detr_seg') return 'RF-DETR-Seg (Real-Time Instance Still, Apache-2.0)';

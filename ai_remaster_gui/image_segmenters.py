@@ -10,13 +10,13 @@ Commercial-safe OSI (ALLOWED_OSI):
   1. evf_sam2       - EVF-SAM-2 referring-expression segmentation (Apache-2.0)
   2. florence2      - Microsoft Florence-2 referring-expression segmentation (MIT)
   3. birefnet       - BiRefNet / BiRefNet_lite sharp foreground matting (MIT)
-  4. mask2former    - Mask2Former panoptic/semantic scene parsing (MIT / Apache-2.0)
-  5. oneformer      - SHI-Labs OneFormer universal panoptic/instance segmentation (MIT)
-  6. grounding_dino - Grounding DINO open-vocab text-to-box + optional SAM 2.1 (Apache-2.0)
-  7. rf_detr_seg    - Roboflow RF-DETR-Seg real-time instance segmentation (Apache-2.0)
-  8. sam21_image    - Official facebookresearch/sam2 SAM 2.1 single-image mode (Apache-2.0)
+  4. oneformer      - SHI-Labs OneFormer universal panoptic/instance segmentation (MIT)
+  5. grounding_dino - Grounding DINO open-vocab text-to-box + optional SAM 2.1 (Apache-2.0)
+  6. rf_detr_seg    - Roboflow RF-DETR-Seg real-time instance segmentation (Apache-2.0)
+  7. sam21_image    - Official facebookresearch/sam2 SAM 2.1 single-image mode (Apache-2.0)
 
 Non-Commercial / Benchmark Only (HARD_BLOCK_COMMERCIAL unless explicitly overridden):
+  8.  mask2former   - Mask2Former panoptic/semantic scene parsing (weights CC BY-NC 4.0)
   9.  sam3_image    - Meta SAM 3 still-image text/prompt segmentation (Meta SAM License)
   10. sam31_image   - Meta SAM 3.1 still-image text/prompt segmentation (Meta SAM License)
 """
@@ -670,12 +670,12 @@ class _PanopticSceneSegmenterBase(BaseImageSegmenter):
 
 
 class Mask2FormerImageSegmenter(_PanopticSceneSegmenterBase):
-    """Mask2Former panoptic & semantic scene parser (MIT / Apache-2.0)."""
+    """Mask2Former panoptic & semantic scene parser (MIT code, CC BY-NC 4.0 weights)."""
 
     name = "mask2former"
     component_id = "mask2former"
     _default_hf_id = "facebook/mask2former-swin-large-coco-panoptic"
-    _install_hint = "Install transformers (for Mask2Former, MIT/Apache-2.0, https://github.com/facebookresearch/Mask2Former)."
+    _install_hint = "Install transformers (for Mask2Former, non-commercial weights, https://github.com/facebookresearch/Mask2Former)."
 
 
 class OneFormerImageSegmenter(_PanopticSceneSegmenterBase):
@@ -1332,11 +1332,11 @@ def _build_default_image_registry() -> ImageSegmenterRegistry:
     reg.register(
         ImageSegmenterSpec(
             name="mask2former",
-            label="Mask2Former (Panoptic / Scene Classes, MIT/Apache-2.0)",
+            label="Mask2Former (Panoptic / Scene Classes, Non-Commercial Weights)",
             component_id="mask2former",
             category="panoptic",
-            license="MIT / Apache-2.0",
-            commercial_tier="allowed_osi",
+            license="CC BY-NC 4.0 (weights) / MIT (code)",
+            commercial_tier="hard_blocked",
             supports_text_prompts=False,
             supports_point_box_prompts=False,
             supports_target_classes=True,

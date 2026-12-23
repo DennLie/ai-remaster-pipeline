@@ -11,9 +11,9 @@ Commercial-safe OSI (ALLOWED_OSI):
   4. cutie         - hkchengrex/Cutie object-memory VOS tracker adapter (MIT)
   5. grounded_sam2 - Grounding DINO (Apache-2.0) + SAM 2.1 / EdgeTAM / SAMURAI (Apache-2.0)
   6. rf_detr_seg   - Roboflow RF-DETR-Seg instance segmentation adapter (Apache-2.0)
-  7. videomama     - VideoMaMa video matting adapter binarized to RLE masks (Apache-2.0)
 
 Non-Commercial / Benchmark Only (HARD_BLOCK_COMMERCIAL unless explicitly overridden):
+  7. videomama     - VideoMaMa video matting adapter binarized to RLE masks (code CC BY-NC 4.0)
   8. sam3          - Meta SAM 3 text+video promptable tracker (Meta SAM License)
   9. sam31         - Meta SAM 3.1 text+video promptable tracker (Meta SAM License)
 """
@@ -1679,7 +1679,7 @@ class VideoMaMaSegmenterBackend(BaseVideoSegmenter):
     def _build_runner(self) -> Any:
         mod = _require_optional_module(
             "videomama",
-            "Install VideoMaMa (Apache-2.0, https://github.com/cvlab-kaist/VideoMaMa) before using videomama.",
+            "Install VideoMaMa (non-commercial, https://github.com/cvlab-kaist/VideoMaMa) before using videomama.",
         )
         factory = getattr(mod, "build_videomama_pipeline", None) or getattr(mod, "VideoMaMaPipeline", None)
         if factory is None:
@@ -2027,14 +2027,14 @@ def _build_default_registry() -> VideoSegmenterRegistry:
     reg.register(
         SegmenterSpec(
             name="videomama",
-            label="VideoMaMa (Video Matting, Apache-2.0)",
+            label="VideoMaMa (Video Matting, Non-Commercial)",
             component_id="videomama",
-            license="Apache-2.0",
-            commercial_tier="allowed_osi",
+            license="CC BY-NC 4.0 (code) / Stability AI Community License (weights)",
+            commercial_tier="hard_blocked",
             supports_text_prompts=False,
             factory=VideoMaMaSegmenterBackend,
             aliases=("video-mama",),
-            description="Apache-2.0 VideoMaMa video matting adapter binarized into compressed RLE masks.",
+            description="Non-commercial VideoMaMa video matting adapter binarized into compressed RLE masks.",
         )
     )
     reg.register(

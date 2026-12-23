@@ -104,14 +104,6 @@
           "component_types": ["tool", "detector", "checkpoint"],
           "audited_hashes": []
         },
-        "videomama": {
-          "name": "VideoMaMa",
-          "aliases": ["videomama", "video-mama"],
-          "license": "Apache-2.0",
-          "source_repo": "https://github.com/cvlab-kaist/VideoMaMa",
-          "component_types": ["tool", "checkpoint"],
-          "audited_hashes": []
-        },
         "evf_sam2": {
           "name": "EVF-SAM-2",
           "aliases": ["evf_sam2", "evf-sam2", "evf-sam-2"],
@@ -133,14 +125,6 @@
           "aliases": ["birefnet", "birefnet-lite", "birefnet_lite"],
           "license": "MIT",
           "source_repo": "https://github.com/ZhengPeng7/BiRefNet",
-          "component_types": ["tool", "checkpoint"],
-          "audited_hashes": []
-        },
-        "mask2former": {
-          "name": "Mask2Former",
-          "aliases": ["mask2former", "mask2-former"],
-          "license": "MIT / Apache-2.0",
-          "source_repo": "https://github.com/facebookresearch/Mask2Former",
           "component_types": ["tool", "checkpoint"],
           "audited_hashes": []
         },
@@ -260,6 +244,20 @@
           "license": "MiniMax-H3-Terms",
           "source_repo": "https://huggingface.co/MiniMaxAI",
           "reason": "Territorial and commercial restrictions incompatible with unrestricted commercial remaster workflows."
+        },
+        "videomama": {
+          "name": "VideoMaMa",
+          "aliases": ["videomama", "video-mama"],
+          "license": "CC BY-NC 4.0 (code) / Stability AI Community License (weights)",
+          "source_repo": "https://github.com/cvlab-kaist/VideoMaMa",
+          "reason": "Non-commercial license (CC BY-NC 4.0) on the code prohibits commercial use."
+        },
+        "mask2former": {
+          "name": "Mask2Former",
+          "aliases": ["mask2former", "mask2-former"],
+          "license": "CC BY-NC 4.0 (weights) / MIT (code)",
+          "source_repo": "https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md",
+          "reason": "Non-commercial license (CC BY-NC 4.0) on the published weights prohibits commercial use."
         },
         "sam3": {
           "name": "Meta SAM 3",

@@ -20,6 +20,7 @@ from ai_remaster_gui.image_segmenters import DEFAULT_IMAGE_SEGMENTER_REGISTRY, r
 from ai_remaster_gui.managed_model_envs import (
     MANAGED_ENV_ACTIVE_VAR,
     MODEL_ENV_SPECS,
+    check_env_policy,
     OFFICIAL_SAM2_GIT_URL,
     TORCH_CPU_INDEX_URL,
     TORCH_CUDA_INDEX_URL,
@@ -104,7 +105,14 @@ class TestEnvRegistryCoverage(unittest.TestCase):
         # Strict non-commercial isolation
         nc_spec = MODEL_ENV_SPECS["noncommercial_research"]
         self.assertFalse(nc_spec.commercial_safe)
-        self.assertEqual(set(nc_spec.models), {"sam3", "sam3_image", "sam31", "sam31_image"})
+        self.assertEqual(set(nc_spec.models), {"sam3", "sam3_image", "sam31", "sam31_image", "videomama"})
+
+        # A commercially usable env must not install non-commercial code, nor a second `sam2`.
+        for name, spec in MODEL_ENV_SPECS.items():
+            if spec.commercial_safe:
+                with self.subTest(env=name):
+                    self.assertTrue(check_env_policy(name)[0])
+                    self.assertFalse([p for p in spec.packages if "videomama" in p.lower() or "edgetam" in p.lower()])
 
 
 class TestInstallerUvAndVenvFallback(unittest.TestCase):

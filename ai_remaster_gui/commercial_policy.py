@@ -437,10 +437,11 @@ def stage_issue(
             "cutie",
             "grounded_sam2",
             "rf_detr_seg",
-            "videomama",
         }
         if segmenter in {"sam3", "sam-3", "sam31", "sam3.1", "sam-3.1"}:
             reasons.append(f"{segmenter} is governed by the Meta SAM License (non-commercial / benchmark only)")
+        elif segmenter in {"videomama", "video-mama"}:
+            reasons.append("VideoMaMa code is CC BY-NC 4.0 (non-commercial)")
         elif segmenter not in allowed_segmenters:
             reasons.append(f"unknown shot mask segmenter {segmenter!r} has not been reviewed")
         image_segmenter = (values.get("image_segmenter") or "birefnet").strip().lower() or "birefnet"
@@ -448,7 +449,6 @@ def stage_issue(
             "evf_sam2",
             "florence2",
             "birefnet",
-            "mask2former",
             "oneformer",
             "grounding_dino",
             "rf_detr_seg",
@@ -456,6 +456,8 @@ def stage_issue(
         }
         if image_segmenter in {"sam3_image", "sam3-image", "sam31_image", "sam31-image", "sam3.1-image"}:
             reasons.append(f"{image_segmenter} is governed by the Meta SAM License (non-commercial / benchmark only)")
+        elif image_segmenter in {"mask2former", "mask2-former"}:
+            reasons.append("Mask2Former weights are CC BY-NC 4.0 (non-commercial)")
         elif image_segmenter not in allowed_image_segmenters:
             reasons.append(f"unknown keyframe image segmenter {image_segmenter!r} has not been reviewed")
     elif stage == "audio":

@@ -161,7 +161,7 @@ class TestVideoSegmenterRegistryAndArchives(unittest.TestCase):
                         backend_kwargs["runner"] = runner
 
                     out_npz = tmp_path / f"{seg_name}.masks.npz"
-                    allow_nc = seg_name in {"sam3", "sam31"}
+                    allow_nc = seg_name in {"videomama", "sam3", "sam31"}
                     backend = DEFAULT_SEGMENTER_REGISTRY.create(
                         seg_name,
                         allow_non_commercial_benchmark=allow_nc,
@@ -221,6 +221,7 @@ class TestVideoSegmenterRegistryAndArchives(unittest.TestCase):
                     output_npz_path=out_hi,
                     segmenter="videomama",
                     alpha_threshold=0.8,
+                    allow_non_commercial_benchmark=True,
                     runner=runner,
                 )
                 run_shot_segmentation(
@@ -230,6 +231,7 @@ class TestVideoSegmenterRegistryAndArchives(unittest.TestCase):
                     output_npz_path=out_lo,
                     segmenter="videomama",
                     alpha_threshold=0.6,
+                    allow_non_commercial_benchmark=True,
                     runner=runner,
                 )
                 mock_empty.assert_called()
@@ -267,12 +269,12 @@ class TestVideoSegmenterRegistryAndArchives(unittest.TestCase):
 class TestSegmenterCommercialPolicyAndCompliance(unittest.TestCase):
     """(b) & (c) Commercial Guard enforcement and non-commercial benchmark override compliance logging."""
 
-    def test_commercial_mode_allows_7_osi_and_blocks_sam3_sam31(self) -> None:
+    def test_commercial_mode_allows_osi_and_blocks_non_commercial(self) -> None:
         strict_settings = base_settings()
         strict_settings["global"]["commercial_model_guard"] = "true"
         strict_settings["colour"]["method"] = "osi_masked_lab"
 
-        osi_segmenters = ["sam21", "samurai", "edgetam", "cutie", "grounded_sam2", "rf_detr_seg", "videomama"]
+        osi_segmenters = ["sam21", "samurai", "edgetam", "cutie", "grounded_sam2", "rf_detr_seg"]
         for seg in osi_segmenters:
             with self.subTest(osi_segmenter=seg):
                 decisions = DEFAULT_SEGMENTER_REGISTRY.check_policy(seg, settings=strict_settings)
@@ -280,20 +282,24 @@ class TestSegmenterCommercialPolicyAndCompliance(unittest.TestCase):
                 strict_settings["colour"]["segmenter"] = seg
                 self.assertEqual(stage_issue(strict_settings, "colour"), "")
 
-        for nc_seg in ("sam3", "sam31"):
+        for nc_seg, licence in (
+            ("sam3", "Meta SAM License"),
+            ("sam31", "Meta SAM License"),
+            ("videomama", "CC BY-NC 4.0"),
+        ):
             with self.subTest(blocked_segmenter=nc_seg):
                 dec = evaluate_component(nc_seg, settings=strict_settings, component_type="tool")
                 self.assertFalse(dec.allowed)
                 self.assertEqual(dec.status, "hard_blocked")
-                self.assertIn("Meta SAM License", dec.reason)
+                self.assertIn(licence, dec.reason)
 
                 with self.assertRaises(CommercialPolicyError) as ctx:
                     DEFAULT_SEGMENTER_REGISTRY.check_policy(nc_seg, settings=strict_settings)
-                self.assertIn("Meta SAM License", str(ctx.exception))
+                self.assertIn(licence, str(ctx.exception))
 
                 strict_settings["colour"]["segmenter"] = nc_seg
                 issue = stage_issue(strict_settings, "colour")
-                self.assertIn("Meta SAM License", issue)
+                self.assertIn(licence, issue)
 
     def test_benchmark_override_unlocks_sam3_and_marks_compliance_non_commercial(self) -> None:
         h, w = 40, 40

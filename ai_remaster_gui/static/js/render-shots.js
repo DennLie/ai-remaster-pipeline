@@ -537,7 +537,7 @@ const MODEL_TO_ENV_MAP = {
   grounding_dino: 'sam2_family',
   ddcolor: 'ddcolor_env',
   cutie: 'vos_matting',
-  videomama: 'vos_matting',
+  videomama: 'noncommercial_research',
   sam3: 'noncommercial_research',
   sam3_image: 'noncommercial_research',
   sam31: 'noncommercial_research',
@@ -627,7 +627,7 @@ function segmenterShortLabel(segmenter) {
     cutie: 'Cutie',
     grounded_sam2: 'Grounded-SAM-2',
     rf_detr_seg: 'RF-DETR-Seg',
-    videomama: 'VideoMaMa',
+    videomama: 'VideoMaMa (Benchmark Only)',
     sam3: 'SAM 3 (Benchmark Only)',
     sam31: 'SAM 3.1 (Benchmark Only)',
   };
@@ -638,13 +638,15 @@ function segmenterPolicyFor(s = {}) {
   const seg = (s && s.segmenter) || 'sam21';
   const map = (typeof state !== 'undefined' && state && state.segmenter_policies) || {};
   if (map[seg]) return map[seg];
-  if (['sam3', 'sam31'].includes(seg)) {
+  if (['videomama', 'sam3', 'sam31'].includes(seg)) {
     const g = settings('global');
     const guardOff = String(g.commercial_model_guard || 'true').toLowerCase() === 'false'
       || String(g.non_commercial_benchmark_override || 'false').toLowerCase() === 'true';
     return {
       allowed: guardOff,
-      reason: guardOff ? '' : `${seg} is governed by the Meta SAM License (non-commercial / benchmark-only).`,
+      reason: guardOff ? '' : seg === 'videomama'
+        ? 'VideoMaMa code is CC BY-NC 4.0 (non-commercial / benchmark-only).'
+        : `${seg} is governed by the Meta SAM License (non-commercial / benchmark-only).`,
     };
   }
   return (typeof state !== 'undefined' && state && state.sam2_policy) || { allowed: true, reason: '' };
@@ -654,7 +656,7 @@ function imageSegmenterCapabilities(name) {
   const seg = name || 'birefnet';
   const textCapable = ['evf_sam2', 'florence2', 'grounding_dino', 'sam3_image', 'sam31_image'].includes(seg);
   const classCapable = ['mask2former', 'oneformer', 'rf_detr_seg'].includes(seg);
-  const nonCommercial = ['sam3_image', 'sam31_image'].includes(seg);
+  const nonCommercial = ['mask2former', 'sam3_image', 'sam31_image'].includes(seg);
   const labels = {
     evf_sam2: 'EVF-SAM-2',
     florence2: 'Florence-2',
@@ -680,13 +682,15 @@ function imageSegmenterPolicyFor(s = {}) {
   const seg = (s && s.image_segmenter) || 'birefnet';
   const map = (typeof state !== 'undefined' && state && state.image_segmenter_policies) || {};
   if (map[seg]) return map[seg];
-  if (['sam3_image', 'sam31_image'].includes(seg)) {
+  if (['mask2former', 'sam3_image', 'sam31_image'].includes(seg)) {
     const g = settings('global');
     const guardOff = String(g.commercial_model_guard || 'true').toLowerCase() === 'false'
       || String(g.non_commercial_benchmark_override || 'false').toLowerCase() === 'true';
     return {
       allowed: guardOff,
-      reason: guardOff ? '' : `${seg} is governed by the Meta SAM License (Non-Commercial / Benchmark Only).`,
+      reason: guardOff ? '' : seg === 'mask2former'
+        ? 'Mask2Former weights are CC BY-NC 4.0 (Non-Commercial / Benchmark Only).'
+        : `${seg} is governed by the Meta SAM License (Non-Commercial / Benchmark Only).`,
     };
   }
   return { allowed: true, reason: '' };
@@ -729,7 +733,7 @@ function osiMaskStatusHtml(s) {
   const btnTitle = !segPolicy.allowed
     ? String(segPolicy.reason || 'Blocked by Commercial Model Guard')
     : (!totalCount ? 'Run Shot Detection first' : `Generate ${segLabel} .masks.npz archive for the selected shot`);
-  const isNonCommercial = ['sam3', 'sam31'].includes(segmenter);
+  const isNonCommercial = ['videomama', 'sam3', 'sam31'].includes(segmenter);
   const lastSeedMask = (typeof keyframeSegState !== 'undefined' && keyframeSegState.lastMaskPath) || '';
 
   return `

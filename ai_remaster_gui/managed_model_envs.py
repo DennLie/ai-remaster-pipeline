@@ -82,12 +82,14 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
             "huggingface-hub",
         ),
         probe_imports=("transformers", "rfdetr"),
-        component_ids=("florence2", "birefnet", "mask2former", "oneformer", "rf_detr_seg"),
+        # Mask2Former runs from this env, but its weights are CC BY-NC 4.0. It is checked when
+        # selected; listing it here would block the permissive models that share the packages.
+        component_ids=("florence2", "birefnet", "oneformer", "rf_detr_seg"),
     ),
     "sam2_family": ModelEnvSpec(
         name="sam2_family",
         label="Official SAM 2.1 / EdgeTAM / Grounding Ecosystem (OSI)",
-        description="Isolated Python env with official facebookresearch/sam2 (never PyPI sam2), EdgeTAM, SAMURAI, EVF-SAM-2, and Grounding DINO.",
+        description="Isolated Python env with official facebookresearch/sam2 (never PyPI sam2), SAMURAI, EVF-SAM-2, and Grounding DINO.",
         python_version="3.11",
         supported_python=("3.11", "3.12"),
         commercial_safe=True,
@@ -109,8 +111,9 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
         ),
         torch_packages=("torch", "torchvision"),
         packages=(
+            # EdgeTAM must not be added: its distribution also installs a top-level `sam2`
+            # package, which would overwrite the official one.
             OFFICIAL_SAM2_GIT_URL,
-            "git+https://github.com/facebookresearch/EdgeTAM.git",
             "transformers>=4.45.0",
             "hydra-core",
             "iopath",
@@ -120,7 +123,7 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
             "safetensors",
             "huggingface-hub",
         ),
-        probe_imports=("sam2", "edgetam", "transformers"),
+        probe_imports=("sam2", "transformers"),
         component_ids=("sam2", "sam21_image", "samurai", "edgetam", "evf_sam2", "grounded_sam2", "grounding_dino"),
     ),
     "ddcolor_env": ModelEnvSpec(
@@ -148,17 +151,16 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
     ),
     "vos_matting": ModelEnvSpec(
         name="vos_matting",
-        label="Cutie VOS & VideoMaMa Matting (OSI)",
-        description="Isolated Python env for hkchengrex/Cutie (MIT) and VideoMaMa (Apache-2.0).",
+        label="Cutie VOS (MIT)",
+        description="Isolated Python env for hkchengrex/Cutie (MIT).",
         python_version="3.11",
         supported_python=("3.11", "3.12"),
         commercial_safe=True,
-        models=("cutie", "videomama"),
-        aliases=("hkchengrex-cutie", "video-mama"),
+        models=("cutie",),
+        aliases=("hkchengrex-cutie",),
         torch_packages=("torch", "torchvision"),
         packages=(
             "git+https://github.com/hkchengrex/Cutie.git",
-            "git+https://github.com/cvlab-kaist/VideoMaMa.git",
             "hydra-core",
             "omegaconf",
             "scipy",
@@ -167,8 +169,8 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
             "opencv-python-headless",
             "safetensors",
         ),
-        probe_imports=("cutie", "videomama"),
-        component_ids=("cutie", "videomama"),
+        probe_imports=("cutie",),
+        component_ids=("cutie",),
     ),
     "noncommercial_research": ModelEnvSpec(
         name="noncommercial_research",
@@ -177,8 +179,8 @@ MODEL_ENV_SPECS: dict[str, ModelEnvSpec] = {
         python_version="3.11",
         supported_python=("3.11", "3.12"),
         commercial_safe=False,
-        models=("sam3", "sam3_image", "sam31", "sam31_image"),
-        aliases=("sam-3", "sam3-image", "sam3.1", "sam-3.1", "sam31-image", "sam3.1-image"),
+        models=("sam3", "sam3_image", "sam31", "sam31_image", "videomama"),
+        aliases=("video-mama", "sam-3", "sam3-image", "sam3.1", "sam-3.1", "sam31-image", "sam3.1-image"),
         torch_packages=("torch", "torchvision"),
         packages=(
             "git+https://github.com/facebookresearch/sam3.git",

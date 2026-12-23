@@ -52,8 +52,8 @@ function managedModelEnvsSettingsHtml() {
     ['transformers_seg', 'Transformers Segmentation & Matting (OSI)', 'florence2, birefnet, mask2former, oneformer, rf_detr_seg', true],
     ['sam2_family', 'Official SAM 2.1 / EdgeTAM / Grounding Ecosystem (OSI)', 'sam21, sam21_image, samurai, edgetam, evf_sam2, grounded_sam2, grounding_dino', true],
     ['ddcolor_env', 'DDColor Reference Generator (Apache-2.0)', 'ddcolor', true],
-    ['vos_matting', 'Cutie VOS & VideoMaMa Matting (OSI)', 'cutie, videomama', true],
-    ['noncommercial_research', 'SAM 3 / SAM 3.1 Research Only (Non-Commercial)', 'sam3, sam3_image, sam31, sam31_image', false],
+    ['vos_matting', 'Cutie VOS (MIT)', 'cutie', true],
+    ['noncommercial_research', 'SAM 3 / SAM 3.1 Research Only (Non-Commercial)', 'sam3, sam3_image, sam31, sam31_image, videomama', false],
   ];
 
   const rowsHtml = defaults.map(([name, label, modelsStr, isSafe]) => {

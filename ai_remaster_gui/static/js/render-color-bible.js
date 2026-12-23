@@ -463,16 +463,16 @@ function renderCbKeyframeSegmenterBox() {
   const seg = (typeof cbState !== 'undefined' && cbState.imageSegmenter) || (settings('colour').image_segmenter || 'birefnet');
   const caps = (typeof imageSegmenterCapabilities === 'function')
     ? imageSegmenterCapabilities(seg)
-    : { name: seg, label: seg, textCapable: ['evf_sam2', 'florence2', 'grounding_dino', 'sam3_image', 'sam31_image'].includes(seg), classCapable: ['mask2former', 'oneformer', 'rf_detr_seg'].includes(seg), nonCommercial: ['sam3_image', 'sam31_image'].includes(seg) };
+    : { name: seg, label: seg, textCapable: ['evf_sam2', 'florence2', 'grounding_dino', 'sam3_image', 'sam31_image'].includes(seg), classCapable: ['mask2former', 'oneformer', 'rf_detr_seg'].includes(seg), nonCommercial: ['mask2former', 'sam3_image', 'sam31_image'].includes(seg) };
   const policy = (typeof imageSegmenterPolicyFor === 'function')
     ? imageSegmenterPolicyFor({ image_segmenter: seg })
-    : { allowed: !caps.nonCommercial, reason: caps.nonCommercial ? 'Meta SAM License — Non-Commercial / Benchmark Only' : '' };
+    : { allowed: !caps.nonCommercial, reason: caps.nonCommercial ? 'Non-Commercial / Benchmark Only licence' : '' };
 
   const options = [
     ['evf_sam2', 'EVF-SAM-2 (Text Prompt Still, Apache-2.0)'],
     ['florence2', 'Florence-2 (Text Referring Seg, MIT)'],
     ['birefnet', 'BiRefNet / BiRefNet_lite (Foreground Matting, MIT)'],
-    ['mask2former', 'Mask2Former (Panoptic Scene Classes, MIT/Apache-2.0)'],
+    ['mask2former', 'Mask2Former (Panoptic Scene Classes, Non-Commercial weights)'],
     ['oneformer', 'OneFormer (Universal Panoptic / Instance, MIT)'],
     ['grounding_dino', 'Grounding DINO (Open-Vocab Boxes, Apache-2.0)'],
     ['rf_detr_seg', 'RF-DETR-Seg (Instance Still, Apache-2.0)'],

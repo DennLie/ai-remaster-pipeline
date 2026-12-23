@@ -149,7 +149,7 @@ class TestImageSegmenterRegistryAndSidecars(unittest.TestCase):
                         else:
                             seg_call_kwargs["text_prompt"] = "protagonist"
 
-                    allow_nc = seg_name in {"sam3_image", "sam31_image"}
+                    allow_nc = seg_name in {"mask2former", "sam3_image", "sam31_image"}
                     backend = DEFAULT_IMAGE_SEGMENTER_REGISTRY.create(
                         seg_name,
                         allow_non_commercial_benchmark=allow_nc,
@@ -217,27 +217,31 @@ class TestImageSegmenterRegistryAndSidecars(unittest.TestCase):
 class TestImageSegmenterPolicyAndCompliance(unittest.TestCase):
     """(b) & (c) Commercial Guard blocking and non-commercial benchmark override compliance logging."""
 
-    def test_commercial_mode_allows_8_osi_and_blocks_sam3_image(self) -> None:
+    def test_commercial_mode_allows_osi_and_blocks_non_commercial(self) -> None:
         settings = base_settings()
         settings["global"]["commercial_model_guard"] = "true"
         settings["colour"]["method"] = "osi_masked_lab"
 
-        osi_image = ["evf_sam2", "florence2", "birefnet", "mask2former", "oneformer", "grounding_dino", "rf_detr_seg", "sam21_image"]
+        osi_image = ["evf_sam2", "florence2", "birefnet", "oneformer", "grounding_dino", "rf_detr_seg", "sam21_image"]
         for name in osi_image:
             dec = DEFAULT_IMAGE_SEGMENTER_REGISTRY.check_policy(name, settings=settings)
             self.assertTrue(dec.allowed)
             settings["colour"]["image_segmenter"] = name
             self.assertEqual(stage_issue(settings, "colour"), "")
 
-        for nc_name in ("sam3_image", "sam31_image"):
+        for nc_name, licence in (
+            ("sam3_image", "Meta SAM License"),
+            ("sam31_image", "Meta SAM License"),
+            ("mask2former", "CC BY-NC 4.0"),
+        ):
             dec = evaluate_component(nc_name, settings=settings, component_type="tool")
             self.assertFalse(dec.allowed)
             self.assertEqual(dec.status, "hard_blocked")
-            self.assertIn("Meta SAM License", dec.reason)
+            self.assertIn(licence, dec.reason)
             with self.assertRaises(CommercialPolicyError):
                 DEFAULT_IMAGE_SEGMENTER_REGISTRY.check_policy(nc_name, settings=settings)
             settings["colour"]["image_segmenter"] = nc_name
-            self.assertIn("Meta SAM License", stage_issue(settings, "colour"))
+            self.assertIn(licence, stage_issue(settings, "colour"))
 
     def test_benchmark_override_unlocks_sam3_image_and_logs_non_compliant(self) -> None:
         h, w = 32, 32
