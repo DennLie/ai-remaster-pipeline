@@ -14,9 +14,11 @@ function nextStep(now) {
   const film = now.settings?.global?.source;
   const stages = now.phase_progress?.stages || [];
   if (now.running || now.queue_running) {
+    const making = now.source_preparing || {};
     const row = stages.find(item => item.stage === now.running_stage);
     const run = now.films?.run || {};
     const place = run.total > 1 ? `Film ${run.position} of ${run.total}: ` : '';
+    if (making.label) return { text: place + making.label, percent: making.percent };
     return { text: `${place}${now.running_stage || 'The whole remaster'} is running`, percent: row?.percent ?? null, detail: row?.label || '' };
   }
   if (!film) return { text: 'Choose a film, or one scene of it', button: 'Choose…', act: 'browseGlobalSource()' };

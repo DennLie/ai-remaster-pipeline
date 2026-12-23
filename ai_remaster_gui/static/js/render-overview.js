@@ -274,6 +274,22 @@ function overviewSourcePicker(source, global) {
   `;
 }
 
+// Only for a film whose pictures are stored in halves or at an uneven pace.
+function sourceFramesHtml() {
+  const frames = state.source_frames || {};
+  if (!frames.text) return '';
+  return `
+    <p class="source-frames">${esc(frames.text)}
+      <label><input type="checkbox" ${frames.on ? 'checked' : ''} ${state.running || state.queue_running ? 'disabled' : ''} onchange="useRepairedFrames(this.checked)"> Use the repaired copy</label>
+    </p>`;
+}
+
+async function useRepairedFrames(on) {
+  const result = await postJson('/api/settings', { stage: 'global', values: { source_frames: on ? state.source_frames.offer : 'as_is' } });
+  if (!result.ok) alert(result.error);
+  await refresh(true);
+}
+
 function overviewFilmstrip() {
   return overviewFilmstripInner();
 }
@@ -298,7 +314,7 @@ function overviewSectionPicker(global, source, playbackSource) {
       <div class="overview-source-layout">
       ${source ? `<video id="sourceSectionVideo" class="section-video" src="${media(playbackSource)}" controls preload="metadata"></video>` : ''}
       <div id="overviewFilmstrip">${source ? overviewFilmstripInner() : ''}</div>
-      <div id="overviewSourceInfo">${source ? sourceInfoHtml(state.source_info || {}) : ''}</div>
+      <div id="overviewSourceInfo">${source ? sourceInfoHtml(state.source_info || {}) + sourceFramesHtml() : ''}</div>
       </div>
       <div class="editor-controls">
         <div>

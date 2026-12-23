@@ -81,6 +81,7 @@ from .denoise_diff_video import render_diff_preview as render_denoise_diff_previ
 from .frame_inspector import _metadata as denoise_frame_metadata
 from . import deflicker as deflicker_stage
 from . import disk_space
+from . import source_frames
 from . import film_list
 from . import enhancement as enhancement_stage
 from . import stabilization as stabilization_stage
@@ -286,6 +287,7 @@ from .media import (
     source_section_job_state,
     source_section_output_for,
     source_section_state,
+    stop_source_section_trims,
     source_info_cached,
     source_monochrome,
     source_monochrome_cached,
@@ -616,6 +618,7 @@ class PipelineApp:
     queue_running = False
     queue_stop = ""  # why the queue ends early
     film_run: dict[str, Any] = {}
+    preparing: dict[str, Any] = {}  # progress of the working copy while a step waits for it
 
     def __init__(self) -> None:
         self.settings = load_settings()
@@ -2878,6 +2881,8 @@ class PipelineApp:
                 "source_playback": settings_snapshot.get("global", {}).get("source_sequence_preview", "") or source_media.get("playback", "") or source_text,
                 "source_section": section,
                 "source_section_job": section_job,
+                "source_preparing": self.preparing,
+                "source_frames": self.source_frames_state(),
                 "project_path": str(self.project_path) if self.project_path else "",
                 "source_monochrome": source_media["monochrome"],
                 "source_analysis": source_media["analysis"],
@@ -2890,7 +2895,7 @@ class PipelineApp:
                 "audio_stems": self.audio_stems_state() if view == "audio" else [],
                 "cache": cache,
                 "system_status": system_status(),
-                "running": running,
+                "running": running or bool(self.preparing),
                 "running_stage": self.running_stage,
                 "running_reference": {
                     "manifest": self.running_reference_manifest,
@@ -3064,6 +3069,7 @@ class PipelineApp:
             for method in ("arp", "ffmpeg_median"):
                 deflicker_stage.backend.options({**proposed, "method": method})
         previous_source = self.settings.get("global", {}).get("source", "") if stage == "global" else ""
+        previous_repair = source_frames.repair_of(self.settings)
         if stage == "global" and "source" in values:
             source = resolve_video_source(str(values.get("source", "")))
             if str(values.get("source", "")) != previous_source:
@@ -3083,6 +3089,7 @@ class PipelineApp:
                 values = dict(values)
                 values["section_start"] = "0"
                 values["section_end"] = self.whole_film_end(source) if source.exists() else ""
+                values[source_frames.SETTING] = ""
                 if source.exists():
                     signature = source_signature(str(source))
                     if signature is not None and "colorize" not in values:
@@ -3124,9 +3131,11 @@ class PipelineApp:
             if signature is not None:
                 with self.source_analysis_lock:
                     self.source_tone_default_keys.discard(source_analysis_key(signature))
+        if stage == "global" and source_frames.SETTING in values and previous_source and self.process and self.process.poll() is None:
+            raise ValueError("Wait until the running step is finished, or stop it, before changing the film.")
         self.settings.setdefault(stage, {}).update({key: str(value) for key, value in values.items()})
-        if stage == "global" and {"source", "section_start", "section_end"} & set(values):
-            self.log.append(f"Loading source material: {values.get('source')}")
+        if stage == "global" and ({"source", "section_start", "section_end"} & set(values) or source_frames.repair_of(self.settings) != previous_repair):
+            self.log.append(f"Loading source material: {self.settings['global'].get('source')}")
             self.clear_derived_stage_inputs()
             self.hydrate_stage_inputs("global")
         elif stage == "global" and ({"preprocessing_order", "denoise", "deflicker", "enhancement", "cleanup", "stabilize", "dust", "detail", "colorize", "expand_outpaint", "upscale"} & set(values)):
@@ -3309,6 +3318,9 @@ class PipelineApp:
                 self.source_tone_default_keys.discard(key)
             if apply_tone_default:
                 self.apply_detected_source_tone(signature[0], monochrome)
+
+            self.set_source_analysis_status(key, 72, "Checking how the pictures are stored")
+            self.settle_source_frames()
 
             try:
                 playback = browser_playback_for(
@@ -4467,6 +4479,7 @@ class PipelineApp:
     def run_stage(self, stage_key: str) -> tuple[bool, str]:
         if self.quitting:
             return False, "ARP is shutting down."
+        self.settle_source_frames()
         if stage_plan.pipeline_configured(self.settings):
             plan=self.pipeline_plan()
             if plan['problems']:return False,'Invalid pipeline bindings: '+plan['problems'][0]
@@ -5258,6 +5271,9 @@ class PipelineApp:
             global_settings = self.settings.get("global", {})
             source_text = global_settings.get("source", "")
             source = resolve_video_source(source_text)
+            if source_frames.repair_of(self.settings):
+                self.ensure_pipeline_source()
+                return resolve(pipeline_source_text(self.settings)), 0.0, preview_seconds, f"upscale_preview_src_{preview_seconds:.3f}"
             if source_section_is_active(self.settings):
                 start = section_float(global_settings.get("section_start", "0"), 0.0)
                 section_end = section_float(global_settings.get("section_end", ""), start + preview_seconds)
@@ -5481,13 +5497,46 @@ class PipelineApp:
             return ""
         ok, message = self.run_stage(stage.key)
         if not ok:
-            return message
+            return self.queue_stop or message
         if self.wait_until_idle():
             return ""
         return self.queue_stop or f"{stage.title} failed; the log says why."
 
     def ensure_pipeline_source(self) -> None:
-        ensure_source_section_clip(self.settings, progress=self.console_progress)
+        def report(percent: int | float, label: str) -> None:
+            self.preparing = {"percent": int(percent), "label": label}
+            self.console_progress(percent, label)
+
+        try:
+            ensure_source_section_clip(self.settings, progress=report)
+        finally:
+            self.preparing = {}
+
+    def settle_source_frames(self) -> None:
+        """Find out, once for each film, whether its pictures have to be put together or spaced evenly first."""
+        values = self.settings.get("global", {})
+        chosen = str(values.get("source", ""))
+        source = resolve_video_source(chosen) if chosen else None
+        if source is None or values.get("source_images") or not source.is_file():
+            return
+        ffmpeg, ffprobe = local_tool("ffmpeg"), local_tool("ffprobe")
+        found = source_frames.look(source, ffmpeg, ffprobe) if ffmpeg and ffprobe else source_frames.AS_IS
+        values = self.settings.get("global", {})
+        running = self.process is not None and self.process.poll() is None
+        if values.get(source_frames.SETTING) or values.get("source") != chosen or running:
+            return
+        if found != source_frames.AS_IS and resolve(manifest_for_outpainted(pipeline_source_text(self.settings))).is_file():
+            self.log.append("The work on this film was begun with its pictures as they are, and goes on that way. Overview offers the repaired copy.")
+            found = source_frames.AS_IS
+        self.update_settings("global", {source_frames.SETTING: found})
+
+    def source_frames_state(self) -> dict[str, str | bool]:
+        """What Overview says about a film whose pictures need repair; empty for any other film."""
+        chosen = self.settings.get("global", {}).get("source", "")
+        repair = source_frames.repair_of(self.settings)
+        offer = repair or (source_frames.FOUND.get(str(resolve_video_source(chosen)), "") if chosen else "")
+        text = source_frames.TEXTS.get(offer.split("@")[0], "")
+        return {"offer": offer, "text": text, "on": bool(repair)} if text else {}
 
     def _collect_output(
         self,
@@ -5749,6 +5798,8 @@ class PipelineApp:
 
     def stop(self, reason: str = "Stopped.") -> None:
         self.queue_stop = reason if self.queue_running else ""  # also between two stages, when no process is running
+        if self.preparing:
+            stop_source_section_trims()
         with self.lock:
             if self.process and self.process.poll() is None:
                 command = getattr(self.process, 'args', [])

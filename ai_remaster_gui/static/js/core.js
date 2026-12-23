@@ -296,7 +296,7 @@ function updateOverviewDynamicStatus() {
   drawFilmList();
   if (infoEl) {
     const open = infoEl.querySelector('details')?.open;
-    infoEl.innerHTML = sourceInfoHtml(state.source_info || {});
+    infoEl.innerHTML = sourceInfoHtml(state.source_info || {}) + sourceFramesHtml();
     if (open) infoEl.querySelector('details').open = true;
   }
   updateOverviewSectionControlsFromState();

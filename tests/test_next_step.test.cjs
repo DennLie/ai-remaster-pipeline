@@ -32,6 +32,10 @@ test('a running stage shows its progress and offers nothing else',()=>{
   assert.equal(next.percent,40);assert.equal(next.button,undefined);
   assert.match(step({queue_running:true,running_stage:'Colorization',films:{run:{position:2,total:5}}}).text,/^Film 2 of 5: Colorization/);
 });
+test('making the working copy is a step of its own',()=>{
+  const next=step({running:true,running_stage:'',queue_running:true,source_preparing:{percent:12,label:'Making the working copy (01:30:00)'}});
+  assert.equal(next.text,'Making the working copy (01:30:00)');assert.equal(next.percent,12);
+});
 test('when all is up to date it leads to the result',()=>{
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('recomp')]}}).act,"selectTab('output')");
 });

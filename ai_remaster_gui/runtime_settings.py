@@ -169,6 +169,7 @@ def base_settings() -> dict[str, dict[str, str]]:
         "add_soundtrack": "false",
         "section_start": "0",
         "section_end": "",
+        "source_frames": "",
         "last_browse_dir": "",
     }
     defaults["cloud"] = {

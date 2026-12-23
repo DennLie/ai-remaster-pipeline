@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from . import state
+from . import disk_space, source_frames, state
 from .cache import human_size
 from .config import ASPECT_PREVIEW_DIR, FILE_PREVIEW_DIR, IMAGE_EXTS, MEDIA_CLIP_DIR, PREVIEW_DIR, ROOT, SCRIPTS, SOURCE_PLAYBACK_DIR, VIDEO_EXTS
 from .file_dialogs import browse_path, parse_duration
@@ -932,7 +932,7 @@ def generate_video_previews(source: Path, target_dir: Path, progress: Callable[[
 def pipeline_source_text(settings: dict) -> str:
     global_settings = settings.get("global", {})
     source_text = global_settings.get("source", "")
-    if not source_text or not source_section_is_active(settings):
+    if not source_text or not needs_working_copy(settings):
         return source_text
     return rel(source_section_output_for(settings))
 
@@ -942,7 +942,7 @@ def source_section_state(settings: dict) -> dict:
     start = section_float(global_settings.get("section_start", "0"), 0.0)
     end = section_float(global_settings.get("section_end", ""), 0.0)
     enabled = source_section_is_active(settings)
-    output = source_section_output_for(settings) if source_text and enabled else None
+    output = source_section_output_for(settings) if source_text and needs_working_copy(settings) else None
     return {
         "enabled": enabled,
         "start": start,
@@ -959,6 +959,8 @@ def source_section_output_for(settings: dict) -> Path:
     start = section_float(global_settings.get("section_start", "0"), 0.0)
     end = section_float(global_settings.get("section_end", ""), 0.0)
     suffix = f"{int(round(start * 1000)):010d}_{int(round(end * 1000)):010d}"
+    if repair := source_frames.repair_of(settings):
+        suffix += "_" + repair.replace("@", "-").replace("/", "-")
     # Section clips are processing masters, not browser previews.
     profile = str(settings.get("cloud", {}).get("intermediate_format", "high") or "high").lower()
     profile = {"h264_standard": "low", "h264_high": "high", "hevc_high": "high", "hevc_lossless": "lossless"}.get(profile, profile)
@@ -978,6 +980,18 @@ def source_section_is_active(settings: dict) -> bool:
     end = section_float(global_settings.get("section_end", ""), 0.0)
     return end > start
 
+def needs_working_copy(settings: dict) -> bool:
+    """Only a part of the film is used, or its pictures have to be put together first."""
+    return source_section_is_active(settings) or bool(source_frames.repair_of(settings))
+
+def working_copy_part(settings: dict, source: Path) -> tuple[float, float]:
+    """Start and length, in seconds, of what the working copy holds."""
+    values = settings.get("global", {})
+    start = section_float(values.get("section_start", "0"), 0.0)
+    if source_section_is_active(settings):
+        return start, max(0.041, section_float(values.get("section_end", ""), 0.0) - start)
+    return 0.0, max(0.041, float(video_metrics(source).get("duration") or 0))
+
 def source_section_output_lock(output: Path) -> threading.Lock:
     """One lock per section clip, so a run waits for a background trim instead of racing it."""
     with _section_jobs_lock:
@@ -992,7 +1006,7 @@ def source_section_job_state(settings: dict, retry: bool = False) -> dict:
     """
     idle = {"pending": False, "percent": 100, "label": "", "error": ""}
     global_settings = settings.get("global", {})
-    if not global_settings.get("source", "") or not source_section_is_active(settings):
+    if not global_settings.get("source", "") or not needs_working_copy(settings):
         return idle
     output = source_section_output_for(settings)
     key = str(output)
@@ -1001,9 +1015,8 @@ def source_section_job_state(settings: dict, retry: bool = False) -> dict:
         if job and job["running"]:
             return {"pending": True, "percent": job["percent"], "label": job["label"], "error": ""}
     ffmpeg = local_tool("ffmpeg")
-    start = section_float(global_settings.get("section_start", "0"), 0.0)
-    end = section_float(global_settings.get("section_end", ""), 0.0)
-    if ffmpeg and source_section_clip_is_valid(output, ffmpeg, max(0.041, end - start)):
+    _start, length = working_copy_part(settings, resolve_video_source(global_settings["source"]))
+    if ffmpeg and source_section_clip_is_valid(output, ffmpeg, length):
         return idle
     if job and job["error"] and not retry:
         return idle | {"error": job["error"]}
@@ -1043,21 +1056,19 @@ atexit.register(stop_source_section_trims)
 def ensure_source_section_clip(settings: dict, progress: Callable[[int, str], None] | None = None) -> str:
     global_settings = settings.get("global", {})
     source_text = global_settings.get("source", "")
-    if not source_text or not source_section_is_active(settings):
+    if not source_text or not needs_working_copy(settings):
         return source_text
     source = resolve_video_source(source_text)
-    start = section_float(global_settings.get("section_start", "0"), 0.0)
-    end = section_float(global_settings.get("section_end", ""), 0.0)
-    if end <= start:
-        return source_text
     output = source_section_output_for(settings)
     ffmpeg = local_tool("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("Run install_windows.bat to install local FFmpeg for source section trimming.")
-    expected_duration = max(0.041, end - start)
+    start, expected_duration = working_copy_part(settings, source)
     with source_section_output_lock(output):
         if source_section_clip_is_valid(output, ffmpeg, expected_duration):
             return rel(output)
+        if problem := disk_space.shortage(disk_space.TO_START):
+            raise RuntimeError(problem)
         trim_source_section(settings, source, output, ffmpeg, start, expected_duration, progress)
     return rel(output)
 
@@ -1073,6 +1084,8 @@ def trim_source_section(
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
     has_audio = source_has_audio_stream(ffmpeg, source)
+    repair = source_frames.filters(source_frames.repair_of(settings))
+    part = source_section_is_active(settings)
     command = [
         ffmpeg,
         "-y",
@@ -1084,18 +1097,16 @@ def trim_source_section(
         "-progress",
         "pipe:1",
         "-nostats",
-        "-ss",
-        f"{start:.3f}",
+        *(["-ss", f"{start:.3f}"] if part else []),
         "-i",
         str(source),
-        "-t",
-        f"{duration:.3f}",
+        *(["-t", f"{duration:.3f}"] if part else []),
         "-map",
         "0:v:0",
         "-map",
         "0:a?",
         "-vf",
-        "setpts=PTS-STARTPTS",
+        ",".join(repair) or "setpts=PTS-STARTPTS",
         *source_section_video_args(settings),
         "-sn",
         "-dn",
@@ -1108,9 +1119,10 @@ def trim_source_section(
         profile = str(settings.get("cloud", {}).get("intermediate_format", "high") or "high").lower()
         # Opus takes at most 256k per channel, and refuses to start above that. Old films are mono.
         bitrate = "320k" if source_audio_channels(ffmpeg, source) > 1 else "256k"
-        audio_args = ["-af", "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate=bitrate)]
+        # A repaired picture starts at zero, so sound that starts later keeps its distance as silence.
+        audio_args = ["-af", "aresample=async=1:first_pts=0" if repair else "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate=bitrate)]
         command[command.index("-sn"):command.index("-sn")] = audio_args
-    label = f"Trimming source section ({format_timecode(duration)})"
+    label = f"{'Making the working copy' if repair else 'Trimming source section'} ({format_timecode(duration)})"
     if progress:
         progress(0, label)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -1137,6 +1149,7 @@ def trim_source_section(
         with _section_jobs_lock:
             _section_processes.discard(process)
     if process.returncode != 0:
+        partial.unlink(missing_ok=True)
         raise RuntimeError("\n".join(errors[-20:]).strip() or "ffmpeg source section trim failed")
     partial.replace(output)
     if progress:
@@ -1166,7 +1179,8 @@ def probe_source_section_clip(output: Path, ffmpeg: str, expected_duration: floa
     if first_pts is not None and abs(first_pts) > 0.25:
         log_media_message(f"Regenerating source section with non-zero first video timestamp: {rel(output)} ({first_pts:.3f}s)")
         return False
-    if duration is not None and expected_duration > 0 and abs(duration - expected_duration) > 1.0:
+    # A film's sound may be longer than its picture, which the length of the file does not tell.
+    if duration is not None and expected_duration > 0 and abs(duration - expected_duration) > max(1.0, 0.01 * expected_duration):
         log_media_message(
             f"Regenerating source section with mismatched duration: {rel(output)} "
             f"({duration:.3f}s, expected {expected_duration:.3f}s)"

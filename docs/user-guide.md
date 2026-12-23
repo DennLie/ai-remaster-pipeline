@@ -155,6 +155,8 @@ The line **Next** at the top of every page says what to do now, and its button d
 
 A source is one video, or a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TIFF or WebP). Set **Image sequence FPS** before choosing the images, or change it afterwards. Image sequences are sorted by filename, converted to a 10-bit lossless FFV1 working master and given a preview automatically.
 
+**Films from television, DVD or a phone.** Such files often hold half pictures (interlaced), film stretched to 30 pictures a second for NTSC, or pictures at an uneven pace. ARP checks this when you choose a film, says so on Overview and then works on a copy with whole pictures at an even pace. Film pictures come back without loss; from video cameras, the missing lines are calculated. Untick **Use the repaired copy** if you do not want that. The file you chose is never changed.
+
 Working files go to `intermediate/`, shot lists to `manifests/` and finished films to `output/reassembled/`.
 
 **Stopping and continuing.** You can stop at any time and start again later. Every stage remembers the settings and inputs it was made with, keeps what still fits and makes the rest again. **Force** on a stage makes everything of it again.
