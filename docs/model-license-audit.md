@@ -88,6 +88,67 @@ relevant NOTICE files.
   claim for a 1920 film does not automatically clear every surviving score,
   specific digital restoration, transfer or local jurisdictional rights.
 
+## Second evidence pass (2026-12-23): exact files, revisions and hashes
+
+Read from the publishers' repositories. The links point at the revision that was
+current on that date; the hashes are the publishers' own LFS SHA-256 values. **This
+section is evidence for step 5 below. It does not change what the guard allows.**
+
+| Stage | Repository (revision) | Declared licence | File | SHA-256 |
+| --- | --- | --- | --- | --- |
+| Reference stills (Qwen 2511) | [`unsloth/Qwen-Image-Edit-2511-GGUF`](https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/tree/52838251db242ddd8e8d0118de36c71006d7c397) | apache-2.0 | `qwen-image-edit-2511-Q4_K_M.gguf` | `07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8` |
+| Reference stills (Qwen 2511) | [`unsloth/Qwen-Image-Edit-2511-GGUF`](https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/tree/52838251db242ddd8e8d0118de36c71006d7c397) | apache-2.0 | `qwen-image-edit-2511-Q5_K_M.gguf` | `7e5bf7f00b5e219a855641e7a10d5a8b2668423409718e92dfddd6542828f9b6` |
+| Reference stills (Qwen 2511) | [`Comfy-Org/Qwen-Image_ComfyUI`](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/tree/1f12b17be14c89b026c51a91d67c32f84bb047bc) | apache-2.0 | `qwen_2.5_vl_7b_fp8_scaled.safetensors` | `cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4` |
+| Reference stills (Qwen 2511) | [`Comfy-Org/Qwen-Image_ComfyUI`](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/tree/1f12b17be14c89b026c51a91d67c32f84bb047bc) | apache-2.0 | `qwen_image_vae.safetensors` | `a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f` |
+| Reference stills (Qwen 2511) | [`lightx2v/Qwen-Image-Edit-2511-Lightning`](https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/tree/107d238d68b8387e32843d0b4a2e24ceb0d3ad86) | apache-2.0 | `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | `22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f` |
+| Reference stills (DDColor) | [`piddnad/ddcolor_modelscope`](https://huggingface.co/piddnad/ddcolor_modelscope/tree/060f67494e31883a4b13cb27f889f3154847ada4) | apache-2.0 | `pytorch_model.bin` | `d81711971ec59200da26d5e8a1afae8dd3778d495ea8ad7a7dadc769f403f7e7` |
+| Outpainting (Wan VACE) | [`QuantStack/Wan2.1_14B_VACE-GGUF`](https://huggingface.co/QuantStack/Wan2.1_14B_VACE-GGUF/tree/18432c8dcafd3170bc92ba933510b3bad440f3fe) | apache-2.0 | `Wan2.1_14B_VACE-Q4_K_M.gguf` | `d03b2280e996172e55d91e8c41cc8a0c28fd89afc6ddbdb0572caa97fd8cc5a6` |
+| Outpainting (Wan VACE) | [`Comfy-Org/Wan_2.1_ComfyUI_repackaged`](https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/tree/ddc3310a3aea914622253a6ef0f14b114ef62f3d) | apache-2.0 | `umt5_xxl_fp8_e4m3fn_scaled.safetensors` | `c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68` |
+| Outpainting (Wan VACE) | [`Comfy-Org/Wan_2.1_ComfyUI_repackaged`](https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/tree/ddc3310a3aea914622253a6ef0f14b114ef62f3d) | apache-2.0 | `wan_2.1_vae.safetensors` | `2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b` |
+| Outpainting (Wan VACE) | [`Kijai/WanVideo_comfy`](https://huggingface.co/Kijai/WanVideo_comfy/tree/8260d429d19fd7a72304cad059160b95d843913f) | **none declared** | `lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors` | `37d49218544b9e0bfb8e831d1399f451fbc5068aff6474f42a90c928363c3573` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR-v1.1`](https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/tree/2aa7e1f3ab50e743537d1eca243fb0bff442b336) | apache-2.0 | `LQ_proj_in.ckpt` | `d6d011cdaaba6a52645086caa08fa04124e746f6ca568140a24007591142bfd2` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR-v1.1`](https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/tree/2aa7e1f3ab50e743537d1eca243fb0bff442b336) | apache-2.0 | `TCDecoder.ckpt` | `e224bdcf2f52745cbf4d393ff5374c2ba09e90285d5d19062d2bf63b915b6161` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR-v1.1`](https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/tree/2aa7e1f3ab50e743537d1eca243fb0bff442b336) | apache-2.0 | `Wan2.1_VAE.pth` | `38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR-v1.1`](https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/tree/2aa7e1f3ab50e743537d1eca243fb0bff442b336) | apache-2.0 | `diffusion_pytorch_model_streaming_dmd.safetensors` | `bd28180edcf3446c028e32fc6b731a80bf7e4da2ab4caac3186b9499964d37be` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR`](https://huggingface.co/JunhaoZhuang/FlashVSR/tree/e66dcfc0e155367370871f6e59fd0805b16093e1) | apache-2.0 | `LQ_proj_in.ckpt` | `7ad76b2cc682d72e9521c5fa6bf15850c974c8aff9a04c92882b49c0517ffb94` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR`](https://huggingface.co/JunhaoZhuang/FlashVSR/tree/e66dcfc0e155367370871f6e59fd0805b16093e1) | apache-2.0 | `TCDecoder.ckpt` | `e224bdcf2f52745cbf4d393ff5374c2ba09e90285d5d19062d2bf63b915b6161` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR`](https://huggingface.co/JunhaoZhuang/FlashVSR/tree/e66dcfc0e155367370871f6e59fd0805b16093e1) | apache-2.0 | `Wan2.1_VAE.pth` | `38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981` |
+| Upscaling (FlashVSR) | [`JunhaoZhuang/FlashVSR`](https://huggingface.co/JunhaoZhuang/FlashVSR/tree/e66dcfc0e155367370871f6e59fd0805b16093e1) | apache-2.0 | `diffusion_pytorch_model_streaming_dmd.safetensors` | `b05be65078a22000d8efdb6ce212133fd043255371c015329e9f3d31645c62c5` |
+| Upscaling (SeedVR2) | [`numz/SeedVR2_comfyUI`](https://huggingface.co/numz/SeedVR2_comfyUI/tree/09ced71023636e9bc8cdf9cdecfb2625d1e691e8) | apache-2.0 | `ema_vae_fp16.safetensors` | `20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1` |
+| Upscaling (SeedVR2) | [`numz/SeedVR2_comfyUI`](https://huggingface.co/numz/SeedVR2_comfyUI/tree/09ced71023636e9bc8cdf9cdecfb2625d1e691e8) | apache-2.0 | `seedvr2_ema_3b_fp16.safetensors` | `2fd0e03a3dad24e07086750360727ca437de4ecd456f769856e960ae93e2b304` |
+| Upscaling (SeedVR2) | [`numz/SeedVR2_comfyUI`](https://huggingface.co/numz/SeedVR2_comfyUI/tree/09ced71023636e9bc8cdf9cdecfb2625d1e691e8) | apache-2.0 | `seedvr2_ema_3b_fp8_e4m3fn.safetensors` | `3bf1e43ebedd570e7e7a0b1b60d6a02e105978f505c8128a241cde99a8240cff` |
+| Upscaling (SeedVR2) | [`numz/SeedVR2_comfyUI`](https://huggingface.co/numz/SeedVR2_comfyUI/tree/09ced71023636e9bc8cdf9cdecfb2625d1e691e8) | apache-2.0 | `seedvr2_ema_7b_fp16.safetensors` | `7b8241aa957606ab6cfb66edabc96d43234f9819c5392b44d2492d9f0b0bbe4a` |
+| Upscaling (SeedVR2) | [`numz/SeedVR2_comfyUI`](https://huggingface.co/numz/SeedVR2_comfyUI/tree/09ced71023636e9bc8cdf9cdecfb2625d1e691e8) | apache-2.0 | `seedvr2_ema_7b_sharp_fp16.safetensors` | `20a93e01ff24beaeebc5de4e4e5be924359606c356c9c51509fba245bd2d77dd` |
+| Upscaling (SeedVR2) | [`AInVFX/SeedVR2_comfyUI`](https://huggingface.co/AInVFX/SeedVR2_comfyUI/tree/d815ba1097e3bb6afb121f961545782ae0bbdaa8) | apache-2.0 | `seedvr2_ema_3b-Q4_K_M.gguf` | `e665e3909de1a8c88a69c609bca9d43ff5a134647face2ce4497640cc3597f0e` |
+| Upscaling (SeedVR2) | [`AInVFX/SeedVR2_comfyUI`](https://huggingface.co/AInVFX/SeedVR2_comfyUI/tree/d815ba1097e3bb6afb121f961545782ae0bbdaa8) | apache-2.0 | `seedvr2_ema_3b-Q8_0.gguf` | `be0d60083a2051a265eb4b77f28edf494e6db67ffc250216f32b72292e5cbd96` |
+| Upscaling (SeedVR2) | [`AInVFX/SeedVR2_comfyUI`](https://huggingface.co/AInVFX/SeedVR2_comfyUI/tree/d815ba1097e3bb6afb121f961545782ae0bbdaa8) | apache-2.0 | `seedvr2_ema_7b-Q4_K_M.gguf` | `db9cb2ad90ebd40d2e8c29da2b3fc6fd03ba87cd58cbadceccca13ad27162789` |
+| Upscaling (SeedVR2) | [`AInVFX/SeedVR2_comfyUI`](https://huggingface.co/AInVFX/SeedVR2_comfyUI/tree/d815ba1097e3bb6afb121f961545782ae0bbdaa8) | apache-2.0 | `seedvr2_ema_7b_fp8_e4m3fn_mixed_block35_fp16.safetensors` | `3d68b5ec0b295ae28092e355c8cad870edd00b817b26587d0cb8f9dd2df19bb2` |
+| Upscaling (SeedVR2) | [`AInVFX/SeedVR2_comfyUI`](https://huggingface.co/AInVFX/SeedVR2_comfyUI/tree/d815ba1097e3bb6afb121f961545782ae0bbdaa8) | apache-2.0 | `seedvr2_ema_7b_sharp-Q4_K_M.gguf` | `7aed800ac4eb8e0d18569a954c0ff35f5a1caa3ed5d920e66cc31405f75b6e69` |
+| Upscaling (SeedVR2) | [`AInVFX/SeedVR2_comfyUI`](https://huggingface.co/AInVFX/SeedVR2_comfyUI/tree/d815ba1097e3bb6afb121f961545782ae0bbdaa8) | apache-2.0 | `seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors` | `0d2c5b8be0fda94351149c5115da26aef4f4932a7a2a928c6f184dda9186e0be` |
+
+- **SeedVR2:** the original [3B](https://huggingface.co/ByteDance-Seed/SeedVR2-3B) and
+  [7B](https://huggingface.co/ByteDance-Seed/SeedVR2-7B) weights, the
+  [upstream code](https://github.com/ByteDance-Seed/SeedVR/blob/main/LICENSE) and the
+  [ComfyUI node](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/blob/main/LICENSE)
+  are Apache-2.0. The node validates its downloads against the same SHA-256 values.
+- **FlashVSR:** weights and [upstream code](https://github.com/OpenImagingLab/FlashVSR/blob/main/LICENSE)
+  are Apache-2.0. The vendored node is GPL-3.0, which allows commercial use and
+  matters when ARP itself is distributed.
+- **Python requirements** of the FlashVSR, SeedVR2 and GGUF nodes are declared under
+  permissive licences or MPL-2.0 (`tqdm`) on PyPI. No non-commercial term was found.
+- **Wan VACE has one open point:** the step-distill LoRA ARP downloads comes from
+  `Kijai/WanVideo_comfy`, which declares no licence. Its README says the file was extracted
+  from [lightx2v's distilled model](https://huggingface.co/lightx2v/Wan2.1-T2V-14B-StepDistill-CfgDistill-Lightx2v),
+  which is Apache-2.0. That repository also offers its own rank-64 LoRA, a different file
+  that has not been tested with ARP.
+- **LTX-2.3 and LTX-2.5:** free for commercial use below USD 10 million annual revenue,
+  counted across affiliated companies. A paid licence is needed from that amount on. Both
+  licences require generated content to be disclosed as machine-generated and
+  the [Acceptable Use Policy](https://static.lightricks.com/legal/ltx-acceptable-use-policy.pdf) to be followed.
+- **Limits of this pass:** licences are taken as the publishers declare them. Training
+  data rights were not investigated, and the converted files were not compared with
+  the original weights.
+
 ## Required evidence before allowing any model
 
 1. **Identify exact runtime artifact:** repository, revision, file path,
@@ -112,7 +173,7 @@ restricted in strict mode. Evaluate a separately implemented
 temporal defect detector until DART's adapted RTN provenance is resolved.
 
 **Not assessed in this pass:** exact FFmpeg binaries, local installed ComfyUI
-nodes, the model files' SHA-256 hashes, runtime weights for FlashVSR,
-SeedVR2, MMAudio and Deep Exemplar, or downstream film rights. These
+nodes, runtime weights for MMAudio and Deep Exemplar, or downstream film
+rights. File hashes and the FlashVSR and SeedVR2 weights are covered by the second pass. These
 remain explicitly **pending** in the companion inventory rather than
 being silently allowed.

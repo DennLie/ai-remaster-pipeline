@@ -71,7 +71,7 @@
       "field": "outpaint_model",
       "value": "wanvace",
       "status": "incomplete",
-      "reason": "Wan VACE base and QuantStack GGUF Apache-2.0; Kijai-hosted step-distill LoRA, exact encoders and node set lack complete provenance audit",
+      "reason": "Wan VACE GGUF, encoder and VAE Apache-2.0 with hashes recorded 2026-12-23; the Kijai-hosted step-distill LoRA repository declares no licence",
       "evidence": [
         "https://huggingface.co/Wan-AI/Wan2.1-VACE-14B",
         "https://huggingface.co/QuantStack/Wan2.1_14B_VACE-GGUF",
@@ -108,7 +108,7 @@
       "field": "method",
       "value": "qwen",
       "status": "incomplete",
-      "reason": "Qwen 2511, Unsloth GGUF and lightx2v Lightning LoRA list Apache-2.0; exact workflow artifacts, notice chain and node dependencies require pins",
+      "reason": "Qwen 2511, Unsloth GGUF, Comfy-Org encoder/VAE and lightx2v Lightning LoRA Apache-2.0; files and hashes recorded 2026-12-23; clearance decision pending",
       "evidence": [
         "https://huggingface.co/Qwen/Qwen-Image-Edit-2511",
         "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF",
@@ -456,7 +456,7 @@
       "field": "method",
       "value": "flashvsr",
       "status": "incomplete",
-      "reason": "Checkpoint, custom node, training derivatives and dependency rights unverified for exact ARP variant",
+      "reason": "Weights and upstream code Apache-2.0, vendored node GPL-3.0; files, hashes and dependencies recorded 2026-12-23; clearance decision pending",
       "evidence": [
         "https://github.com/OpenImagingLab/FlashVSR"
       ]
@@ -467,7 +467,7 @@
       "field": "method",
       "value": "seedvr2",
       "status": "incomplete",
-      "reason": "Checkpoint and modified quantized model rights unverified for exact ARP variant",
+      "reason": "Original and repackaged weights, upstream code and node Apache-2.0; files, hashes and dependencies recorded 2026-12-23; clearance decision pending",
       "evidence": [
         "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler"
       ]
