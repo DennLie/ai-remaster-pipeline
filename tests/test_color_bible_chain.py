@@ -201,6 +201,19 @@ class ColouringTests(Film):
         self.assertIn("Reuse colorized segment 2/3", log)
         self.assertIn("Reuse colorized video", self.render()[0])
 
+    def test_several_shots_at_a_time_give_the_same_film(self) -> None:
+        self.write_manifest(color_reference=[self.tint(shot, colour) for shot, colour in enumerate([(190, 60, 60), (60, 150, 60), (60, 60, 190)])])
+        _, one_by_one = self.render("--workers", "1")
+        _, together = self.render("--workers", "3", "--force")
+        np.testing.assert_array_equal(one_by_one, together)
+
+    def test_a_shot_that_fails_among_several_is_the_one_that_is_reported(self) -> None:
+        self.write_manifest(color_reference=[self.tint(shot, (190, 60, 60)) for shot in range(3)])
+        (self.dir / "colour1.png").write_bytes(b"no picture")
+        with self.assertRaisesRegex(RuntimeError, "Shot 2: its colour still cannot be read"):
+            self.render("--workers", "3")
+        self.assertFalse((self.dir / "out.mkv").exists())
+
     def test_merging_two_shots_leaves_the_clips_of_the_others_alone(self) -> None:
         self.render()
         self.assertEqual(self.segments(), ["segment_000000_000006.mkv", "segment_000006_000012.mkv", "segment_000012_000018.mkv"])

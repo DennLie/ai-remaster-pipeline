@@ -7,7 +7,9 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -1433,10 +1435,10 @@ def run_osi_masked_lab_colorization(
     total_frames: int | None = None,
 ) -> int:
     try:
-        from scripts.osi_masked_lab import guided_radius_for, stream_shot_colors
+        from scripts.osi_masked_lab import WINDOW_BYTES, guided_radius_for, stream_shot_colors
         from scripts.rle_masks import load_shot_masks_npz
     except ImportError:
-        from osi_masked_lab import guided_radius_for, stream_shot_colors
+        from osi_masked_lab import WINDOW_BYTES, guided_radius_for, stream_shot_colors
         from rle_masks import load_shot_masks_npz
     import cv2
     import numpy as np
@@ -1567,10 +1569,12 @@ def run_osi_masked_lab_colorization(
             if tok.isdigit():
                 only_shots.add(int(tok))
 
-    chunks: list[Path] = []
     outdated: list[int] = []
-    for index, row in enumerate(rows):
-        item = plan[index]
+    workers = max(1, min(int(getattr(args, "workers", 1) or 1), len(rows)))
+    failed, preparing = threading.Event(), threading.Lock()
+
+    def colour_shot(index: int) -> Path:
+        row, item = rows[index], plan[index]
         start_frame = item["start"]
         end_frame = item["end"]
         frame_count = max(1, end_frame - start_frame)
@@ -1602,17 +1606,17 @@ def run_osi_masked_lab_colorization(
             if not current:
                 outdated.append(number + 1)
             print(f"Reuse untouched segment {index + 1}/{len(rows)}: {chunk}", flush=True)
-            chunks.append(chunk)
-            continue
+            return chunk
         if current and not args.force and not chosen:
             print(f"Reuse colorized segment {index + 1}/{len(rows)}: {chunk}", flush=True)
-            chunks.append(chunk)
-            continue
+            return chunk
 
         # Gather approved reference keyframe(s)
         keyframes_color: dict[int, np.ndarray] = {}
         for r_idx, ref in enumerate(references):
-            bgr = cv2.imread(str(prepare_processing_reference(ref["path"], width, height)), cv2.IMREAD_COLOR)
+            with preparing:     # several shots may use the same still
+                prepared = prepare_processing_reference(ref["path"], width, height)
+            bgr = cv2.imread(str(prepared), cv2.IMREAD_COLOR)
             if bgr is None:
                 raise RuntimeError(f"Shot {number + 1}: its colour still cannot be read: {ref['path']}")
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -1666,9 +1670,11 @@ def run_osi_masked_lab_colorization(
             flush=True,
         )
 
-        def read_frames(first: int, last: int, shot_start: int = start_frame) -> list[Any]:
+        def read_frames(first: int, last: int) -> list[Any]:
+            if failed.is_set():
+                raise RuntimeError(f"Shot {number + 1} was stopped because another shot failed.")
             return extract_shot_grayscale_frames(
-                processing_video, shot_start + first, last - first, width, height, ffmpeg_exe=ffmpeg
+                processing_video, start_frame + first, last - first, width, height, ffmpeg_exe=ffmpeg
             )
 
         output_frames = stream_shot_colors(
@@ -1681,11 +1687,23 @@ def run_osi_masked_lab_colorization(
             eps=getattr(args, "guided_eps", 1e-3),
             flow_scale=float(getattr(args, "flow_scale", 0.5) or 0.5),
             anchor_strength=float(getattr(args, "anchor_strength", 0.75) or 0.75),
+            window_bytes=WINDOW_BYTES // workers,
         )
 
         write_frames_to_video(ffmpeg, output_frames, chunk, fps, width, height)
         write_signature(chunk, chunk_sig)
-        chunks.append(chunk)
+        return chunk
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        running = [pool.submit(colour_shot, index) for index in range(len(rows))]
+        try:
+            for finished in as_completed(running):
+                finished.result()
+        except BaseException:
+            failed.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+    chunks = [shot.result() for shot in running]
 
     # 4. Combine / stitch chunks
     assemble_film(ffmpeg, processing_video, chunks, plan, transitions, output, fps, total_frames, width, height, safe_stem(source_video.name))
@@ -1693,7 +1711,7 @@ def run_osi_masked_lab_colorization(
         # Unsigned, so that the next full run renders them.
         signature_path(output).unlink(missing_ok=True)
         print(
-            f"Shots {', '.join(map(str, outdated))} changed since they were coloured, but were not part of this run. "
+            f"Shots {', '.join(map(str, sorted(outdated)))} changed since they were coloured, but were not part of this run. "
             "The film still shows them as they were; start the colouring again to update them.",
             flush=True,
         )
@@ -1797,7 +1815,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--guided-eps", type=float, default=1e-3, help="Guided filter regularization epsilon for OSI Masked LAB colorization.")
     parser.add_argument("--flow-scale", type=float, default=0.5, help="Optical flow computation downscale factor (0.25-1.0) for OSI Masked LAB.")
     parser.add_argument("--anchor-strength", type=float, default=0.75, help="Blend factor (0.0-1.0) for Color Bible median chroma shift inside masks.")
-    parser.add_argument("--workers", type=int, default=1, help="Parallel worker hint for multi-shot colorization.")
+    parser.add_argument("--workers", type=int, default=1, help="Shots that OSI Masked LAB colours at the same time.")
     parser.add_argument("--only-shots", default="", help="Comma-separated zero-based shot indices to re-render while reusing cached segments for other shots.")
     parser.add_argument("--run-qc", action="store_true", help="Run automated Color Consistency QC after OSI Masked LAB rendering.")
     parser.add_argument("--compliance-output-dir", default="output", help="Directory where compliance_report.json is recorded.")

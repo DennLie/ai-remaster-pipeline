@@ -389,7 +389,7 @@ class ShotFlow:
 
 
 # Frames, flows and paths held at a time. A shot longer than this is worked through in windows.
-_WINDOW_BYTES = 1 << 30
+WINDOW_BYTES = 1 << 30
 
 
 def _interval_chroma(
@@ -489,7 +489,7 @@ def stream_shot_colors(
     flow_preset: int = cv2.DISOPTICAL_FLOW_PRESET_FAST,
     flow_scale: float = 1.0,
     anchor_strength: float = 1.0,
-    window_bytes: int = _WINDOW_BYTES,
+    window_bytes: int = WINDOW_BYTES,
 ) -> Iterator[np.ndarray]:
     """Colorize a shot of any length frame by frame, in bounded memory.
 
