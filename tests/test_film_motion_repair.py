@@ -169,6 +169,17 @@ class ScratchTests(unittest.TestCase):
                 if not speed:
                     self.assertGreater(np.mean([item.uncertain[:, 200:202].mean() / 255 for item in found]), 0.9)
 
+    def test_the_edge_of_a_rope_that_the_camera_follows_is_no_scratch(self):
+        rope = np.random.default_rng(5).normal(150, 30, (H + 60, 24))
+        rope = cv2.GaussianBlur(rope, (0, 0), 2) * 1.0
+        frames = []
+        for t, f in enumerate(scene(20, 23, speed=4)):
+            f = f.copy()
+            f[:, 150:174] = np.clip(rope[t:t + H], 0, 255)      # it hangs before the scene and swings a little
+            f[:, 149:151] = 245                                 # and shines along its edge
+            frames.append(f)
+        self.assertFalse(any(item.scratch.any() for item in find(frames)))
+
 
 class ShotTests(unittest.TestCase):
     def test_pans_fades_and_flashes_are_not_cuts(self):

@@ -43,19 +43,29 @@ def say(text: str) -> None:
 def find(app: Any) -> None:
     import cv2
     import generate_references as shots
+    from motion_clean import side_by_side
+    from scene_condition import Survey
 
     film = resolve(pipeline_source_text(app.settings))
     capture = cv2.VideoCapture(str(film))
     fps = float(capture.get(cv2.CAP_PROP_FPS) or 24.0)
     expected = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    samples = []
-    while True:
-        ok, picture = capture.read()
-        if not ok:
-            break
-        samples.append(shots.analyze_frame(picture, len(samples), fps))
-        if len(samples) % 100 == 0:
-            say(f"Finding scenes: {min(99, int(100 * len(samples) / max(1, expected)))}%")
+    survey = Survey()
+
+    def pictures():
+        count = 0
+        while True:
+            ok, picture = capture.read()
+            if not ok:
+                return
+            survey.see(cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY))
+            yield picture, count, fps
+            count += 1
+            if count % 100 == 0:
+                say(f"Finding scenes: {min(99, int(100 * count / max(1, expected)))}%")
+
+    samples = list(side_by_side(shots.analyze_frame, pictures()))
+    looks = survey.close()
     width, height = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     capture.release()
     if not samples:
@@ -63,7 +73,7 @@ def find(app: Any) -> None:
     # A long shot is one scene here. Only the coloured stills need further anchors inside it.
     options = shots.build_parser().parse_args(["--source-video", str(film), "--anchor-threshold", "0"])
     found = shots.detect_shots(samples, shots.VideoInfo(width, height, fps, len(samples), len(samples) / fps), options)
-    lost = scene_settings.store_found(app.settings, len(samples), fps, [shot.start_frame for shot in found])
+    lost = scene_settings.store_found(app.settings, len(samples), fps, [shot.start_frame for shot in found], looks)
     say(f"Found {len(found)} scenes.")
     if lost:
         say(f"{lost} scene(s) with settings of their own begin or end elsewhere now; they follow the film again.")

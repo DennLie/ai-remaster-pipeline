@@ -17,10 +17,13 @@ test('work without a stage of its own shows how far it is',()=>{
   const next=step({running:true,running_stage:'The search for scenes',running_progress:{percent:40,label:'Finding scenes'},phase_progress:{stages:[]}});
   assert.equal(next.percent,40);assert.equal(next.detail,'Finding scenes');
 });
-test('the first unfinished stage is next, repairs open their page',()=>{
+test('the first unfinished stage is next, a repair runs as it is set up',()=>{
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('references',12,'1 of 8'),stage('colour',0)]}}).act,"runFilms('prepare',true)");
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('recomp',0)]}}).act,"runFilms('finish',true)");
-  assert.equal(step({phase_progress:{stages:[stage('dust',0),stage('shots',0)]}}).act,"selectTab('dust')");
+  const repair={phase_progress:{stages:[stage('dust',0),stage('shots',0)]}};
+  assert.equal(step(repair).act,"runFilms('prepare',true)");assert.equal(step(repair).skipAct,"selectTab('dust')");
+  assert.equal(step({...repair,settings:{global:film.settings.global}}).act,"runFilms('finish',true)");
+  assert.equal(step({...repair,settings:{...film.settings,dust:{method:'off'}}}).act,"selectTab('dust')");
   assert.match(step({phase_progress:{stages:[stage('shots',0,'Changed since the last run')]}}).text,/again, because/);
 });
 test('the Color Bible comes before colouring until nothing is open',()=>{

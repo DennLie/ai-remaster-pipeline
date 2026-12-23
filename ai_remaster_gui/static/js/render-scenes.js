@@ -3,7 +3,9 @@
 const SCENES_PER_PAGE = 24;
 const scenesChosen = new Set();
 const scenePictures = new Map();
-let scenePage = 0, sceneOnlyChanged = false, scenesFilm = '';
+let scenePage = 0, sceneFilter = '', scenesFilm = '';
+
+const SCENE_FINDINGS = { noise: 'Noise', flicker: 'Flicker', weave: 'Weave', dust: 'Dust', scratches: 'Scratches' };
 
 const sceneList = () => state.scenes || { starts: [], steps: [], settings: {}, changed: [], tried: {} };
 
@@ -21,12 +23,40 @@ function sceneTime(frame) {
 function sceneBusy() { return state.running || state.queue_running ? 'disabled' : ''; }
 
 function shownScenes() {
-  const { starts, changed } = sceneList();
-  return sceneOnlyChanged ? starts.filter(start => changed.includes(start)) : starts;
+  const { starts, changed, condition } = sceneList();
+  if (sceneFilter === 'changed') return starts.filter(start => changed.includes(start));
+  return sceneFilter ? starts.filter(start => condition?.levels[start]?.[sceneFilter]) : starts;
+}
+
+function sceneFindingsHtml(start) {
+  const levels = sceneList().condition?.levels[start] || {};
+  return Object.entries(SCENE_FINDINGS).filter(([name]) => levels[name])
+    .map(([name, title]) => `<span${levels[name] > 1 ? ' class="strong"' : ''}>${title}${levels[name] > 1 ? ' (strong)' : ''}</span>`).join('');
+}
+
+/* What ARP measured, and what it would do about it. */
+function sceneAdviceHtml() {
+  const { condition, starts } = sceneList();
+  if (!condition) return '<p class="field-help">Find the scenes again, and ARP also judges their condition.</p>';
+  const counts = Object.entries(SCENE_FINDINGS).filter(([name]) => condition.counts[name]);
+  if (!counts.length) return '<div class="scene-advice"><h2>What the film needs</h2><p>ARP found nothing that has to be repaired.</p></div>';
+  const how = { own: 'only in', strong: 'more strongly in', skip: 'not in' };
+  return `
+    <div class="scene-advice">
+      <h2>What the film needs</h2>
+      <dl>
+        <dt>Found</dt><dd>${counts.map(([name, title]) => `<span><span>${title}</span> <span>in ${condition.counts[name]} of ${starts.length} scenes</span></span>`).join('')}</dd>
+        ${condition.film.length ? `<dt>For the whole film</dt><dd>${condition.film.map(title => `<span>${esc(title)}</span>`).join('')}</dd>` : ''}
+        ${condition.scenes.length ? `<dt>For single scenes</dt><dd>${condition.scenes.map(({ title, count, mode }) => `<span><span>${esc(title)}</span> <span>${how[mode]} ${count} ${count === 1 ? 'scene' : 'scenes'}</span></span>`).join('')}</dd>` : ''}
+      </dl>
+      ${condition.open
+    ? `<button type="button" class="primary" onclick="changeScenes('suggest')" ${sceneBusy()}>Set it up like this</button><p class="field-help">What you have chosen for a scene yourself stays.</p>`
+    : '<p>This is how it is set up.</p>'}
+    </div>`;
 }
 
 function sceneCardHtml(start) {
-  const { starts, steps, settings, changed } = sceneList();
+  const { starts, steps, settings, changed, condition } = sceneList();
   const different = steps.filter(step => settings[start]?.[step.key]).map(step => step.title);
   const picture = scenePictures.get(`${start}-${sceneEnd(start)}`);
   const number = starts.indexOf(start) + 1;
@@ -34,6 +64,7 @@ function sceneCardHtml(start) {
     <button type="button" class="scene-card" data-scene="${start}" aria-pressed="${scenesChosen.has(start)}" aria-label="Scene ${number}" onclick="chooseScene(${start})">
       <span class="scene-picture">${picture ? `<img src="${media(picture)}" alt="" loading="lazy">` : ''}</span>
       <span class="scene-name"><strong>${number}</strong> <span>${sceneTime(start)}</span></span>
+      ${condition?.levels[start] ? `<span class="scene-findings">${sceneFindingsHtml(start)}</span>` : ''}
       ${changed.includes(start) ? `<span class="scene-mark">${different.map(title => `<span>${esc(title)}</span>`).join(', ')}</span>` : ''}
     </button>`;
 }
@@ -41,7 +72,8 @@ function sceneCardHtml(start) {
 function sceneGridHtml() {
   const shown = shownScenes(), last = Math.max(0, Math.ceil(shown.length / SCENES_PER_PAGE) - 1);
   scenePage = Math.min(scenePage, last);
-  const first = scenePage * SCENES_PER_PAGE;
+  const first = scenePage * SCENES_PER_PAGE, { starts, changed, condition } = sceneList();
+  const option = (value, text, count) => `<option value="${value}" ${sceneFilter === value ? 'selected' : ''}>${text} (${count})</option>`;
   return `
     <div class="shot-pager">
       ${last ? `
@@ -49,7 +81,11 @@ function sceneGridHtml() {
         <span>${first + 1} to ${Math.min(shown.length, first + SCENES_PER_PAGE)} of ${shown.length}</span>
         <button type="button" onclick="showScenePage(${scenePage + 1})" ${scenePage < last ? '' : 'disabled'}>Next</button>
         <label>Go to scene <input type="number" min="1" max="${sceneList().starts.length}" onchange="goToScene(Number(this.value))"></label>` : ''}
-      <label><input type="checkbox" ${sceneOnlyChanged ? 'checked' : ''} onchange="sceneOnlyChanged=this.checked;showScenePage(0)">Only scenes that are set differently (${sceneList().changed.length})</label>
+      <label>Show <select onchange="sceneFilter=this.value;showScenePage(0)">
+        ${option('', 'All scenes', starts.length)}${option('changed', 'Set differently', changed.length)}
+        ${Object.entries(SCENE_FINDINGS).filter(([name]) => condition?.counts[name]).map(([name, title]) => option(name, title, condition.counts[name])).join('')}
+      </select></label>
+      ${sceneFilter && shown.length ? '<button type="button" onclick="chooseShownScenes()">Select all of them</button>' : ''}
     </div>
     <div class="scene-grid">${shown.slice(first, first + SCENES_PER_PAGE).map(sceneCardHtml).join('') || '<p>None.</p>'}</div>`;
 }
@@ -114,6 +150,7 @@ function scenePanelHtml() {
       ${chosen.length === 1 ? `<span>${sceneTime(start)} to ${sceneTime(sceneEnd(start))}</span>` : ''}
       <button type="button" onclick="chooseScene(null)">Select none</button>
     </div>
+    ${chosen.length === 1 && sceneFindingsHtml(start) ? `<p class="scene-findings">${sceneFindingsHtml(start)}</p>` : ''}
     ${chosen.length === 1 ? sceneVideosHtml(start) : ''}
     <ul class="scene-steps">${steps.map(sceneStepHtml).join('')}</ul>
     <div class="actions">
@@ -133,7 +170,7 @@ function scenePanelHtml() {
 
 function drawScenes() {
   const { source, starts, changed } = sceneList();
-  if (scenesFilm !== source) { scenesFilm = source; scenesChosen.clear(); scenePage = 0; }
+  if (scenesFilm !== source) { scenesFilm = source; scenesChosen.clear(); scenePage = 0; sceneFilter = ''; }
   for (const start of scenesChosen) if (!starts.includes(start)) scenesChosen.delete(start);
   const find = first => `<button type="button" ${first ? 'class="primary"' : ''} onclick="findScenes()" ${sceneBusy() || (source ? '' : 'disabled')}>${first ? 'Find scenes' : 'Find scenes again'}</button>`;
   document.getElementById('app').innerHTML = `
@@ -145,8 +182,9 @@ function drawScenes() {
           <button type="button" class="${changed.length ? 'primary' : ''}" onclick="runStage('scenes')" ${sceneBusy() || (changed.length ? '' : 'disabled')}>Put changed scenes into the film (${changed.length})</button>
           ${find(false)}
         </div>
+        ${sceneAdviceHtml()}
         <div class="scene-columns"><div id="sceneGrid">${sceneGridHtml()}</div><aside id="scenePanel" class="scene-panel">${scenePanelHtml()}</aside></div>`
-    : `<div class="actions">${find(true)}</div><p class="field-help">${source ? 'ARP looks through the film once for its cuts. A long film takes some minutes.' : 'Choose a film on the Overview tab first.'}</p>`}
+    : `<div class="actions">${find(true)}</div><p class="field-help">${source ? 'ARP looks through the film once: where its cuts are, and how much every scene is damaged. A long film takes a while.' : 'Choose a film on the Overview tab first.'}</p>`}
     </section>`;
   loadScenePictures();
 }
@@ -177,7 +215,7 @@ function showScenePage(page) { scenePage = Math.max(0, page); redrawScenes(); }
 function goToScene(number) {
   const start = sceneList().starts[number - 1];
   if (start === undefined) return;
-  sceneOnlyChanged = false;
+  sceneFilter = '';
   scenesChosen.clear();
   scenesChosen.add(start);
   showScenePage(Math.floor((number - 1) / SCENES_PER_PAGE));
@@ -188,6 +226,11 @@ function chooseScene(start) {
   else if (!scenesChosen.delete(start)) scenesChosen.add(start);
   document.querySelectorAll('[data-scene]').forEach(card => card.setAttribute('aria-pressed', scenesChosen.has(Number(card.dataset.scene))));
   document.getElementById('scenePanel').innerHTML = scenePanelHtml();
+}
+
+function chooseShownScenes() {
+  shownScenes().forEach(start => scenesChosen.add(start));
+  redrawScenes();
 }
 
 async function changeScenes(action, data = {}) {
@@ -222,10 +265,12 @@ function saveSceneStep(key) {
   return changeScenes('choose', { starts: [...scenesChosen], step: key, mode: 'own', values: own });
 }
 
-function findScenes() {
+async function findScenes() {
   const { changed } = sceneList();
   if (changed.length && !confirm('Scenes that you split or joined will begin and end as ARP finds them, and lose their settings. Go on?')) return;
-  return changeScenes('find');
+  const button = document.querySelector('[onclick="findScenes()"]');
+  if (button) button.disabled = true;     // the start itself takes some seconds
+  if (!await changeScenes('find') && button) button.disabled = false;
 }
 
 function splitScene(start) {

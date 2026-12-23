@@ -40,6 +40,8 @@ kept: the light of a scene is sought as a calm curve on the light itself, on whi
 
 - Very fast movement: where no neighbour shows the same spot, noise is only smoothed inside the picture.
 - The end of a fade that also flickers can be off by a few percent on its last pictures.
+- An explosion or a flash is recognised by being much stronger than the usual flicker and is mostly left alone. In a film
+  full of such effects, 1.7 % of the pictures were still changed by more than 3 % in brightness, at most by 15 %.
 - Measured on added damage. A real, badly worn film has more kinds of it at once.
 
 Code: `scripts/motion_clean.py`; the same idea in small is checked by `tests/test_motion_clean.py`.

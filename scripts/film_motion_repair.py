@@ -379,10 +379,11 @@ def _evidence(line: tuple[float, float, int], work: np.ndarray, recent: deque) -
         if len(recent) < lag:
             continue
         old, lines = recent[-lag]
-        moved = min((abs(other[0] * w - x) for other in lines if other[2] == line[2]), default=None)
-        if moved is None or moved > 6:
+        shift = min((x - other[0] * w for other in lines if other[2] == line[2]), key=abs, default=None)
+        if shift is None or abs(shift) > 6:
             continue
-        scene = []
+        moved = abs(shift)
+        scene, belongs = [], False
         for left in (int(x) - 70, int(x) + 7):
             strip = slice(max(0, left), min(w, left + 64))
             if strip.stop - strip.start < 32:
@@ -391,10 +392,29 @@ def _evidence(line: tuple[float, float, int], work: np.ndarray, recent: deque) -
             (dx, _), response = cv2.phaseCorrelate(before, after, cv2.createHanningWindow(before.shape[::-1], cv2.CV_32F))
             if response > 0.1:
                 scene.append(abs(dx))
+                belongs |= abs(dx - shift) > 1 and _goes_with(old, work, x, 1 if left > x else -1, shift, dx)
         if len(scene) < 2:
             continue
-        answer = bool(answer) or (min(scene) > 1.5 and moved < 0.5 * min(scene)) or (max(scene) < 0.4 and moved > 1.0)
+        lies_on_it = (min(scene) > 1.5 and moved < 0.5 * min(scene)) or (max(scene) < 0.4 and moved > 1.0)
+        answer = bool(answer) or (lies_on_it and not belongs)
     return answer
+
+
+def _goes_with(old: np.ndarray, work: np.ndarray, x: float, side: int, line: float, scene: float) -> bool:
+    """Is the picture right beside the line carried along with the line? Then it is the edge of a rope or a post."""
+    h, w = work.shape
+    edges = round(x + 5 * side), round(x + 21 * side)
+    left, right, slack = min(edges), max(edges), 6
+    if left < 0 or right > w:
+        return False
+    strip = work[slack:h - slack, left:right]
+
+    def misfit(shift: float) -> float:
+        first, last = max(0, round(left - shift) - 1), min(w, round(right - shift) + 1)
+        if last - first < right - left:
+            return np.inf
+        return float(np.sqrt(cv2.matchTemplate(old[:, first:last], strip, cv2.TM_SQDIFF).min() / strip.size))
+    return misfit(line) + 1 < 0.4 * misfit(scene)
 
 
 def _ridge(gray: np.ndarray, flank: int = 5) -> np.ndarray:

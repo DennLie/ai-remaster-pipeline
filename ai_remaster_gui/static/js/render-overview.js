@@ -42,6 +42,7 @@ function drawGlobal() {
       <div class="overview-workflow-layout workflow-tiles">
       <div class="workflow-paired-head">
         <div><h2>Processing stages</h2><p>Choose what this film needs. ARP works from top to bottom.</p>
+          ${source ? `<button type="button" onclick="selectTab('scenes')">Let ARP judge the film…</button>` : ''}
           <label class="show-advanced-switch"><input type="checkbox" ${advancedShown() ? 'checked' : ''} onchange="showAdvanced(this.checked)">Show advanced settings</label></div>
         <section class="overview-run-panel" aria-labelledby="overviewRunTitle">
           <h2 id="overviewRunTitle">Whole remaster</h2>

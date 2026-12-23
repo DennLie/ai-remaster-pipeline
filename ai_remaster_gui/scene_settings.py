@@ -10,24 +10,30 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import sys
 import threading
 from bisect import bisect_right
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from . import stage_plan
-from .config import ROOT
+from .config import ROOT, SCRIPTS
 from .manifests import replace_file
 from .media import pipeline_source_text
 from .models import STAGES
 from .naming import aid
 from .paths import rel, resolve, resolve_video_source
 
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+from scene_condition import Look, as_rows, from_rows  # noqa: E402
+
 KEY = "scenes"
 VERSION = 1
 OWN, SKIP = "own", "skip"
+SUGGESTED = "suggested"  # marks a choice that ARP made and may change again
 FOLDER = ROOT / "manifests" / "scenes"
 RESULTS = ROOT / "intermediate" / "scenes"
 WORK = ROOT / ".cache" / "scenes"
@@ -83,6 +89,8 @@ class SceneList:
     # {first frame of the scene: {step: {"mode": OWN or SKIP, "values": {...}}}}
     settings: dict[int, dict[str, dict[str, Any]]] = field(default_factory=dict)
     size: int = -1  # of the film's file
+    looks: list[Look] = field(default_factory=list)  # what was measured on the film
+    levels: dict[int, dict[str, int]] | None = field(default=None, repr=False)  # judged from the looks when first asked for
 
     def end(self, start: int) -> int:
         index = bisect_right(self.starts, start)
@@ -130,6 +138,7 @@ def _read(path: Path) -> SceneList | None:
         scenes = SceneList(
             source=str(content["source"]), frames=int(content["frames"]), fps=float(content["fps"]), starts=[int(start) for start in content["starts"]],
             settings={int(start): steps for start, steps in content.get("settings", {}).items()}, size=int(content.get("size", -1)),
+            looks=list(from_rows(content.get("looks", []))),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -143,7 +152,8 @@ def _store(settings: Settings, scenes: SceneList) -> None:
     replace_file(path, json.dumps({
         "version": VERSION, "source": scenes.source, "size": scenes.size, "frames": scenes.frames, "fps": scenes.fps, "starts": scenes.starts,
         "settings": {str(start): scenes.settings[start] for start in sorted(scenes.settings) if scenes.settings[start]},
-    }, indent=1) + "\n")
+        "looks": as_rows(scenes.looks),
+    }, separators=(",", ":")) + "\n")
     _loaded.pop(str(path), None)
 
 
@@ -152,15 +162,15 @@ def _edited(settings: Settings) -> SceneList:
     scenes = load(settings)
     if scenes is None:
         raise ValueError("Find the scenes of the film first.")
-    return copy.deepcopy(scenes)
+    return replace(scenes, starts=list(scenes.starts), settings=copy.deepcopy(scenes.settings), levels=None)
 
 
-def store_found(settings: Settings, frames: int, fps: float, starts: list[int]) -> int:
+def store_found(settings: Settings, frames: int, fps: float, starts: list[int], looks: list[Look] | None = None) -> int:
     """Save newly found scenes. A scene that begins and ends where it did keeps its settings; returns how many could not."""
     with _lock:
         old = load(settings)
         source = pipeline_source_text(settings)
-        found = SceneList(source, frames, fps, sorted({0, *(start for start in starts if 0 < start < frames)}), size=_size(resolve_video_source(source)))
+        found = SceneList(source, frames, fps, sorted({0, *(start for start in starts if 0 < start < frames)}), size=_size(resolve_video_source(source)), looks=looks or [])
         lost = 0
         for start, steps in (old.settings if old else {}).items():
             if old and start in found.starts and old.end(start) == found.end(start):
@@ -214,6 +224,20 @@ def choose(settings: Settings, starts: list[int], step: str, mode: str, values: 
                 steps[step] = {"mode": SKIP}
             else:
                 steps.pop(step, None)
+        _store(settings, scenes)
+
+
+def store_suggested(settings: Settings, changes: dict[int, dict[str, dict[str, Any] | None]]) -> None:
+    """Take over what ARP suggests for single scenes; None lets a step follow the film again."""
+    with _lock:
+        scenes = _edited(settings)
+        for start, steps in changes.items():
+            chosen = scenes.settings.setdefault(start, {})
+            for step, choice in steps.items():
+                if choice is None:
+                    chosen.pop(step, None)
+                else:
+                    chosen[step] = {**choice, SUGGESTED: True}
         _store(settings, scenes)
 
 

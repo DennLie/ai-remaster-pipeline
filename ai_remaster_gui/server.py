@@ -2064,7 +2064,7 @@ class PipelineApp:
             return self.processing_input('detail')
         return self.dust_output() if is_true(self.settings.get('global', {}), 'dust') else self.stabilized_source_for_downstream()
 
-    def run_dust(self, values, kind, source_expected=None, project_expected=None):
+    def run_dust(self, values, kind, source_expected=None, project_expected=None, *, queued: bool = False):
         raw_values = dict(values or {})
         if source_expected is not None and source_expected != dust_stage.analysis_source(self, raw_values) or project_expected is not None and project_expected != str(self.project_path or ''):
             raise ValueError('Dust project/input changed; reload before starting work.')
@@ -2072,7 +2072,7 @@ class PipelineApp:
             raise ValueError('Choose mask analysis or repair.')
         if kind == 'repair' and not is_true(self.settings.get('global', {}), 'dust'):
             return False, 'Enable Dust & Scratches on Overview first.'
-        if self.quitting or getattr(self, 'queue_running', False):
+        if self.quitting or getattr(self, 'queue_running', False) and not queued:
             return False, 'Stop the pipeline before comparing candidates.'
         guard = is_true(self.settings.get('global', {}), 'commercial_model_guard')
         ignore_edits = str(raw_values.get('ignore_edits', '')).strip().lower() == 'true'
@@ -2178,9 +2178,9 @@ class PipelineApp:
             cmd.append('--guard')
         return cmd
 
-    def adopt_dust(self, values, source_expected=None, project_expected=None, report_expected=None):
+    def adopt_dust(self, values, source_expected=None, project_expected=None, report_expected=None, *, queued: bool = False):
         with self.lock:
-            if self.quitting or getattr(self, 'queue_running', False) or self.process and self.process.poll() is None:
+            if self.quitting or getattr(self, 'queue_running', False) and not queued or self.process and self.process.poll() is None:
                 raise ValueError('Stop processing before adoption.')
             guard = is_true(self.settings.get('global', {}), 'commercial_model_guard')
             raw_values = dict(values or {})
@@ -2214,6 +2214,23 @@ class PipelineApp:
                 dust_cfg.pop('timeline_id', None)
             self.update_settings('dust', {**{key: str(value) for key, value in opts.items()}, 'adopted_report': dust_stage.digest(report_path)})
         return {}
+
+    def make_dust_repair(self) -> str:
+        """Inside a queue: find dust, repair it as the step is set up, and use the result."""
+        problem = stage_issue(self.settings, "dust") or disk_space.shortage(disk_space.TO_START)
+        if problem:
+            return problem
+        try:
+            for kind in ("mask", "repair"):
+                ok, message = self.run_dust(self.settings.get("dust", {}), kind, queued=True)
+                if not ok:
+                    return self.queue_stop or message
+                if not self.wait_until_idle():
+                    return self.queue_stop or "Dust & Scratches failed; the log says why."
+            self.adopt_dust(self.settings.get("dust", {}), queued=True)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return str(exc)
+        return ""
 
     def validate_dust_adoption(self):
         source = self.stabilized_source_for_downstream()
@@ -3903,8 +3920,8 @@ class PipelineApp:
         Run Whole Remaster skips such a stage. Regenerate and Dry run always run when
         ``respect_run_flags`` is True; upstream readiness probes pass ``respect_run_flags=False``."""
         values = self.settings.get(stage_key, {})
-        if stage_plan.pipeline_configured(self.settings) and stage_key=='dust':
-            return comparison_output_ready(self,'dust')
+        if stage_key == 'dust':     # its command names a new file for stopping it each time, so a stamp never fits
+            return comparison_output_ready(self, 'dust')
         if respect_run_flags and (is_true(values, "force") or is_true(values, "dry_run")):
             return False
         if stage_key in {"audio", "upscale"} and not stage_plan.pipeline_configured(self.settings):
@@ -5587,6 +5604,8 @@ class PipelineApp:
                 self.log.append(f"{stage.title} is up to date (same inputs and settings as its last finished run); skipping it.")
             self.hydrate_stage_inputs(stage.key)
             return ""
+        if stage.key == "dust":
+            return self.make_dust_repair()
         ok, message = self.run_stage(stage.key)
         if not ok:
             return self.queue_stop or message

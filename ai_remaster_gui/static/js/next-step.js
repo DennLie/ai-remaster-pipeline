@@ -53,13 +53,13 @@ function nextStep(now) {
       button: 'Prepare the film', act: "runFilms('prepare',true)", skip: 'Run only this step', skipAct: `runStage('${next.key}')`,
     };
   }
-  return {
-    text: `${task || next.stage}${redo ? ' again, because its settings or inputs changed' : ''}`,
-    detail: next.percent ? next.label : '',
-    // Repairs and comparisons are chosen on their own page.
-    ...(task ? finish : { button: `Open ${next.stage}`, act: `selectTab('${next.key}')` }),
-    skip: task ? 'Run only this step' : 'Run everything', skipAct: task ? `runStage('${next.key}')` : 'runAll()',
-  };
+  const said = { text: `${task || next.stage}${redo ? ' again, because its settings or inputs changed' : ''}`, detail: next.percent ? next.label : '' };
+  if (task) return { ...said, ...finish, skip: 'Run only this step', skipAct: `runStage('${next.key}')` };
+  // A repair can run as it is set up. Its methods are compared on its own page, and one without a method is chosen there first.
+  const open = { button: `Open ${next.stage}`, act: `selectTab('${next.key}')` };
+  if (now.settings?.[next.key]?.method === 'off') return { ...said, ...open };
+  const run = coloured ? { button: 'Prepare the film', act: "runFilms('prepare',true)" } : finish;
+  return { ...said, ...run, skip: open.button, skipAct: open.act };
 }
 
 function drawNextStep() {

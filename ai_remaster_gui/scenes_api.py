@@ -7,7 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from . import scene_settings
+from . import scene_advice, scene_settings
 from .config import ROOT
 from .media import extract_video_frame_at_frame, pipeline_source_text
 from .models import STAGES
@@ -44,7 +44,7 @@ def state(app: Any) -> dict[str, Any]:
         if key != "detail" or key in film or scenes and any(key in chosen for chosen in scenes.settings.values())
     ]
     source = pipeline_source_text(settings)
-    answer: dict[str, Any] = {"source": source, "steps": steps, "starts": [], "frames": 0, "fps": 24.0, "settings": {}, "changed": [], "tried": {}, "film": ""}
+    answer: dict[str, Any] = {"source": source, "steps": steps, "starts": [], "frames": 0, "fps": 24.0, "settings": {}, "changed": [], "tried": {}, "film": "", "condition": None}
     if scenes is None:
         return answer
     changed = scene_settings.changed(settings)
@@ -52,7 +52,9 @@ def state(app: Any) -> dict[str, Any]:
     tried = {row["start"]: scene_settings.result_of(trial, row) for row in trial["scenes"]}
     film_ready = all(app.stage_is_current(key) for key in film) and resolve(trial["film"]).is_file()
     return {
-        **answer, "starts": scenes.starts, "frames": scenes.frames, "fps": scenes.fps, "settings": scenes.settings, "changed": changed,
+        **answer, "starts": scenes.starts, "frames": scenes.frames, "fps": scenes.fps, "changed": changed,
+        "settings": {start: {step: {key: value for key, value in choice.items() if key != scene_settings.SUGGESTED} for step, choice in steps.items()} for start, steps in scenes.settings.items()},
+        "condition": scene_advice.state(settings, scenes, TITLES),
         "tried": {start: rel(path) for start, path in tried.items() if path.is_file()},
         "film": trial["film"] if film and film_ready else "",
     }
@@ -110,9 +112,15 @@ def _changing(change: Callable[[scene_settings.Settings, dict[str, Any]], None])
     return act
 
 
+def _suggest(app: Any, _data: dict[str, Any]) -> None:
+    scene_advice.apply(app)
+    app.hydrate_stage_inputs()
+
+
 ACTIONS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "find": _find,
     "try": _try,
+    "suggest": _suggest,
     "choose": _changing(lambda settings, data: scene_settings.choose(
         settings, _starts(data), str(data.get("step", "")), str(data.get("mode", "")), data.get("values"))),
     "reset": _changing(lambda settings, data: scene_settings.reset(settings, _starts(data))),

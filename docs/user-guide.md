@@ -153,7 +153,7 @@ The line **Next** at the top of every page says what to do now, and its button d
 4. **Finish the film** makes the masks, carries the colours through the film, checks them, and puts picture, colour and sound together.
 5. **Show the result.**
 
-**Run only this step** does one stage at a time instead. On Overview you choose which stages a film needs: turn on Clean Up when the source needs archive restoration and Stabilize when it has gate weave or jitter. Both are off by default. Turn Colorize off if you only want to restore the film.
+**Run only this step** does one stage at a time instead. On Overview you choose which stages a film needs. **Let ARP judge the film…** leads to [Single Scenes](#single-scenes), where ARP looks for noise, flicker, weave, dust and scratches and sets up the repairs for you. Turn Colorize off if you only want to restore the film.
 
 A source is one video, or a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TIFF or WebP). Set **Image sequence FPS** before choosing the images, or change it afterwards. Image sequences are sorted by filename, converted to a 10-bit lossless FFV1 working master and given a preview automatically.
 
@@ -241,8 +241,10 @@ catalogue and source label, with exact stills and mask playback. They are
 analysis-only: switch back to Stage input for repair/adoption. Original masks
 are never silently mapped onto stabilised, cropped or resized stage images.
 
-Optional and off by default, after Stabilization. Calculate and inspect masks,
-request repair of the saved mask, then explicitly adopt the result. The default,
+Optional and off by default, after Stabilization. When you use **Next** or run
+everything, ARP finds the dust, repairs it and goes on with the result. To check the
+mask first, calculate and inspect it here, request the repair of the saved mask, then
+choose **Use for pipeline**. The default,
 **Recommended · Dust, blotches and scratches**, compares each frame with its
 motion-aligned neighbours in the same shot and follows running scratches over the
 shot. **Fill from neighbouring frames** then copies what those frames show at the
@@ -334,14 +336,17 @@ See [workflow, constraints and unfinished work](dust-and-scratches-workspace.md)
 
 ### Single Scenes
 
-The restoration steps treat the whole film alike. On this page you set single scenes differently, for example to repair one badly scratched scene more strongly, or to leave a clean one untouched.
+On this page ARP judges the condition of the film, and you set single scenes differently from the rest, for example to repair one badly scratched scene more strongly, or to leave a clean one untouched.
 
-1. **Find scenes** looks through the film once for its cuts.
-2. Click one or several scenes. For each restoration step choose **Like the film**, **Own settings** or **Leave out**. A step that is off for the film can be on for a single scene.
-3. **Try this scene** restores only that scene and shows it beside the film. **Play both together** compares them.
-4. **Put changed scenes into the film** does so for every scene that differs. When you use **Next** or run everything, this happens by itself after the restoration.
+1. **Find scenes** looks through the film once: where its cuts are, and how much noise, flicker, weave, dust and how many scratches every scene shows. Every four seconds of a scene ARP takes a closer look at some pictures.
+2. **What the film needs** sums this up and says what ARP would do. **Set it up like this** switches the steps on, for the whole film where many scenes need them, otherwise only in the scenes that do. It never switches off a step that you turned on, and what you chose for a scene yourself stays. You can change everything afterwards.
+3. Click one or several scenes. For each restoration step choose **Like the film**, **Own settings** or **Leave out**. A step that is off for the film can be on for a single scene.
+4. **Try this scene** restores only that scene and shows it beside the film. **Play both together** compares them.
+5. **Put changed scenes into the film** does so for every scene that differs. When you use **Next** or run everything, this happens by itself after the restoration.
 
 Every picture outside the changed scenes stays exactly as it was. The shot list, your prompts and your coloured stills are kept, and Colorization colours only the shots in which a picture has changed. Outpainting, Recomposition and Upscaling still work through the whole film again.
+
+**Show** above the pictures limits them to the scenes with one kind of damage, or to those that are set differently; **Select all of them** then sets them together. The judgement can be wrong: explosions can look like flicker, a shaky hand-held camera like weave, sparks or rain like dust, and a thin rope in front of a moving scene like a scratch. Look at a scene or two before a long run.
 
 If a scene does not begin or end where it should, open **This is not one scene** to split it or join it with the one before. **Find scenes again** keeps the settings of every scene that begins and ends where it did.
 

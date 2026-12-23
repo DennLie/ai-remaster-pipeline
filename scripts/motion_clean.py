@@ -25,7 +25,7 @@ from film_motion_repair import Frame, same_shot, thumbnail, windows
 from intermediate_video import canonical_profile, codec_args, container_args
 from stream_copy import count_video_packets, require_frames
 
-VERSION = 1
+VERSION = 2
 
 FLOW_HEIGHT = 480          # motion is estimated at most at this height
 TONES = 9                  # points of the noise curve between black and white
@@ -76,7 +76,7 @@ class Motion:
         return cv2.remap(plane, self.x + flow[..., 0], self.y + flow[..., 1], how, borderMode=cv2.BORDER_REPLICATE)
 
 
-def _side_by_side(work: Callable[..., Any], jobs: Iterable[tuple]) -> Iterator[Any]:
+def side_by_side(work: Callable[..., Any], jobs: Iterable[tuple]) -> Iterator[Any]:
     """The results in the order of the jobs. Only a few pictures are held at a time."""
     workers = max(1, min(8, (os.cpu_count() or 2) - 1))
     threads = cv2.getNumThreads()
@@ -179,7 +179,7 @@ def _smooth_rest(luma: np.ndarray, rest: np.ndarray, amount: float) -> np.ndarra
     return result + current
 
 
-def _others(near: dict[int, Frame], reach: int) -> list[int]:
+def others(near: dict[int, Frame], reach: int) -> list[int]:
     """Neighbours to compare with. A repeated picture shows the same noise once more and proves nothing."""
     chosen, step = [], -1
     while -step <= reach and step in near:
@@ -206,7 +206,7 @@ class Denoiser:
         if here.starts_shot:
             self.seen = self.age = 0
         self.age += 1
-        steps = _others(near, 1)
+        steps = others(near, 1)
         if steps and (self.seen < 8 or self.age % 6 == 0):
             other = near[steps[-1]]
             found = noise_curve(here.image.luma, self.motion.fetch(other.image.luma, self.motion.between(here, other), cv2.INTER_NEAREST))
@@ -231,7 +231,7 @@ class Denoiser:
         colour = [plane.copy() for plane in here.chroma]
         colour_weights = np.ones_like(colour[0]) if colour else None
         apart = np.empty_like(luma)
-        for step in _others(near, self.strength.reach):
+        for step in others(near, self.strength.reach):
             flow = self.motion.between(near[0], near[step])
             other = self.motion.fetch(near[step].image.luma, flow)
             cv2.subtract(luma, other, dst=apart)
@@ -262,21 +262,22 @@ class Denoiser:
 def denoise(pictures: Iterable[Picture], height: int, width: int, preset: str) -> Iterator[Picture]:
     worker = Denoiser(height, width, STRENGTHS[preset])
     # The noise is learnt in the order of the film; the work on each picture then runs side by side.
-    yield from _side_by_side(worker.clean, ((near, worker.learn(near)) for _, near in windows(load(pictures))))
+    yield from side_by_side(worker.clean, ((near, worker.learn(near)) for _, near in windows(load(pictures))))
 
 
 # ------------------------------------------------------------------------------ remove flicker
 
 GRID = 6, 8                # places of the picture whose brightness is followed on their own
 LIMIT = 0.35               # largest correction, as a logarithm: about 40 percent brighter or 30 percent darker
+UNSURE = 0.004             # what the measurement sees in a film without flicker, as a logarithm
 CALM = 1500.0              # for 3 percent of flicker: a change of light slower than about a second belongs to the scene
 
 
-def _change_of_light(before: Frame | None, here: Frame, motion: Motion) -> np.ndarray:
+def change_of_light(before: Frame | None, here: Frame, motion: Motion, flow: np.ndarray | None = None) -> np.ndarray:
     """How much brighter each place of the grid became from one picture to the next, as a logarithm."""
     if before is None:
         return np.zeros(GRID, np.float32)
-    there = motion.fetch(before.small.astype(np.float32), motion.between(here, before), cv2.INTER_LINEAR)
+    there = motion.fetch(before.small.astype(np.float32), motion.between(here, before) if flow is None else flow, cv2.INTER_LINEAR)
     now = here.small.astype(np.float32)
     usable = (now > 32) & (there > 32) & (now < 232) & (there < 232)
     if usable.mean() < 0.02:
@@ -331,7 +332,7 @@ def _solve(weight: np.ndarray, bend: np.ndarray, wanted: np.ndarray) -> np.ndarr
     return result
 
 
-def _slow_part(path: np.ndarray) -> np.ndarray:
+def slow_part(path: np.ndarray) -> np.ndarray:
     """The light without its quick changes.
 
     The curve is sought on the light itself and not on its logarithm: a fade is a straight line there and stays
@@ -363,6 +364,17 @@ def _steps(path: np.ndarray) -> list[int]:
     return found
 
 
+def _only_flicker(wanted: np.ndarray) -> np.ndarray:
+    """Leave out what is no flicker: an explosion or a flash stands out, while flicker goes on all the time."""
+    size = np.abs(wanted)
+    count, reach = len(wanted), 24
+    usual = np.stack([np.median(size[max(0, min(at - reach, count - 2 * reach)):max(at + reach, 2 * reach)], axis=0) for at in range(0, count, 4)])
+    usual = 1.4826 * np.repeat(usual, 4, axis=0)[:count] + 1e-6
+    lasting = np.clip(2 - size / (3 * usual), 0, 1)
+    certain = usual ** 2 / (usual ** 2 + UNSURE ** 2)
+    return wanted * lasting * certain
+
+
 def corrections(changes: list[np.ndarray], starts: list[int]) -> np.ndarray:
     """The factor for every picture and every place of the grid."""
     result = np.ones((len(changes), *GRID), np.float32)
@@ -370,7 +382,7 @@ def corrections(changes: list[np.ndarray], starts: list[int]) -> np.ndarray:
         path = np.cumsum(np.stack(changes[start:end]), axis=0, dtype=np.float64)
         borders = [0, *_steps(path), end - start]
         for first, last in zip(borders, borders[1:]):
-            wanted = _slow_part(path[first:last]) - path[first:last]
+            wanted = _only_flicker(slow_part(path[first:last]) - path[first:last])
             result[start + first:start + last] = np.exp(np.clip(wanted, -LIMIT, LIMIT))
     return result
 
@@ -389,7 +401,7 @@ def follow_light(pictures: Iterable[Picture]) -> np.ndarray:
             yield previous, frame, motion
             previous = frame
 
-    return corrections(list(_side_by_side(_change_of_light, pairs())), starts)
+    return corrections(list(side_by_side(change_of_light, pairs())), starts)
 
 
 def even_light(picture: Picture, factors: np.ndarray) -> Picture:
@@ -513,7 +525,7 @@ def clean_video(ffmpeg: str, source: Path, target: Path, *, work: str, preset: s
     elif work == "flicker":
         low = min(270, height)
         factors = follow_light(told(_read(ffmpeg, source, max(16, round(width * low / height)), low, matrix), 0))
-        result = _side_by_side(even_light, ((picture, factors[min(number, len(factors) - 1)]) for number, picture in enumerate(told(film, 1))))
+        result = side_by_side(even_light, ((picture, factors[min(number, len(factors) - 1)]) for number, picture in enumerate(told(film, 1))))
     else:
         raise ValueError(f"Unknown work: {work}")
     count = _write(ffmpeg, source, target, about, canonical_profile(profile), tags, result)

@@ -32,9 +32,28 @@ test('without a list the page offers to look for the scenes',()=>{
 test('every scene has a card, those set differently say in what',()=>{
   const {context}=setup({changed:[24],settings:{24:{denoise:{mode:'skip'}}}});
   const html=context.sceneGridHtml();
-  assert.equal((html.match(/class="scene-card"/g)||[]).length,3);assert.match(html,/set differently \(1\)/);
+  assert.equal((html.match(/class="scene-card"/g)||[]).length,3);assert.match(html,/Set differently \(1\)/);
   assert.equal((html.match(/scene-mark/g)||[]).length,1);assert.match(html,/scene-mark"><span>Remove Noise/);
-  vm.runInContext('sceneOnlyChanged=true',context);assert.equal((context.sceneGridHtml().match(/class="scene-card"/g)||[]).length,1);
+  vm.runInContext("sceneFilter='changed'",context);assert.equal((context.sceneGridHtml().match(/class="scene-card"/g)||[]).length,1);
+});
+const condition={levels:{0:{noise:1},24:{noise:2,dust:1}},counts:{noise:2,flicker:0,weave:0,dust:1,scratches:0},
+  film:['Remove Noise'],scenes:[{title:'Remove Noise',count:1,mode:'strong'},{title:'Dust & Scratches',count:1,mode:'own'}],open:true};
+test('the page says what ARP found, and sets it up on request',async()=>{
+  const {context,places,sent}=setup({condition});context.drawScenes();const html=places.app.innerHTML;
+  assert.match(html,/Noise<\/span> <span>in 2 of 3 scenes/);assert.doesNotMatch(html,/Flicker|Weave|Scratches<\/span> <span>in/);
+  assert.match(html,/more strongly in 1 scene</);assert.match(html,/Dust &amp; Scratches<\/span> <span>only in 1 scene</);
+  assert.match(html,/Set it up like this/);await context.changeScenes('suggest');assert.equal(sent[0][0],'/api/scenes/suggest');
+  assert.match(context.sceneGridHtml(),/<span class="strong">Noise \(strong\)<\/span><span>Dust<\/span>/);
+  const done=setup({condition:{...condition,open:false}});done.context.drawScenes();
+  assert.doesNotMatch(done.places.app.innerHTML,/Set it up like this/);assert.match(done.places.app.innerHTML,/This is how it is set up/);
+  const clean=setup({condition:{levels:{},counts:{noise:0},film:[],scenes:[],open:false}});clean.context.drawScenes();
+  assert.match(clean.places.app.innerHTML,/nothing that has to be repaired/);
+});
+test('scenes with the same damage are shown and chosen together',()=>{
+  const {context}=setup({condition});vm.runInContext("sceneFilter='dust'",context);
+  const html=context.sceneGridHtml();assert.equal((html.match(/class="scene-card"/g)||[]).length,1);assert.match(html,/value="noise" >Noise \(2\)/);
+  assert.doesNotMatch(html,/value="flicker"/);
+  vm.runInContext("sceneFilter='noise'",context);context.chooseShownScenes();assert.match(context.scenePanelHtml(),/2 scenes/);
 });
 test('a long film is shown in parts',()=>{
   const {context}=setup({starts:Array.from({length:60},(_,at)=>at*10),frames:600});
