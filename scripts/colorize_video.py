@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ if str(_SCRIPTS_DIR.parent) not in sys.path:
 import artifact_ids as aid
 import ltx_colorize
 import openai_generate_reference as openai_images
-from reference_sets import EXTRA_REFERENCES_FIELD, REFERENCE_KEYS, additional_references, reference_items
+from reference_sets import EXTRA_REFERENCES_FIELD, REFERENCE_KEYS, STILLS_DECIDED_FIELD, additional_references, reference_items
 from comfy_api import ensure_node_types, extract_output_files, free_comfy_models, queue_prompt, wait_for_comfy, wait_for_prompt
 from common import (
     ROOT,
@@ -34,6 +35,7 @@ from common import (
     root_relative,
     safe_stem,
     resumable_output,
+    signature_path,
     video_info,
     write_signature,
 )
@@ -98,6 +100,10 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 REFERENCE_INPUT_COPY_STRATEGY = "content-keyed-v1"
 
 
+def shot_enabled(row: dict[str, str]) -> bool:
+    return (row.get("enabled") or "true").strip().lower() not in {"false", "0", "no", "off"}
+
+
 def read_manifest(path: Path) -> tuple[str | None, list[dict[str, str]]]:
     source_video = None
     rows: list[dict[str, str]] = []
@@ -113,10 +119,18 @@ def read_manifest(path: Path) -> tuple[str | None, list[dict[str, str]]]:
                 continue
             handle.seek(pos)
             for row in csv.DictReader(handle):
-                if row.get("enabled", "true").strip().lower() not in {"false", "0", "no", "off"}:
+                if shot_enabled(row):
                     rows.append(row)
             break
     return source_video, rows
+
+
+def listed_shots(manifest: Path) -> list[dict[str, str]]:
+    """Every shot of the list, switched off or not."""
+    if not manifest.is_file():
+        return []
+    with manifest.open("r", encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(line for line in handle if not line.startswith("#")))
 
 
 def manifest_shot_numbers(manifest: Path, rows: list[dict[str, str]]) -> list[int]:
@@ -125,16 +139,23 @@ def manifest_shot_numbers(manifest: Path, rows: list[dict[str, str]]) -> list[in
     Disabled shots are not rendered but keep their number, so the masks, assignments and
     "only these shots" of all later shots still point at the right picture.
     """
-    if manifest.is_file():
-        with manifest.open("r", encoding="utf-8-sig", newline="") as handle:
-            listed = list(csv.DictReader(line for line in handle if not line.startswith("#")))
-        numbers = [
-            index for index, row in enumerate(listed)
-            if (row.get("enabled") or "true").strip().lower() not in {"false", "0", "no", "off"}
-        ]
-        if len(numbers) >= len(rows):
-            return numbers[: len(rows)]
-    return list(range(len(rows)))
+    numbers = [index for index, row in enumerate(listed_shots(manifest)) if shot_enabled(row)]
+    return numbers[: len(rows)] if len(numbers) >= len(rows) else list(range(len(rows)))
+
+
+def require_colour_references(manifest: Path, rows: list[dict[str, str]]) -> None:
+    """Name every shot without a colour still before any work starts; it would come out grey without a word."""
+    missing = []
+    for number, row in zip(manifest_shot_numbers(manifest, rows), rows):
+        for item in reference_items(row):
+            still = item["color_reference"]
+            if not still or not resolve_path(still).is_file():
+                reason = "waits for review" if row.get("qc_status") == "needs_review" else still or "not coloured yet"
+                missing.append(f"shot {number + 1}, frame {item['selected_frame'] or '?'} ({reason})")
+    if missing:
+        raise RuntimeError(
+            f"No colour still for {'; '.join(missing)}. Colour these stills or switch the shots off, then start again."
+        )
 
 
 def parse_time(text: str) -> float:
@@ -325,7 +346,7 @@ def row_path_signature(row: dict[str, str], key: str) -> dict[str, Any]:
 def shot_input_signature(row: dict[str, str]) -> dict[str, Any]:
     """Everything about a manifest row that can make a cached shot segment stale."""
     refs = row_references(row)
-    unsigned_row_keys = {"color_reference_previous", *LTX_ROW_KEYS}
+    unsigned_row_keys = {"color_reference_previous", STILLS_DECIDED_FIELD, *LTX_ROW_KEYS}
     signed = {key: row.get(key, "") for key in sorted(row) if key not in unsigned_row_keys}
     if signed.get(EXTRA_REFERENCES_FIELD):
         # Extra references carry their own optional keys; only what they show is signed here.
@@ -419,6 +440,7 @@ def signature(args: argparse.Namespace, manifest: Path, source_video: Path, rows
         "shot_inputs": [shot_input_signature(row) for row in rows],
         "settings": method_settings_signature(args),
         **({"ltx_shots": [ltx_shot_signature(row) for row in rows]} if args.method == "ltx" else {}),
+        **({"uncoloured_shots": left_out} if (left_out := len(listed_shots(manifest)) - len(rows)) > 0 else {}),
     }
 
 
@@ -427,8 +449,6 @@ def row_reference(row: dict[str, str]) -> Path:
     if not ref:
         raise RuntimeError("Manifest row has no color_reference/reference/source_reference.")
     path = resolve_path(ref)
-    if not path.exists() and row.get("source_reference"):
-        path = resolve_path(row["source_reference"])
     if not path.exists():
         raise FileNotFoundError(f"Reference image not found: {path}")
     return path
@@ -610,6 +630,19 @@ def segment_signature(
     return sig
 
 
+def segment_path(cache_dir: Path, start_frame: int, end_frame: int) -> Path:
+    """Cached clip of a shot, named by its frames alone: splitting another shot must not rename it."""
+    path = cache_dir / f"segment_{start_frame:06d}_{end_frame:06d}.mkv"
+    if not path.is_file():
+        # Clips from before carry the shot's number as well.
+        numbered = sorted(cache_dir.glob(f"segment_????_{path.name.removeprefix('segment_')}"), key=lambda old: old.stat().st_mtime)
+        for old in numbered[-1:]:
+            if signature_path(old).is_file():
+                signature_path(old).replace(signature_path(path))
+            old.replace(path)
+    return path
+
+
 def segment_resumable(chunk: Path, chunk_sig: dict[str, Any], width: int, height: int, expected_frames: int) -> bool:
     if not resumable_output(chunk, chunk_sig, width=width, height=height):
         return False
@@ -667,7 +700,16 @@ def optional_int(value: str | None) -> int | None:
         return None
 
 
-def shot_plan(rows: list[dict[str, str]], total_frames: int, fps: float) -> tuple[list[dict[str, int]], list[int]]:
+def film_plan(manifest: Path, rows: list[dict[str, str]], total_frames: int, fps: float) -> tuple[list[dict[str, int]], list[int]]:
+    """shot_plan of a shot list: shots that are switched off, or beyond --limit, leave a gap."""
+    listed = listed_shots(manifest)
+    ends_early = bool(rows) and manifest_shot_numbers(manifest, rows)[-1] < len(listed) - 1
+    return shot_plan(rows, total_frames, fps, to_end=not ends_early)
+
+
+def shot_plan(
+    rows: list[dict[str, str]], total_frames: int, fps: float, *, to_end: bool = True
+) -> tuple[list[dict[str, int]], list[int]]:
     base: list[tuple[int, int]] = []
     start_frame = 0
     for index, row in enumerate(rows):
@@ -679,7 +721,7 @@ def shot_plan(rows: list[dict[str, str]], total_frames: int, fps: float) -> tupl
             end_frame = min(total_frames, max(start_frame + 1, row_end))
         else:
             end_frame = min(total_frames, max(start_frame + 1, round(parse_time(row.get("end", "")) * fps)))
-        if index == len(rows) - 1:
+        if index == len(rows) - 1 and to_end:
             end_frame = total_frames
         base.append((start_frame, end_frame))
         start_frame = end_frame
@@ -687,7 +729,7 @@ def shot_plan(rows: list[dict[str, str]], total_frames: int, fps: float) -> tupl
     transitions = [0 for _ in rows]
     for index, row in enumerate(rows[:-1]):
         frames = int(round(transition_seconds(row) * fps))
-        if frames <= 0:
+        if frames <= 0 or base[index][1] < base[index + 1][0]:
             continue
         left = max(1, base[index][1] - base[index][0])
         right = max(1, base[index + 1][1] - base[index + 1][0])
@@ -843,6 +885,52 @@ def stitch_colorized(ffmpeg: str, chunks: list[Path], transitions: list[int], ou
             write_signature(group_output, group_sig)
         group_outputs.append(group_output)
     stitch(ffmpeg, group_outputs, output, fps)
+
+
+def grey_frames(ffmpeg: str, video: Path, start: int, end: int, width: int, height: int) -> Iterator[Any]:
+    import cv2
+
+    for first in range(start, end, 64):
+        for frame in extract_shot_grayscale_frames(video, first, min(64, end - first), width, height, ffmpeg_exe=ffmpeg):
+            yield cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+
+
+def assemble_film(
+    ffmpeg: str,
+    video: Path,
+    chunks: list[Path],
+    plan: list[dict[str, int]],
+    transitions: list[int],
+    output: Path,
+    fps: float,
+    total_frames: int,
+    width: int,
+    height: int,
+    source_stem: str,
+) -> None:
+    """Join the coloured shots, with the uncoloured picture where a shot was left out.
+
+    The colour layer is laid over the film frame by frame, so it must have every frame of it.
+    """
+    clips: list[Path] = []
+    fades: list[int] = []
+    position = 0
+    for item, chunk, fade in zip([*plan, {"base_start": total_frames, "base_end": total_frames}], [*chunks, None], [*transitions, 0]):
+        if item["base_start"] > position:
+            gap = position, item["base_start"]
+            grey = segment_path(ROOT / ".cache" / "colorized_chunks" / "uncoloured" / source_stem, *gap)
+            grey_sig = {"kind": "uncoloured segment", "source": file_fingerprint(video), "profile": CURRENT_INTERMEDIATE_PROFILE}
+            if not segment_resumable(grey, grey_sig, width, height, gap[1] - gap[0]):
+                print(f"Frames {gap[0]}-{gap[1]} belong to no coloured shot and stay uncoloured.", flush=True)
+                write_frames_to_video(ffmpeg, grey_frames(ffmpeg, video, *gap, width, height), grey, fps, width, height)
+                write_signature(grey, grey_sig)
+            clips.append(grey)
+            fades.append(0)
+        if chunk is not None:
+            clips.append(chunk)
+            fades.append(fade)
+            position = item["base_end"]
+    stitch_colorized(ffmpeg, clips, fades, output, fps, source_stem)
 
 
 def prepare_openai_source_frames(
@@ -1081,7 +1169,7 @@ def run_cmnet2_colorization(
 
     runtime_dir = resolve_path(args.cmnet2_dir)
     model_path = resolve_model(runtime_dir, args.cmnet2_model, args.comfy_dir)
-    plan, transitions = shot_plan(rows, total_frames, fps)
+    plan, transitions = film_plan(resolve_path(args.manifest), rows, total_frames, fps)
     cache_dir = ROOT / ".cache" / "colorized_chunks" / "cmnet2" / safe_stem(source_video.name)
     cache_dir.mkdir(parents=True, exist_ok=True)
     session: CMNet2Session | None = None
@@ -1099,7 +1187,7 @@ def run_cmnet2_colorization(
             }
             for reference in references
         ]
-        chunk = cache_dir / f"segment_{index:04d}_{start_frame:06d}_{end_frame:06d}.mkv"
+        chunk = segment_path(cache_dir, start_frame, end_frame)
         chunk_sig = segment_signature(
             args,
             source_video,
@@ -1149,7 +1237,7 @@ def run_cmnet2_colorization(
         write_signature(chunk, chunk_sig)
         chunks.append(chunk)
 
-    stitch_colorized(ffmpeg, chunks, transitions, output, fps, safe_stem(source_video.name))
+    assemble_film(ffmpeg, source_video, chunks, plan, transitions, output, fps, total_frames, width, height, safe_stem(source_video.name))
     write_signature(output, output_sig)
     print(f"Wrote CMNET2 colorized video: {output}", flush=True)
     return 0
@@ -1279,7 +1367,7 @@ def extract_shot_grayscale_frames(
 
 def write_frames_to_video(
     ffmpeg: str,
-    frames: list[Any],
+    frames: Iterable[Any],
     output: Path,
     fps: float,
     width: int,
@@ -1314,16 +1402,20 @@ def write_frames_to_video(
         str(partial),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    for f in frames:
-        arr = np.asarray(f, dtype=np.uint8)
-        proc.stdin.write(arr.tobytes())
-    proc.stdin.close()
-    proc.wait()
+    try:
+        for f in frames:
+            proc.stdin.write(np.asarray(f, dtype=np.uint8).tobytes())
+    except BrokenPipeError:
+        pass  # FFmpeg gave up; its own message below says why.
+    except BaseException:
+        # The frames are computed while they are written: a failure there must not leave half a clip.
+        proc.kill()
+        proc.communicate()
+        partial.unlink(missing_ok=True)
+        raise
+    _, err = proc.communicate()
     if proc.returncode != 0:
-        err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-        raise RuntimeError(f"FFmpeg failed writing segment {partial}: {err}")
-    if proc.stderr:
-        proc.stderr.close()
+        raise RuntimeError(f"FFmpeg failed writing segment {partial}: {err.decode('utf-8', errors='replace')}")
     replace_with_retry(partial, output)
 
 
@@ -1341,10 +1433,10 @@ def run_osi_masked_lab_colorization(
     total_frames: int | None = None,
 ) -> int:
     try:
-        from scripts.osi_masked_lab import propagate_shot_chroma
+        from scripts.osi_masked_lab import guided_radius_for, stream_shot_colors
         from scripts.rle_masks import load_shot_masks_npz
     except ImportError:
-        from osi_masked_lab import propagate_shot_chroma
+        from osi_masked_lab import guided_radius_for, stream_shot_colors
         from rle_masks import load_shot_masks_npz
     import cv2
     import numpy as np
@@ -1369,6 +1461,7 @@ def run_osi_masked_lab_colorization(
     if not source_video.exists():
         raise FileNotFoundError(f"Source video not found for colourisation: {source_video}")
 
+    require_colour_references(manifest, rows)
     source_info = video_info(source_video)
     source_width, source_height = int(source_info["width"]), int(source_info["height"])
     target_width, target_height = processing_dimensions(source_width, source_height, args.processing_height)
@@ -1462,7 +1555,7 @@ def run_osi_masked_lab_colorization(
     total_frames = int(info["frames"])
 
     # 3. Divide processing video into shots
-    plan, transitions = shot_plan(rows, total_frames, fps)
+    plan, transitions = film_plan(manifest, rows, total_frames, fps)
     cache_dir = ROOT / ".cache" / "colorized_chunks" / "osi_masked_lab" / safe_stem(source_video.name)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1475,6 +1568,7 @@ def run_osi_masked_lab_colorization(
                 only_shots.add(int(tok))
 
     chunks: list[Path] = []
+    outdated: list[int] = []
     for index, row in enumerate(rows):
         item = plan[index]
         start_frame = item["start"]
@@ -1484,7 +1578,7 @@ def run_osi_masked_lab_colorization(
         number = shot_numbers[index]
         mask_path, targets = mask_paths[index], shot_targets[index]
 
-        chunk = cache_dir / f"segment_{index:04d}_{start_frame:06d}_{end_frame:06d}.mkv"
+        chunk = segment_path(cache_dir, start_frame, end_frame)
         chunk_sig = segment_signature(
             args,
             source_video,
@@ -1502,29 +1596,25 @@ def run_osi_masked_lab_colorization(
             color_bible_targets=targets.signature() if targets else None,
         )
 
-        if only_shots and number not in only_shots and chunk.is_file():
+        chosen = number in only_shots
+        current = segment_resumable(chunk, chunk_sig, width, height, frame_count)
+        if only_shots and not chosen and chunk.is_file():
+            if not current:
+                outdated.append(number + 1)
             print(f"Reuse untouched segment {index + 1}/{len(rows)}: {chunk}", flush=True)
             chunks.append(chunk)
             continue
-
-        force_this_shot = bool(args.force) or (bool(only_shots) and number in only_shots)
-        if not force_this_shot and segment_resumable(chunk, chunk_sig, width, height, frame_count):
+        if current and not args.force and not chosen:
             print(f"Reuse colorized segment {index + 1}/{len(rows)}: {chunk}", flush=True)
             chunks.append(chunk)
             continue
 
-        # Extract grayscale frames for this shot via frame-exact FFmpeg trim
-        frames_gray = extract_shot_grayscale_frames(
-            processing_video, start_frame, frame_count, width, height, ffmpeg_exe=ffmpeg
-        )
-
         # Gather approved reference keyframe(s)
         keyframes_color: dict[int, np.ndarray] = {}
         for r_idx, ref in enumerate(references):
-            prep_ref_path = prepare_processing_reference(ref["path"], width, height)
-            bgr = cv2.imread(str(prep_ref_path), cv2.IMREAD_COLOR)
+            bgr = cv2.imread(str(prepare_processing_reference(ref["path"], width, height)), cv2.IMREAD_COLOR)
             if bgr is None:
-                continue
+                raise RuntimeError(f"Shot {number + 1}: its colour still cannot be read: {ref['path']}")
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             if rgb.shape[:2] != (height, width):
                 rgb = cv2.resize(rgb, (width, height), interpolation=cv2.INTER_LANCZOS4)
@@ -1538,9 +1628,6 @@ def run_osi_masked_lab_colorization(
                 else:
                     local_k = int(round(r_idx * (frame_count - 1) / max(1, len(references) - 1)))
             keyframes_color[local_k] = rgb
-
-        if not keyframes_color and frames_gray:
-            keyframes_color[0] = cv2.cvtColor(frames_gray[0], cv2.COLOR_GRAY2RGB)
 
         # Load shot mask archive if available
         mask_archive = None
@@ -1579,12 +1666,18 @@ def run_osi_masked_lab_colorization(
             flush=True,
         )
 
-        output_frames = propagate_shot_chroma(
-            frames_gray=frames_gray,
-            keyframes_color=keyframes_color,
+        def read_frames(first: int, last: int, shot_start: int = start_frame) -> list[Any]:
+            return extract_shot_grayscale_frames(
+                processing_video, shot_start + first, last - first, width, height, ffmpeg_exe=ffmpeg
+            )
+
+        output_frames = stream_shot_colors(
+            read_frames,
+            frame_count,
+            keyframes_color,
             mask_archive=mask_archive,
             color_bible_anchors=anchors,
-            radius=getattr(args, "guided_radius", 5),
+            radius=guided_radius_for(height, getattr(args, "guided_radius", 8)),
             eps=getattr(args, "guided_eps", 1e-3),
             flow_scale=float(getattr(args, "flow_scale", 0.5) or 0.5),
             anchor_strength=float(getattr(args, "anchor_strength", 0.75) or 0.75),
@@ -1595,8 +1688,17 @@ def run_osi_masked_lab_colorization(
         chunks.append(chunk)
 
     # 4. Combine / stitch chunks
-    stitch_colorized(ffmpeg, chunks, transitions, output, fps, safe_stem(source_video.name))
-    write_signature(output, sig)
+    assemble_film(ffmpeg, processing_video, chunks, plan, transitions, output, fps, total_frames, width, height, safe_stem(source_video.name))
+    if outdated:
+        # Unsigned, so that the next full run renders them.
+        signature_path(output).unlink(missing_ok=True)
+        print(
+            f"Shots {', '.join(map(str, outdated))} changed since they were coloured, but were not part of this run. "
+            "The film still shows them as they were; start the colouring again to update them.",
+            flush=True,
+        )
+    else:
+        write_signature(output, sig)
 
     # 5. Append compliance record
     if append_compliance_record is not None and getattr(args, "compliance_output_dir", None):
@@ -1691,7 +1793,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output")
     parser.add_argument("--method", choices=["deepexemplar", "colormnet", "cmnet2", "openai", "ltx", "osi_masked_lab", "both"], default="deepexemplar")
     parser.add_argument("--masks-dir", default=str(ROOT / "intermediate" / "shot_masks"), help="Directory containing per-shot .masks.npz archives.")
-    parser.add_argument("--guided-radius", type=int, default=8, help="Guided filter window radius for OSI Masked LAB colorization.")
+    parser.add_argument("--guided-radius", type=int, default=8, help="Guided filter radius in pixels at 1080 lines, scaled with the picture height (OSI Masked LAB).")
     parser.add_argument("--guided-eps", type=float, default=1e-3, help="Guided filter regularization epsilon for OSI Masked LAB colorization.")
     parser.add_argument("--flow-scale", type=float, default=0.5, help="Optical flow computation downscale factor (0.25-1.0) for OSI Masked LAB.")
     parser.add_argument("--anchor-strength", type=float, default=0.75, help="Blend factor (0.0-1.0) for Color Bible median chroma shift inside masks.")
@@ -1778,6 +1880,7 @@ def run(args: argparse.Namespace) -> int:
     if not source_video.exists():
         raise FileNotFoundError(f"Source video not found for colourisation: {source_video}")
     output = resolve_path(args.output) if args.output else default_output(manifest, source_from_manifest, args.method)
+    require_colour_references(manifest, rows)
     source_info = video_info(source_video)
     source_width, source_height = int(source_info["width"]), int(source_info["height"])
     if args.method == "ltx":
@@ -1798,7 +1901,7 @@ def run(args: argparse.Namespace) -> int:
                 flush=True,
             )
         elif args.method == "ltx":
-            plan, _transitions = shot_plan(rows, int(source_info["frames"]), float(source_info["fps"]))
+            plan, _transitions = film_plan(manifest, rows, int(source_info["frames"]), float(source_info["fps"]))
             chunk_frames = ltx_colorize.chunk_frames_for(args.ltx_chunk_seconds, float(source_info["fps"]))
             chunks = sum(len(ltx_colorize.shot_chunks(item["start"], item["end"], chunk_frames, args.ltx_overlap_frames)) for item in plan)
             print(
@@ -1837,9 +1940,9 @@ def run(args: argparse.Namespace) -> int:
     info = video_info(processing_video)
     width, height, fps, total_frames = int(info["width"]), int(info["height"]), float(info["fps"]), int(info["frames"])
     if args.method == "ltx":
-        plan, transitions = shot_plan(rows, total_frames, fps)
+        plan, transitions = film_plan(manifest, rows, total_frames, fps)
         segments = ltx_colorize.run_ltx_colorization(args, processing_video, rows, plan, row_references, ffmpeg, width, height, fps)
-        stitch_colorized(ffmpeg, segments, transitions, output, fps, safe_stem(source_video.name))
+        assemble_film(ffmpeg, processing_video, segments, plan, transitions, output, fps, total_frames, width, height, safe_stem(source_video.name))
         write_signature(output, sig)
         print(f"Wrote LTX Colorizer video: {output}", flush=True)
         return 0
@@ -1872,7 +1975,7 @@ def run(args: argparse.Namespace) -> int:
     ensure_node_types(args.comfy_url, required_nodes, f"{args.method} colourisation")
 
     chunks: list[Path] = []
-    plan, transitions = shot_plan(rows, total_frames, fps)
+    plan, transitions = film_plan(manifest, rows, total_frames, fps)
     cache_dir = ROOT / ".cache" / "colorized_chunks" / method_suffix(args.method) / safe_stem(source_video.name)
     cache_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -1895,7 +1998,7 @@ def run(args: argparse.Namespace) -> int:
                 for reference in active_references
             ]
             ref_names = [copy_reference_to_comfy_input(item["path"], comfy_dir, width, height) for item in active_references]
-            chunk = cache_dir / f"segment_{index:04d}_{start_frame:06d}_{end_frame:06d}.mkv"
+            chunk = segment_path(cache_dir, start_frame, end_frame)
             chunk_sig = segment_signature(args, source_video, row, active_references, start_frame, end_frame, item["base_start"], item["base_end"], width, height, fps)
             if not args.force and segment_resumable(chunk, chunk_sig, width, height, frame_count):
                 print(f"Reuse colorized segment {index + 1}/{len(rows)}: {chunk}", flush=True)
@@ -1912,7 +2015,7 @@ def run(args: argparse.Namespace) -> int:
             write_signature(chunk, chunk_sig)
             chunks.append(chunk)
 
-        stitch_colorized(ffmpeg, chunks, transitions, output, fps, safe_stem(source_video.name))
+        assemble_film(ffmpeg, processing_video, chunks, plan, transitions, output, fps, total_frames, width, height, safe_stem(source_video.name))
         write_signature(output, sig)
         print(f"Wrote colorized video: {output}", flush=True)
         return 0

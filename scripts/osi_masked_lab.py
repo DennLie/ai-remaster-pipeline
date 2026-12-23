@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
 import cv2
 import numpy as np
@@ -33,6 +35,8 @@ from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive, load_
 
 # Precompute inverse matrix from XYZ to Linear sRGB
 _XYZ_TO_SRGB_MATRIX: np.ndarray = np.linalg.inv(SRGB_TO_XYZ_MATRIX)
+
+ReadFrames = Callable[[int, int], list[np.ndarray]]
 
 # Optical flow preset lookup
 DIS_PRESETS: dict[str, int] = {
@@ -248,24 +252,22 @@ def fit_chroma_to_gamut(
     clipping in RGB space and guarantees exact L* preservation within 1.0 integer tolerance.
     """
     lin = lab_to_linear_rgb(L, a, b)
-    out_of_gamut = np.any((lin < 0.0) | (lin > 1.0), axis=-1)
-    if not np.any(out_of_gamut):
-        return a.copy(), b.copy()
+    outside = np.any((lin < 0.0) | (lin > 1.0), axis=-1)
+    a, b = a.copy(), b.copy()
+    if not np.any(outside):
+        return a, b
 
-    low = np.zeros_like(L)
-    high = np.ones_like(L)
-
+    L_out, a_out, b_out = L[outside], a[outside], b[outside]
+    low, high = np.zeros_like(L_out), np.ones_like(L_out)
     for _ in range(num_steps):
         mid = (low + high) * 0.5
-        test_a = np.where(out_of_gamut, mid * a, a)
-        test_b = np.where(out_of_gamut, mid * b, b)
-        lin_test = lab_to_linear_rgb(L, test_a, test_b)
-        in_g = np.all((lin_test >= 0.0) & (lin_test <= 1.0), axis=-1)
-        low = np.where(in_g, mid, low)
-        high = np.where(in_g, high, mid)
+        lin = lab_to_linear_rgb(L_out, mid * a_out, mid * b_out)
+        fits = np.all((lin >= 0.0) & (lin <= 1.0), axis=-1)
+        low = np.where(fits, mid, low)
+        high = np.where(fits, high, mid)
 
-    scale = np.where(out_of_gamut, low, 1.0)
-    return a * scale, b * scale
+    a[outside], b[outside] = low * a_out, low * b_out
+    return a, b
 
 
 def apply_strict_l_lock(
@@ -311,6 +313,219 @@ def apply_strict_l_lock(
     return rgb_u8
 
 
+def guided_radius_for(height: int, radius_at_1080: float) -> int:
+    """Filter radius for this picture height, so that the same setting smooths the same part of the picture."""
+    return max(1, round(radius_at_1080 * height / 1080))
+
+
+class _Path(NamedTuple):
+    """Where each pixel of a frame lies in a reference still, and how far that can be relied on."""
+
+    shift: np.ndarray  # (h, w, 2) from the frame to the still, at flow resolution
+    trust: np.ndarray | None  # (h, w) 1 = followed without a break, 0 = was hidden or out of the picture
+
+
+class ShotFlow:
+    """Optical flow of one shot at flow resolution, corrected by the tracked masks."""
+
+    def __init__(self, height: int, width: int, preset: int, flow_scale: float, masks: ShotMaskArchive | None) -> None:
+        scale = float(flow_scale) if flow_scale else 1.0
+        if not (0.05 < scale < 0.99 and min(height, width) >= 32):
+            scale = 1.0
+        self.full = (height, width)
+        self.size = (max(16, round(height * scale)), max(16, round(width * scale))) if scale < 1.0 else self.full
+        self.masks = masks
+        self.dis = cv2.DISOpticalFlow_create(preset)
+        self.grid_y, self.grid_x = np.indices(self.size, dtype=np.float32)
+
+    def shrink(self, gray: np.ndarray) -> np.ndarray:
+        return gray if self.size == self.full else cv2.resize(gray, self.size[::-1], interpolation=cv2.INTER_AREA)
+
+    def step(self, frame: np.ndarray, other: np.ndarray, t: int, other_t: int) -> np.ndarray:
+        """Flow from frame t to its neighbour other_t."""
+        flow = calculate_step_flow(frame, other, dis_instance=self.dis)
+        for obj in self.masks.objects if self.masks is not None else []:
+            here, there = self._object(t, obj.obj_id), self._object(other_t, obj.obj_id)
+            if here is None or there is None:
+                continue
+            # The object as a whole moves the way its mask does.
+            flow[here, 0] += self.grid_x[there].mean() - self.grid_x[here].mean() - flow[here, 0].mean()
+            flow[here, 1] += self.grid_y[there].mean() - self.grid_y[here].mean() - flow[here, 1].mean()
+        return flow
+
+    def _object(self, t: int, obj_id: int) -> np.ndarray | None:
+        mask = self.masks.get_mask_at_size(t, obj_id, *self.full) if self.masks.has_mask(t, obj_id) else None
+        if mask is None:
+            return None
+        inside = cv2.resize(mask, self.size[::-1], interpolation=cv2.INTER_NEAREST) > 0
+        return inside if inside.any() else None
+
+    def start(self) -> _Path:
+        return _Path(np.zeros((*self.size, 2), np.float32), np.ones(self.size, np.float32))
+
+    def follow(self, path: _Path, flow: np.ndarray, back: np.ndarray | None) -> _Path:
+        """Extend the neighbour's path by one step; back is the opposite flow, or None if trust is not needed."""
+        x, y = self.grid_x + flow[..., 0], self.grid_y + flow[..., 1]
+        shift = flow + cv2.remap(path.shift, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        if back is None:
+            return _Path(shift, None)
+        round_trip = flow + cv2.remap(back, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        error, motion = np.sum(round_trip**2, axis=-1), np.sum(flow**2, axis=-1)
+        inside = (x >= 0) & (x <= self.size[1] - 1) & (y >= 0) & (y <= self.size[0] - 1)
+        trust = cv2.remap(path.trust, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        return _Path(shift, trust * np.exp(-error / (0.5 + 0.05 * motion)) * inside)
+
+    def carry(self, chroma: np.ndarray, path: _Path) -> np.ndarray:
+        """Take the still's colours along the whole path at once: resampling them per frame would blur them."""
+        shift = path.shift
+        if self.size != self.full:
+            shift = cv2.resize(shift, self.full[::-1], interpolation=cv2.INTER_LINEAR)
+            shift *= np.float32([self.full[1] / self.size[1], self.full[0] / self.size[0]])
+        return warp_chroma_backward(chroma, shift)
+
+    def weight(self, path: _Path, nearness: float) -> np.ndarray:
+        trust = path.trust if self.size == self.full else cv2.resize(path.trust, self.full[::-1], interpolation=cv2.INTER_LINEAR)
+        return nearness * np.maximum(trust, 0.01)[..., None]
+
+
+# Frames, flows and paths held at a time. A shot longer than this is worked through in windows.
+_WINDOW_BYTES = 1 << 30
+
+
+def _interval_chroma(
+    flow: ShotFlow,
+    read_frames: ReadFrames,
+    first: int,
+    last: int,
+    still_before: np.ndarray | None,
+    still_after: np.ndarray | None,
+    window_bytes: int,
+) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
+    """Colours of the frames first..last between two neighbouring stills (or the shot's start/end).
+
+    Yields (frame number, gray frame, chroma). A still belongs to the interval it opens; the last
+    frame is only yielded if no still lies on it.
+    """
+    # Per frame: the gray picture, two flows and one path.
+    frame_bytes = flow.full[0] * flow.full[1] + 29 * flow.size[0] * flow.size[1]
+    length = max(8, window_bytes // frame_bytes, math.isqrt(last - first))
+    starts = list(range(first, last, length)) or [first]
+    ends = [*starts[1:], last]
+    both = still_before is not None and still_after is not None
+
+    def window(start: int, end: int) -> tuple[list[np.ndarray], list[Any], list[Any]]:
+        """Frames start..end with their flows to the previous and to the next frame."""
+        frames = read_frames(start, end + 1)
+        small = [flow.shrink(frame) for frame in frames]
+        to_previous = [None] + [
+            flow.step(small[i], small[i - 1], start + i, start + i - 1) if still_before is not None else None
+            for i in range(1, len(small))
+        ]
+        to_next = [
+            flow.step(small[i], small[i + 1], start + i, start + i + 1) if still_after is not None else None
+            for i in range(len(small) - 1)
+        ]
+        return frames, to_previous, to_next
+
+    def paths_to_next_still(path: _Path, to_previous: list[Any], to_next: list[Any]) -> list[_Path]:
+        paths = [path]
+        for i in range(len(to_next) - 1, -1, -1):
+            paths.append(flow.follow(paths[-1], to_next[i], to_previous[i + 1] if both else None))
+        return paths[::-1]
+
+    # The way to the next still is known only from that still backwards: note it at each window's end.
+    after = [flow.start()] * len(starts)
+    if still_after is not None:
+        for number in range(len(starts) - 1, 0, -1):
+            _, to_previous, to_next = window(starts[number], ends[number])
+            after[number - 1] = paths_to_next_still(after[number], to_previous, to_next)[0]
+
+    before = flow.start()
+    for number, (start, end) in enumerate(zip(starts, ends)):
+        frames, to_previous, to_next = window(start, end)
+        next_still = paths_to_next_still(after[number], to_previous, to_next) if still_after is not None else []
+        for i, frame in enumerate(frames):
+            t = start + i
+            if i and still_before is not None:
+                before = flow.follow(before, to_previous[i], to_next[i - 1] if both else None)
+            if (i == 0 and number) or (t == last and still_after is not None):
+                continue
+            if t == first and still_before is not None:
+                yield t, frame, still_before.copy()
+            elif not both:
+                yield t, frame, flow.carry(still_before, before) if still_after is None else flow.carry(still_after, next_still[i])
+            else:
+                weight_before = flow.weight(before, (last - t) / (last - first))
+                weight_after = flow.weight(next_still[i], (t - first) / (last - first))
+                colours = weight_before * flow.carry(still_before, before) + weight_after * flow.carry(still_after, next_still[i])
+                yield t, frame, colours / (weight_before + weight_after)
+
+
+def _anchor_objects(
+    chroma: np.ndarray, t: int, masks: ShotMaskArchive, anchors: dict[Any, Any] | None, strength: float
+) -> None:
+    """Move the median colour of each tracked object towards its Color Bible colour, in place."""
+    for obj in masks.objects:
+        anchor = _resolve_color_anchor(anchors, obj)
+        mask = masks.get_mask_at_size(t, obj.obj_id, *chroma.shape[:2]) if anchor is not None and masks.has_mask(t, obj.obj_id) else None
+        if mask is None or not mask.any():
+            continue
+        fg = mask > 0
+        # Feather mask boundary smoothly inside foreground to avoid sharp chroma halos
+        soft_fg = cv2.GaussianBlur(fg.astype(np.float32), (0, 0), sigmaX=1.5)
+        soft_fg = np.where(fg, np.clip(soft_fg * 1.15, 0.25, 1.0), soft_fg * 0.25) * strength
+        shift = [target - float(np.median(chroma[fg, channel])) for channel, target in enumerate(anchor)]
+        chroma += soft_fg[..., None] * np.float32(shift)
+
+
+def stream_shot_colors(
+    read_frames: ReadFrames,
+    frame_count: int,
+    keyframes_color: dict[int, np.ndarray],
+    mask_archive: ShotMaskArchive | None = None,
+    color_bible_anchors: dict[Any, Any] | None = None,
+    radius: int = 5,
+    eps: float = 1e-3,
+    flow_preset: int = cv2.DISOPTICAL_FLOW_PRESET_FAST,
+    flow_scale: float = 1.0,
+    anchor_strength: float = 1.0,
+    window_bytes: int = _WINDOW_BYTES,
+) -> Iterator[np.ndarray]:
+    """Colorize a shot of any length frame by frame, in bounded memory.
+
+    ``read_frames(start, end)`` returns the 2D uint8 frames [start, end) of the shot; it is asked for
+    one window at a time, and twice for the same window if the way back from a still needs it.
+    The other parameters are those of ``propagate_shot_chroma``.
+    """
+    if not keyframes_color:
+        raise ValueError("At least one reference keyframe is required in keyframes_color")
+    H, W = next(iter(keyframes_color.values())).shape[:2]
+    stills: dict[int, np.ndarray] = {}
+    for k, image in sorted((int(k), np.asarray(v, dtype=np.uint8)) for k, v in keyframes_color.items()):
+        if not (0 <= k < frame_count):
+            raise ValueError(f"Keyframe index {k} is out of bounds for shot length {frame_count}")
+        if image.shape != (H, W, 3):
+            raise ValueError(f"Keyframe {k} shape {image.shape} does not match shot ({H}, {W}, 3)")
+        stills[k] = cv2.cvtColor(image.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)[..., 1:3]
+
+    def frames() -> Iterator[np.ndarray]:
+        flow = ShotFlow(H, W, flow_preset, flow_scale, mask_archive)
+        strength = max(0.0, min(1.0, float(anchor_strength)))
+        keys = list(stills)
+        for before, after in zip([None, *keys], [*keys, None]):
+            if before is None and after == 0:
+                continue
+            first = 0 if before is None else before
+            last = frame_count - 1 if after is None else after
+            interval = _interval_chroma(flow, read_frames, first, last, stills.get(before), stills.get(after), window_bytes)
+            for t, gray, chroma in interval:
+                if mask_archive is not None and strength > 0.0:
+                    _anchor_objects(chroma, t, mask_archive, color_bible_anchors, strength)
+                yield apply_strict_l_lock(gray, guided_filter(gray.astype(np.float32) / 255.0, chroma, radius=radius, eps=eps))
+
+    return frames()
+
+
 def propagate_shot_chroma(
     frames_gray: list[np.ndarray],
     keyframes_color: dict[int, np.ndarray],
@@ -348,223 +563,17 @@ def propagate_shot_chroma(
     """
     if not frames_gray:
         return []
-
-    T = len(frames_gray)
-    if not keyframes_color:
-        raise ValueError("At least one reference keyframe is required in keyframes_color")
-
-    # Validate frames_gray
-    cleaned_frames_gray: list[np.ndarray] = [_to_uint8_gray(f) for f in frames_gray]
-    H, W = cleaned_frames_gray[0].shape
-    for idx, f in enumerate(cleaned_frames_gray):
-        if f.shape != (H, W):
-            raise ValueError(f"Frame {idx} shape {f.shape} does not match initial frame ({H}, {W})")
-
-    # Validate keyframes_color
-    cleaned_keyframes: dict[int, np.ndarray] = {}
-    key_chroma: dict[int, np.ndarray] = {}
-    for k_idx, k_img in keyframes_color.items():
-        k_idx_int = int(k_idx)
-        if not (0 <= k_idx_int < T):
-            raise ValueError(f"Keyframe index {k_idx_int} is out of bounds for shot length {T}")
-        k_arr = np.asarray(k_img, dtype=np.uint8)
-        if k_arr.shape != (H, W, 3):
-            raise ValueError(f"Keyframe {k_idx_int} shape {k_arr.shape} does not match shot ({H}, {W}, 3)")
-        cleaned_keyframes[k_idx_int] = k_arr
-
-        # Extract float32 LAB chroma (a*, b*)
-        k_rgb_f = k_arr.astype(np.float32) / 255.0
-        k_lab = cv2.cvtColor(k_rgb_f, cv2.COLOR_RGB2Lab)
-        key_chroma[k_idx_int] = k_lab[..., 1:3].astype(np.float32)
-
-    # 1. Compute consecutive step optical flows between adjacent frames (reusing DIS instance)
-    dis_instance = cv2.DISOpticalFlow_create(flow_preset)
-    flow_forward: dict[int, np.ndarray] = {}
-    for t in range(1, T):
-        flow_forward[t] = calculate_step_flow(
-            curr_gray=cleaned_frames_gray[t],
-            prev_gray=cleaned_frames_gray[t - 1],
-            preset=flow_preset,
-            flow_scale=flow_scale,
-            dis_instance=dis_instance,
-        )
-
-    flow_backward: dict[int, np.ndarray] = {}
-    for t in range(0, T - 1):
-        flow_backward[t] = calculate_step_flow(
-            curr_gray=cleaned_frames_gray[t],
-            prev_gray=cleaned_frames_gray[t + 1],
-            preset=flow_preset,
-            flow_scale=flow_scale,
-            dis_instance=dis_instance,
-        )
-
-    # 2. Refine motion fields inside tracked object masks if mask archive is present
-    if mask_archive is not None:
-        yy, xx = np.indices((H, W), dtype=np.float32)
-        for obj in mask_archive.objects:
-            obj_id = obj.obj_id
-
-            # Forward mask tracking alignment
-            for t in range(1, T):
-                if mask_archive.has_mask(t, obj_id) and mask_archive.has_mask(t - 1, obj_id):
-                    m_curr = mask_archive.get_mask_at_size(t, obj_id, H, W)
-                    m_prev = mask_archive.get_mask_at_size(t - 1, obj_id, H, W)
-                    if m_curr is not None and m_prev is not None:
-                        fg_curr = (m_curr > 0)
-                        fg_prev = (m_prev > 0)
-                        if np.count_nonzero(fg_curr) > 0 and np.count_nonzero(fg_prev) > 0:
-                            c_curr_x = float(xx[fg_curr].mean())
-                            c_curr_y = float(yy[fg_curr].mean())
-                            c_prev_x = float(xx[fg_prev].mean())
-                            c_prev_y = float(yy[fg_prev].mean())
-                            exp_dx = c_prev_x - c_curr_x
-                            exp_dy = c_prev_y - c_curr_y
-                            cur_mean_dx = float(flow_forward[t][fg_curr, 0].mean())
-                            cur_mean_dy = float(flow_forward[t][fg_curr, 1].mean())
-                            flow_forward[t][fg_curr, 0] += (exp_dx - cur_mean_dx)
-                            flow_forward[t][fg_curr, 1] += (exp_dy - cur_mean_dy)
-
-            # Backward mask tracking alignment
-            for t in range(0, T - 1):
-                if mask_archive.has_mask(t, obj_id) and mask_archive.has_mask(t + 1, obj_id):
-                    m_curr = mask_archive.get_mask_at_size(t, obj_id, H, W)
-                    m_next = mask_archive.get_mask_at_size(t + 1, obj_id, H, W)
-                    if m_curr is not None and m_next is not None:
-                        fg_curr = (m_curr > 0)
-                        fg_next = (m_next > 0)
-                        if np.count_nonzero(fg_curr) > 0 and np.count_nonzero(fg_next) > 0:
-                            c_curr_x = float(xx[fg_curr].mean())
-                            c_curr_y = float(yy[fg_curr].mean())
-                            c_next_x = float(xx[fg_next].mean())
-                            c_next_y = float(yy[fg_next].mean())
-                            exp_dx = c_next_x - c_curr_x
-                            exp_dy = c_next_y - c_curr_y
-                            cur_mean_dx = float(flow_backward[t][fg_curr, 0].mean())
-                            cur_mean_dy = float(flow_backward[t][fg_curr, 1].mean())
-                            flow_backward[t][fg_curr, 0] += (exp_dx - cur_mean_dx)
-                            flow_backward[t][fg_curr, 1] += (exp_dy - cur_mean_dy)
-
-    # 3. Bidirectional Temporal Propagation across multiple reference keyframes
-    sorted_keys = sorted(cleaned_keyframes.keys())
-    chroma_fields: list[np.ndarray | None] = [None] * T
-
-    # Range before first keyframe: propagate backward from K_0 down to 0
-    k_first = sorted_keys[0]
-    chroma_fields[k_first] = key_chroma[k_first].copy()
-    c = key_chroma[k_first].copy()
-    for t in range(k_first - 1, -1, -1):
-        c = warp_chroma_backward(c, flow_backward[t])
-        chroma_fields[t] = c.copy()
-
-    # Range after last keyframe: propagate forward from K_last up to T - 1
-    k_last = sorted_keys[-1]
-    chroma_fields[k_last] = key_chroma[k_last].copy()
-    c = key_chroma[k_last].copy()
-    for t in range(k_last + 1, T):
-        c = warp_chroma_backward(c, flow_forward[t])
-        chroma_fields[t] = c.copy()
-
-    # Intervals between consecutive keyframes: linear bidirectional distance blend
-    for i in range(len(sorted_keys) - 1):
-        k_a = sorted_keys[i]
-        k_b = sorted_keys[i + 1]
-        span = k_b - k_a
-
-        if span == 1:
-            chroma_fields[k_a] = key_chroma[k_a].copy()
-            chroma_fields[k_b] = key_chroma[k_b].copy()
-            continue
-
-        # Forward run from k_a to k_b
-        fwd_seq: dict[int, np.ndarray] = {k_a: key_chroma[k_a].copy()}
-        curr_c = key_chroma[k_a].copy()
-        for t in range(k_a + 1, k_b + 1):
-            curr_c = warp_chroma_backward(curr_c, flow_forward[t])
-            fwd_seq[t] = curr_c.copy()
-
-        # Backward run from k_b down to k_a
-        bwd_seq: dict[int, np.ndarray] = {k_b: key_chroma[k_b].copy()}
-        curr_c = key_chroma[k_b].copy()
-        for t in range(k_b - 1, k_a - 1, -1):
-            curr_c = warp_chroma_backward(curr_c, flow_backward[t])
-            bwd_seq[t] = curr_c.copy()
-
-        # Occlusion-aware bidirectional temporal blending
-        occ_fwd: dict[int, np.ndarray] = {}
-        occ_bwd: dict[int, np.ndarray] = {}
-        for t in range(k_a + 1, k_b):
-            fb_f = flow_forward[t] + warp_chroma_backward(flow_backward[t - 1], flow_forward[t])
-            fb_b = flow_backward[t] + warp_chroma_backward(flow_forward[t + 1], flow_backward[t])
-            occ_fwd[t] = np.exp(-np.sum(fb_f ** 2, axis=-1) / 16.0).astype(np.float32)
-            occ_bwd[t] = np.exp(-np.sum(fb_b ** 2, axis=-1) / 16.0).astype(np.float32)
-
-        for t in range(k_a, k_b + 1):
-            if t == k_a:
-                chroma_fields[t] = key_chroma[k_a].copy()
-                continue
-            if t == k_b:
-                chroma_fields[t] = key_chroma[k_b].copy()
-                continue
-            w_fwd = (float(k_b - t) / float(span)) * np.maximum(occ_fwd[t], 0.05)
-            w_bwd = (float(t - k_a) / float(span)) * np.maximum(occ_bwd[t], 0.05)
-            denom = np.maximum(w_fwd + w_bwd, 1e-6)[..., None]
-            blended = (w_fwd[..., None] * fwd_seq[t] + w_bwd[..., None] * bwd_seq[t]) / denom
-            chroma_fields[t] = blended.astype(np.float32)
-
-    # 4. Texture-preserving object mask chroma transfer with soft feathering and Color Bible anchoring
-    strength = max(0.0, min(1.0, float(anchor_strength)))
-    if mask_archive is not None and strength > 0.0:
-        for t in range(T):
-            cur_ch = chroma_fields[t]
-            if cur_ch is None:
-                continue
-
-            for obj in mask_archive.objects:
-                if not mask_archive.has_mask(t, obj.obj_id):
-                    continue
-                mask = mask_archive.get_mask_at_size(t, obj.obj_id, H, W)
-                if mask is None:
-                    continue
-                fg = (mask > 0)
-                if np.count_nonzero(fg) == 0:
-                    continue
-
-                # Check if Color Bible anchor is defined for this object
-                anchor = _resolve_color_anchor(color_bible_anchors, obj)
-                if anchor is not None:
-                    target_a, target_b = anchor
-                    cur_a = cur_ch[fg, 0]
-                    cur_b = cur_ch[fg, 1]
-                    med_a = float(np.median(cur_a))
-                    med_b = float(np.median(cur_b))
-                    shift_a = target_a - med_a
-                    shift_b = target_b - med_b
-                    # Feather mask boundary smoothly inside foreground to avoid sharp chroma halos
-                    soft_fg = cv2.GaussianBlur(fg.astype(np.float32), (0, 0), sigmaX=1.5)
-                    soft_fg = np.where(fg, np.clip(soft_fg * 1.15, 0.25, 1.0), soft_fg * 0.25) * strength
-                    cur_ch[..., 0] += soft_fg * shift_a
-                    cur_ch[..., 1] += soft_fg * shift_b
-
-            chroma_fields[t] = cur_ch
-
-    # 5. Edge-aware Guided Filter smoothing & Strict L* Lock reconstruction
-    output_frames: list[np.ndarray] = []
-    for t in range(T):
-        raw_chroma = chroma_fields[t]
-        if raw_chroma is None:
-            raw_chroma = np.zeros((H, W, 2), dtype=np.float32)
-
-        guide = cleaned_frames_gray[t].astype(np.float32) / 255.0
-        filtered_a = guided_filter(guide, raw_chroma[..., 0], radius=radius, eps=eps)
-        filtered_b = guided_filter(guide, raw_chroma[..., 1], radius=radius, eps=eps)
-        filtered_chroma = np.stack([filtered_a, filtered_b], axis=-1)
-
-        # Enforce verbatim L* preservation
-        rgb_frame = apply_strict_l_lock(cleaned_frames_gray[t], filtered_chroma)
-        output_frames.append(rgb_frame)
-
-    return output_frames
+    frames = [_to_uint8_gray(frame) for frame in frames_gray]
+    for idx, frame in enumerate(frames):
+        if frame.shape != frames[0].shape:
+            raise ValueError(f"Frame {idx} shape {frame.shape} does not match initial frame {frames[0].shape}")
+    for k, image in keyframes_color.items():
+        if np.shape(image)[:2] != frames[0].shape:
+            raise ValueError(f"Keyframe {k} shape {np.shape(image)} does not match shot {frames[0].shape}")
+    return list(stream_shot_colors(
+        lambda start, end: frames[start:end], len(frames), keyframes_color, mask_archive, color_bible_anchors,
+        radius, eps, flow_preset, flow_scale, anchor_strength,
+    ))
 
 
 def colorize_shot_osi_masked_lab(

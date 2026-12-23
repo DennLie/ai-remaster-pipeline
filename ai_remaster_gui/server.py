@@ -4179,6 +4179,8 @@ class PipelineApp:
             if values.get("limit") and str(values["limit"]).strip():
                 cmd.extend(["--limit", str(values["limit"]).strip()])
             cmd.extend(["--reference-runner", runner])
+            if values.get("further_stills") == "false":
+                cmd.append("--no-further-stills")
             if film_id:
                 cmd.extend(["--film-id", film_id])
             if color_bible_db:

@@ -15,6 +15,7 @@ import io
 import os
 import random
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -36,10 +37,14 @@ try:
         resolve_path,
         resumable_output,
         root_relative,
+        signature_path,
         write_signature,
     )
 except ImportError:
     ROOT = REPO_ROOT
+
+    def signature_path(path: Path) -> Path:
+        return path.with_suffix(path.suffix + ".sig.json")
 
     def resolve_path(path: Path | str) -> Path:
         p = Path(path)
@@ -60,6 +65,15 @@ except ImportError:
     def write_signature(path: Path, sig: dict[str, Any]) -> None:
         return None
 
+
+from scripts.reference_sets import (
+    EXTRA_REFERENCES_FIELD,
+    STILLS_DECIDED_FIELD,
+    additional_references,
+    append_reference_item,
+    expanded_reference_rows,
+    update_reference_item,
+)
 
 try:
     from scripts.dependency_manager import ensure_ddcolor_model, resolve_ddcolor_target
@@ -137,6 +151,8 @@ def get_commercial_settings(settings: Mapping[str, Any] | None = None) -> Mappin
 
 DEFAULT_MODEL_PATH = ROOT / "models" / "ddcolor" / "ddcolor_paper_tiny.pth"
 DEFAULT_OUTPUT_ROOT = ROOT / "intermediate" / "outpainted_references_color"
+GREY_STILLS_ROOT = ROOT / "intermediate" / "outpainted_references"
+EDITED_STILLS_ROOT = ROOT / "intermediate" / "outpainted_references_color_edits"
 
 
 class DDColorModel(nn.Module):
@@ -533,6 +549,85 @@ def write_manifest_lines(
     tmp_path.replace(manifest_path)
 
 
+def own_color_still(source: Path) -> Path | None:
+    """Where the colour version of an extracted still belongs: under its own film, with its own name."""
+    if not source.is_relative_to(GREY_STILLS_ROOT):
+        return None
+    return DEFAULT_OUTPUT_ROOT / source.relative_to(GREY_STILLS_ROOT)
+
+
+def frame_number(text: Any) -> int | None:
+    try:
+        return int(float(text))
+    except (TypeError, ValueError):
+        return None
+
+
+def source_video(comments: list[str]) -> Path | None:
+    listed = next((line.split("=", 1)[1].strip() for line in comments if line.startswith("# source_video=")), "")
+    video = resolve_path(listed) if listed else None
+    return video if video is not None and video.is_file() else None
+
+
+def add_further_stills(video: Path, rows: list[dict[str, str]], limit: int | None) -> None:
+    """Give shots that show much more than their first still further ones. A shot is only looked at once,
+    and not at all if it has further stills already."""
+    from scripts.common import format_time, image_info, video_info
+    from scripts.further_stills import frames_for_further_stills
+    from scripts.generate_references import read_frame, write_png
+
+    fps = float(video_info(video)["fps"])
+    shots: list[tuple[int, dict[str, str], Path, dict[str, Any]]] = []
+    for index, row in enumerate(rows[:limit]):
+        start, end, still = (frame_number(row.get(key)) for key in ("start_frame", "end_frame", "selected_frame"))
+        grey = resolve_path(row["source_reference"]) if row.get("source_reference") else None
+        if (row.get("enabled") or "true").strip().lower() in {"false", "0", "no", "off"} or grey is None or not grey.is_file():
+            continue
+        if start is None or end is None or still is None or additional_references(row) or row.get(STILLS_DECIDED_FIELD) == f"{start}-{end}":
+            continue
+        shots.append((index, row, grey, {"start": start, "end": end, "first_still": still, "fps": fps, **image_info(grey)}))
+    if not shots:
+        return
+    print(f"Looking for shots that need more than one still: {len(shots)} shot(s)", flush=True)
+    with ThreadPoolExecutor(max_workers=max(1, min(4, (os.cpu_count() or 2) // 2))) as pool:
+        for (index, row, grey, shot), frames in zip(shots, pool.map(lambda item: frames_for_further_stills(video, **item[3]), shots)):
+            for frame in frames:
+                picture = cv2.cvtColor(read_frame(video, frame), cv2.COLOR_BGR2GRAY)
+                if picture.shape != (shot["height"], shot["width"]):
+                    picture = cv2.resize(picture, (shot["width"], shot["height"]), interpolation=cv2.INTER_LANCZOS4)
+                source = grey.with_name(f"cut_{index:04d}_{format_time(frame / fps).replace(':', '.')}.png")
+                write_png(source, picture)
+                append_reference_item(row, {
+                    "selected_frame": frame,
+                    "source_reference": root_relative(source),
+                    "color_reference": root_relative(own_color_still(source) or DEFAULT_OUTPUT_ROOT / source.name),
+                })
+            row[STILLS_DECIDED_FIELD] = f"{shot['start']}-{shot['end']}"
+            if frames:
+                print(f"Shot {index + 1} moves on to other parts of the scene: {len(frames)} further still(s)", flush=True)
+
+
+def save_changes(manifest_path: Path, before: list[dict[str, str]], after: list[dict[str, str]]) -> None:
+    """Put the changed columns into the shot list as it is now: it may have been edited during the run."""
+    comments, fieldnames, rows = read_manifest_lines(manifest_path)
+
+    def span(row: dict[str, str]) -> tuple[str, ...]:
+        return tuple(row.get(key) or "" for key in ("start_frame", "end_frame", "end", "source_reference"))
+
+    moved = {span(old): index for index, old in enumerate(before)}
+    for index, row in enumerate(rows):
+        same = index if index < len(before) and span(before[index]) == span(row) else moved.get(span(row))
+        if same is None:
+            continue
+        for key, value in after[same].items():
+            listed = before[same].get(key) or ""
+            if (value or "") != listed and (row.get(key) or "") == listed:
+                row[key] = value
+                if key not in fieldnames:
+                    fieldnames.append(key)
+    write_manifest_lines(manifest_path, comments, fieldnames, rows)
+
+
 def process_manifest(
     manifest_path: Path,
     output_manifest_path: Path | None,
@@ -551,14 +646,25 @@ def process_manifest(
     confidence_threshold: float = 0.8,
     reference_runner: str = "guided_only",
     allow_builtin_arch: bool = False,
+    further_stills: bool = True,
+    match_stills: bool = True,
 ) -> int:
     """Process reference rows in a manifest with resumable signatures and optional Color Bible review gate."""
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Manifest file not found: {manifest_path}")
 
     comments, fieldnames, rows = read_manifest_lines(manifest_path)
+    listed = [dict(row) for row in rows]
     if "color_reference" not in fieldnames:
         fieldnames.append("color_reference")
+
+    video = source_video(comments) if further_stills and row_index is None else None
+    if video is not None:
+        add_further_stills(video, rows, limit)
+        fieldnames.extend(key for key in (STILLS_DECIDED_FIELD, EXTRA_REFERENCES_FIELD) if key not in fieldnames)
+        if output_manifest_path in (None, manifest_path):
+            save_changes(manifest_path, listed, rows)
+            listed = [dict(row) for row in rows]
 
     color_bible_service = None
     matcher = None
@@ -579,18 +685,17 @@ def process_manifest(
             color_bible_service = None
 
     try:
-        expanded_rows: list[dict[str, str]]
-        try:
-            from scripts.reference_sets import expanded_reference_rows
-            expanded_rows = expanded_reference_rows(rows)
-        except Exception:
-            expanded_rows = [{**r, "_shot_index": str(i), "_reference_index": "0"} for i, r in enumerate(rows)]
+        expanded_rows = expanded_reference_rows(rows)
 
         model: nn.Module | None = None
         if not dry_run:
             model = load_model(model_path, device=device, allow_builtin_arch=allow_builtin_arch)
 
         count = 0
+        held_back: list[int] = []
+        coloured: dict[Path, dict[str, Any]] = {}
+        # Stills are matched at the end. After a stop before that, the next run makes the unmatched ones again.
+        matching = match_stills and not dry_run and output_manifest_path in (None, manifest_path)
         for exp_idx, row in enumerate(expanded_rows):
             shot_idx = int(row.get("_shot_index", exp_idx))
             ref_idx = int(row.get("_reference_index", 0))
@@ -630,16 +735,28 @@ def process_manifest(
                             color_bible_service.update_shot_qc_status(film_id, shot_idx, "needs_review")
                         except Exception:
                             pass
+                    held_back.append(shot_idx + 1)
                     print(f"[Review Gate] Shot {shot_idx:04d} paused for human review: {', '.join(match_result.review_reasons)}", flush=True)
                     continue
 
             # Destination color reference path
-            if output_root and (output_root != DEFAULT_OUTPUT_ROOT or not row.get("color_reference")):
+            current = resolve_path(row["color_reference"]) if row.get("color_reference") else None
+            current = None if current == source_path else current
+            own = own_color_still(source_path)
+            if output_root and output_root != DEFAULT_OUTPUT_ROOT:
                 target_path = resolve_path(output_root) / source_path.name
-            elif row.get("color_reference"):
-                target_path = resolve_path(row["color_reference"])
+            elif current is None:
+                target_path = own or DEFAULT_OUTPUT_ROOT / source_path.name
             else:
-                target_path = DEFAULT_OUTPUT_ROOT / source_path.name
+                # Taken over from another shot or film, or edited by hand: the file is not this shot's to overwrite.
+                elsewhere = own is not None and current != own and any(
+                    current.is_relative_to(root) for root in (DEFAULT_OUTPUT_ROOT, EDITED_STILLS_ROOT)
+                )
+                if not force and current.is_file() and (elsewhere or not signature_path(current).is_file()):
+                    print(f"Keep {shot_idx:04d}: {current} was taken over, edited or chosen by hand", flush=True)
+                    count += 1
+                    continue
+                target_path = own if elsewhere else current
 
             sig = {
                 # 2: stills made before the DDColor port was corrected have wrong colours.
@@ -658,8 +775,7 @@ def process_manifest(
                 "color_bible_version": getattr(match_result, "color_bible_version", None),
             }
             if not force and resumable_output(target_path, sig, image_like=source_path):
-                if ref_idx == 0:
-                    rows[shot_idx]["color_reference"] = root_relative(target_path)
+                update_reference_item(rows[shot_idx], ref_idx, {"color_reference": root_relative(target_path)})
                 print(f"Reuse {shot_idx:04d}: {target_path}", flush=True)
                 count += 1
                 continue
@@ -680,11 +796,9 @@ def process_manifest(
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
             Image.fromarray(colorized_rgb).save(target_path)
-            write_signature(target_path, sig)
-            if ref_idx == 0 and not rows[shot_idx].get("color_reference"):
-                rows[shot_idx]["color_reference"] = root_relative(target_path)
-            elif ref_idx == 0 and output_root:
-                rows[shot_idx]["color_reference"] = root_relative(target_path)
+            write_signature(target_path, {**sig, "matched": False} if matching else sig)
+            coloured[target_path] = sig
+            update_reference_item(rows[shot_idx], ref_idx, {"color_reference": root_relative(target_path)})
             if record_ref_compliance is not None and match_result is not None:
                 try:
                     record_ref_compliance(
@@ -701,8 +815,23 @@ def process_manifest(
             print(f"[{count}] Colorized reference: {source_path.name} -> {target_path}", flush=True)
 
         dst_manifest = output_manifest_path or manifest_path
-        write_manifest_lines(dst_manifest, comments, fieldnames, rows)
+        if dst_manifest == manifest_path:
+            save_changes(manifest_path, listed, rows)
+            if matching and coloured:
+                from scripts.match_stills import match_new_stills
+
+                match_new_stills(manifest_path, coloured)
+                for path, made_with in coloured.items():
+                    write_signature(path, made_with)
+        else:
+            write_manifest_lines(dst_manifest, comments, fieldnames, rows)
         print(f"Updated manifest saved to: {dst_manifest} ({count} stills colorized)", flush=True)
+        if held_back:
+            print(
+                f"Not coloured, waiting for your review: shot {', '.join(map(str, dict.fromkeys(held_back)))}. "
+                "The colouring will not start until these shots have a colour still or are switched off.",
+                flush=True,
+            )
         return count
     finally:
         if color_bible_service is not None:
@@ -787,6 +916,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help="Reference index within --row-index (default: 0).",
+    )
+    parser.add_argument(
+        "--no-further-stills",
+        dest="further_stills",
+        action="store_false",
+        help="Do not add stills to shots that show much more than their first still.",
+    )
+    parser.add_argument(
+        "--no-match-stills",
+        dest="match_stills",
+        action="store_false",
+        help="Leave each new still as the model coloured it, even where other stills show the same place in other colours.",
     )
     parser.add_argument(
         "--seed",
@@ -937,6 +1078,8 @@ def main() -> int:
             confidence_threshold=args.confidence_threshold,
             reference_runner=args.reference_runner,
             allow_builtin_arch=True,
+            further_stills=args.further_stills,
+            match_stills=args.match_stills,
         )
 
     # Compliance reporting

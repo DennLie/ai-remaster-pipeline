@@ -5,6 +5,8 @@ from typing import Any
 
 
 EXTRA_REFERENCES_FIELD = "additional_references"
+# The frame range for which the number of stills was decided: stills the user removes do not come back.
+STILLS_DECIDED_FIELD = "stills_decided_for"
 REFERENCE_KEYS = ("selected_frame", "source_reference", "color_reference", "prompt")
 # Kept only when set, so references without an edit history or an own guide strength encode
 # exactly as before. guide_strength is one reference's LTX Colorizer guide strength (0-1).

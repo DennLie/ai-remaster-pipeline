@@ -54,7 +54,7 @@ def shot_spans(manifest: Path, video: Path | None = None) -> dict[int, ShotSpan]
     if not rows or not source.is_file():
         return {}
     info = colorizer.video_info(source)
-    plan, _transitions = colorizer.shot_plan(rows, int(info["frames"]), float(info["fps"]))
+    plan, _transitions = colorizer.film_plan(manifest, rows, int(info["frames"]), float(info["fps"]))
     return {
         number: ShotSpan(source, item["start"], item["end"] - item["start"], colorizer.optional_int(row.get("selected_frame")))
         for number, row, item in zip(colorizer.manifest_shot_numbers(manifest, rows), rows, plan)

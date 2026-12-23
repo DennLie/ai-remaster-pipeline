@@ -1,16 +1,22 @@
 """Shot boundaries must sit exactly on hard cuts and still catch real dissolves."""
 from __future__ import annotations
 
+import io
+import shutil
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import generate_references as shots  # noqa: E402
+from reference_sets import additional_references, append_reference_item  # noqa: E402
 
 FPS = 24.0
 ARGS = SimpleNamespace(
@@ -60,6 +66,67 @@ class ShotDetectionTests(unittest.TestCase):
 
     def test_continuous_shot_has_no_boundary(self) -> None:
         self.assertEqual(boundaries(pan(scene(2), 300)), [])
+
+    def test_a_short_shot_between_two_hard_cuts_is_kept(self) -> None:
+        frames = [*pan(scene(0), 60), *pan(scene(1), 12), *pan(scene(2), 60)]
+        self.assertEqual(boundaries(frames), [60, 72])
+
+    def test_a_flash_of_light_does_not_add_short_shots(self) -> None:
+        frames = [*pan(scene(0), 60), *pan(scene(1), 60)]
+        for index in (*range(68, 71), *range(75, 83)):
+            frames[index] = cv2.convertScaleAbs(frames[index], alpha=0.5, beta=125)
+        self.assertEqual(boundaries(frames), [60])
+
+
+class ShotListTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="arp-shots-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def film(self, name: str, *seeds: int) -> Path:
+        path = self.dir / name
+        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"FFV1"), FPS, (320, 180))
+        for seed in seeds:
+            for frame in pan(scene(seed), 30):
+                writer.write(frame)
+        writer.release()
+        return path
+
+    def detect(self, film: Path) -> list[dict[str, str]]:
+        manifest = self.dir / f"{film.stem}.csv"
+        argv = ["generate_references.py", "--source-video", str(film), "--output-manifest", str(manifest),
+                "--reference-root", str(self.dir / "grey"), "--color-reference-root", str(self.dir / "colour")]
+        with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+            self.assertEqual(shots.main(), 0)
+        return shots.read_manifest(manifest)[2]
+
+    def test_a_still_taken_over_from_another_film_is_a_copy(self) -> None:
+        theirs = Path(self.detect(self.film("first.avi", 0, 1))[0]["color_reference"])
+        theirs.parent.mkdir(parents=True)
+        theirs.write_bytes(b"coloured by hand")
+        ours = Path(self.detect(self.film("second.avi", 0, 2))[0]["color_reference"])
+        self.assertEqual((theirs.parent, ours.parent), (self.dir / "colour" / "first", self.dir / "colour" / "second"))
+        self.assertEqual(ours.read_bytes(), b"coloured by hand")
+        ours.write_bytes(b"new")
+        self.assertEqual(theirs.read_bytes(), b"coloured by hand")
+
+    def test_further_stills_of_a_shot_are_refreshed_and_not_swept_away(self) -> None:
+        film = self.film("film.avi", 0, 1)
+        manifest = self.dir / "film.csv"
+        self.detect(film)
+        source, fields, rows = shots.read_manifest(manifest)
+        extra = Path(rows[1]["source_reference"]).with_name("cut_0001_0.00.02.000.png")
+        append_reference_item(rows[1], {"selected_frame": "48", "source_reference": str(extra), "color_reference": "c.png"})
+        from ai_remaster_gui.manifests import write_manifest_details
+
+        write_manifest_details(manifest, source, [*fields, "additional_references"], rows)
+        extra.write_bytes(b"old picture")
+        self.film("film.avi", 0, 2)  # the same cut, another picture
+        rows = self.detect(film)
+        self.assertEqual(additional_references(rows[1])[0]["selected_frame"], "48")
+        still = cv2.imread(str(extra), cv2.IMREAD_GRAYSCALE)
+        self.assertIsNotNone(still)
+        self.assertLess(cv2.absdiff(still, cv2.cvtColor(pan(scene(2), 30)[18], cv2.COLOR_BGR2GRAY)).mean(), 2)
 
 
 if __name__ == "__main__":

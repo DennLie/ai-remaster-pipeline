@@ -42,9 +42,11 @@ class Still:
     frame: int = 0
     number: int = 0  # 0 is the first still of the shot
 
-    @cached_property
+    change: np.ndarray | float = 0.0  # of a and b, at the small size
+
+    @property
     def picture(self) -> np.ndarray:
-        """The whole still in CIE Lab."""
+        """The whole still in CIE Lab. It is read each time, since a film has far more stills than fit into memory."""
         image = cv2.imread(str(self.path))
         if image is None:
             raise FileNotFoundError(f"The coloured still cannot be read: {self.path}")
@@ -52,8 +54,9 @@ class Still:
 
     @cached_property
     def lab(self) -> np.ndarray:
-        height, width = self.picture.shape[:2]
-        return cv2.resize(self.picture, (WIDTH, max(16, round(height * WIDTH / width))), interpolation=cv2.INTER_AREA)
+        picture = self.picture
+        height, width = picture.shape[:2]
+        return cv2.resize(picture, (WIDTH, max(16, round(height * WIDTH / width))), interpolation=cv2.INTER_AREA)
 
     @cached_property
     def grey(self) -> np.ndarray:
@@ -64,17 +67,26 @@ class Still:
         return cv2.SIFT_create(2000).detectAndCompute(self.grey, None)
 
     def recolour(self, change: np.ndarray) -> None:
-        """Add a change of a and b, given at the small size, to the whole still."""
-        height, width = self.picture.shape[:2]
-        self.picture[..., 1:] += cv2.resize(change, (width, height), interpolation=cv2.INTER_CUBIC)
+        """Add a change of a and b, given at the small size."""
         self.lab[..., 1:] += change
+        self.change = self.change + change
 
     def save(self, path: Path) -> None:
-        rgb = np.clip(cv2.cvtColor(self.picture, cv2.COLOR_LAB2BGR), 0, 1)
+        picture = self.picture
+        height, width = picture.shape[:2]
+        picture[..., 1:] += cv2.resize(self.change, (width, height), interpolation=cv2.INTER_CUBIC)
+        rgb = np.clip(cv2.cvtColor(picture, cv2.COLOR_LAB2BGR), 0, 1)
         part = path.with_name(f"{path.stem}.part.png")
         if not cv2.imwrite(str(part), np.round(rgb * 255).astype(np.uint8)):
             raise OSError(f"The matched still could not be written: {path}")
         part.replace(path)
+        if path == self.path:
+            self.change = 0.0
+
+    def forget(self) -> None:
+        """Free the memory; all of it can be read again."""
+        for key in ("lab", "grey", "points"):
+            self.__dict__.pop(key, None)
 
 
 def _grid(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
@@ -250,6 +262,8 @@ def match_new_stills(manifest: Path, new_paths: Iterable[Path]) -> int:
         if still.path not in waiting:
             continue
         nearest = sorted(settled, key=lambda other: (other.shot != still.shot, abs(other.frame - still.frame)))
+        for other in nearest[NEAR_STILLS:]:
+            other.forget()
         shared = match(still, nearest[:NEAR_STILLS], between)
         if shared:
             still.save(still.path)
@@ -283,6 +297,7 @@ def follow_still(manifest: Path, leader: Path) -> int:
             set_reference_colour(str(manifest), still.shot, still.number, rel(edited), rel(still.path))
             changed += 1
             print(f"The still of shot {still.shot + 1} follows.", flush=True)
+        still.forget()
     return changed
 
 

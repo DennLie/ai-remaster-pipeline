@@ -24,7 +24,7 @@ from .sam_masks import sam2_mask_for_image
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
-from common import frame_range_input  # noqa: E402
+from common import frame_range_input, signature_path  # noqa: E402
 from reference_sets import (  # noqa: E402
     EXTRA_REFERENCES_FIELD,
     additional_references,
@@ -768,6 +768,7 @@ def install_custom_color_reference(manifest_text: str, index: int, reference_ind
 
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
+    signature_path(target).unlink(missing_ok=True)  # chosen by hand: no run may replace it
     update_reference_item(rows[index], reference_index, {"color_reference": rel(target)})
     _write_reference_row(manifest, source_video, fieldnames, rows, index)
     state.APP.log.append(f"Installed custom color reference {reference_index + 1} for shot {index + 1}: {rel(target)}")
@@ -1200,6 +1201,8 @@ def regenerate_reference_image(manifest_text: str, index: int, reference_index: 
         state.APP.log.append(line)
     if result.returncode != 0:
         raise RuntimeError(f"Reference regeneration failed with exit code {result.returncode}.")
+    # A still that belonged to another shot or film is left alone; the new one has its own file.
+    output = reference_row_io(manifest_text, index, reference_index)[3]
     state.APP.log.append(f"Regenerated colour reference for shot {index + 1}: {output}")
     return {"color_reference": output}
 

@@ -1,12 +1,13 @@
 ﻿#!/usr/bin/env python3
 from __future__ import annotations
 
-import argparse, csv, io, json
+import argparse, csv, io, json, shutil
 from dataclasses import dataclass
 from pathlib import Path
 import cv2
 import numpy as np
 from common import ROOT, file_fingerprint, format_time, resolve_path, root_relative, safe_stem, resumable_output, signature_path, write_signature
+from reference_sets import additional_references
 
 DEFAULT_REFERENCE_ROOT = ROOT / 'intermediate' / 'outpainted_references'
 DEFAULT_COLOR_REFERENCE_ROOT = ROOT / 'intermediate' / 'outpainted_references_color'
@@ -199,6 +200,7 @@ def refine_boundary(samples, start, end):
 
 def detect_shots(samples, info, args):
     min_frames = max(1, int(round(args.min_shot_seconds * info.fps)))
+    min_cut_frames = max(1, int(round(args.min_shot_seconds * info.fps / 4)))
     dedupe = max(1, int(round(args.boundary_dedupe_seconds * info.fps)))
     dissolve_window = max(1, int(round(args.dissolve_window_seconds * info.fps)))
     dissolve_gap = max(min_frames, int(round(args.dissolve_min_gap_seconds * info.fps)))
@@ -238,6 +240,14 @@ def detect_shots(samples, info, args):
         next_dissolve = dissolve_scores[i + 1] if i + 1 < len(dissolve_scores) else 0.0
         dissolve_peak = dissolve >= previous_dissolve and dissolve >= next_dissolve
         hard = hard_cuts[i]
+        # Soon after another cut only a clean one counts: a single jump to another picture. A flash
+        # of light or a flickering sign jumps as far in brightness, but keeps its outlines.
+        clean_cut = (
+            hard
+            and cur.frame - last >= min_cut_frames
+            and scores[i] >= 3 * max(scores[i - 1], *scores[i + 1:i + 2])
+            and hash_distance(prev.dhash, cur.dhash) >= 0.35
+        )
         gradual = (
             args.anchor_threshold > 0
             and cur.frame - last >= int(round(args.anchor_min_seconds * info.fps))
@@ -255,17 +265,18 @@ def detect_shots(samples, info, args):
             # suppress the real cut as too close to the boundary just added.
             and not any(hard_cuts[max(1, i - dissolve_window):i + dissolve_window + 1])
         )
-        if far and (hard or gradual or cross):
+        if clean_cut or far and (hard or gradual or cross):
+            min_gap = min_frames
             if hard:
                 boundary = cur.frame
-                this_dedupe = min_frames
+                min_gap = this_dedupe = min_cut_frames
             elif cross:
                 boundary = cur.frame
                 this_dedupe = dedupe
             else:
                 boundary = refine_boundary(samples, max(0, i - 3), i)
                 this_dedupe = dedupe
-            if boundary - last >= min_frames and not near(boundaries, boundary, this_dedupe):
+            if boundary - last >= min_gap and not near(boundaries, boundary, this_dedupe):
                 boundaries.append(boundary)
                 last = boundary
                 anchor = cur
@@ -309,8 +320,8 @@ def build_rows(args,source_path,info,shots):
         for cpath,csample in candidates:
             score=reuse_similarity_score(selected,csample)
             if score<best: best=score; reused=cpath
-        if reused is not None and best<=args.existing_reuse_threshold: color=reused
-        rows.append(ReferenceRow(index,shot.start_frame,shot.end_frame,selected.frame,selected.time,src,color,reused if color==reused else None))
+        if best>args.existing_reuse_threshold or reused==color: reused=None
+        rows.append(ReferenceRow(index,shot.start_frame,shot.end_frame,selected.frame,selected.time,src,color,reused))
         if args.limit is not None and len(rows)>=args.limit: break
     return rows
 
@@ -378,6 +389,17 @@ def manifest_reference_rows(rows,fps):
         color=resolve_path(row['color_reference']) if row.get('color_reference') else None
         out.append(ReferenceRow(index,start,end,frame,frame/fps,src,color))
     return out
+
+def extra_reference_rows(rows,fps):
+    """The further stills of these manifest rows: refreshed with the first ones, not pruned as orphans."""
+    items=[(index,item) for index,row in enumerate(rows) for item in additional_references(row) if item['source_reference'] and item['selected_frame']]
+    return [ReferenceRow(index,0,0,frame,frame/fps,resolve_path(item['source_reference']),None) for index,item in items for frame in [int(float(item['selected_frame']))]]
+
+def copy_reused_colors(rows):
+    """Give each shot its own copy of a still taken over from elsewhere: colouring it again must not change the other film."""
+    for row in rows:
+        if row.reused_color_from and row.reused_color_from!=row.color_reference and not row.color_reference.exists():
+            row.color_reference.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(row.reused_color_from,row.color_reference)
 
 def cuts_still_fit(manifest,source_path,info,args):
     """The existing shots still describe this video: it is the manifest's own video, with the same
@@ -472,7 +494,7 @@ def main():
         _source,_fields,rows=read_manifest(manifest)
         print(f'Keeping all {len(rows)} shots and their edits: the video changed but its length and the detection settings did not. Refreshing the reference frames only.')
         if args.dry_run: return 0
-        extract_frames(args,source_path,info,manifest_reference_rows(rows,info.fps),fingerprint)
+        extract_frames(args,source_path,info,manifest_reference_rows(rows,info.fps)+extra_reference_rows(rows,info.fps),fingerprint)
         write_signature(manifest,sig)
         print(f'Reuse shot manifest: {manifest}'); return 0
     samples=sample_video(source_path,info,args)
@@ -491,7 +513,8 @@ def main():
     if args.dry_run:
         print(f'Dry run; would write {manifest}')
         return 0
-    extract_frames(args,source_path,info,rows,fingerprint)
+    extract_frames(args,source_path,info,rows+extra_reference_rows(kept.values(),info.fps),fingerprint)
+    copy_reused_colors(rows)
     write_manifest(manifest,source_path,rows,info,kept,previous_fields)
     write_signature(manifest,sig)
     print(f'Wrote manifest: {manifest}')

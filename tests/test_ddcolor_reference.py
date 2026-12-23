@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import csv
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -23,6 +26,7 @@ from ai_remaster_gui.commercial_policy import (
     evaluate_component,
     stage_issue,
 )
+from ai_remaster_gui import references
 from ai_remaster_gui.config import ROOT
 from ai_remaster_gui.runtime_settings import base_settings
 from scripts.ddcolor_reference import (
@@ -37,7 +41,10 @@ from scripts.ddcolor_reference import (
     write_manifest_lines,
 )
 import scripts.ddcolor_reference as ddcolor_script
+from scripts import further_stills
 from scripts.ddcolor_arch import DDColorOfficial, _LastPixelShuffleICNR, _UnetBlockWide
+from scripts.osi_masked_lab import apply_strict_l_lock
+from scripts.reference_sets import reference_items, remove_reference_item
 
 
 class DDColorReferenceTests(unittest.TestCase):
@@ -729,6 +736,228 @@ class DDColorReferenceTests(unittest.TestCase):
         self.assertEqual(model["status"], "allowed_osi")
         self.assertEqual(model["license"], "Apache-2.0")
         self.assertIn("DDColor", model["reason"])
+
+
+class StillsCase(unittest.TestCase):
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name).resolve()
+        self.grey, self.colour = self.dir / "outpainted_references", self.dir / "outpainted_references_color"
+        for name, value in {
+            "GREY_STILLS_ROOT": self.grey, "DEFAULT_OUTPUT_ROOT": self.colour, "EDITED_STILLS_ROOT": self.dir / "edits",
+        }.items():
+            patcher = patch.object(ddcolor_script, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def still(self, path: Path, value: int) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(np.full((16, 24, 3), value, dtype=np.uint8)).save(path)
+        return path
+
+    def shot_list(self, film: str, *rows: dict[str, object]) -> Path:
+        path = self.dir / f"{film}.csv"
+        fields = ["enabled", "start_frame", "end_frame", "selected_frame", "source_reference", "color_reference", "prompt", "additional_references"]
+        write_manifest_lines(path, ["# source_video=x.mkv\n"], fields, [{"enabled": "true", **{key: str(value) for key, value in row.items()}} for row in rows])
+        return path
+
+    def colour_stills(self, manifest: Path, **options: object) -> list[dict[str, str]]:
+        options = {"output_root": self.colour, **options}
+        process_manifest(manifest, None, model_path=Path("none.pth"), dry_run=True, **options)
+        return read_manifest_lines(manifest)[2]
+
+    def row(self, film: str, name: str, color: Path, value: int = 90) -> dict[str, object]:
+        return {"start_frame": 0, "end_frame": 9, "selected_frame": 4, "source_reference": self.still(self.grey / film / name, value), "color_reference": color}
+
+
+class StillOwnershipTests(StillsCase):
+    """A coloured still that belongs to another shot, another film or the user is never written over."""
+
+    def test_a_still_of_another_film_or_shot_is_used_but_never_written(self) -> None:
+        for owner in ("first", "second"):
+            with self.subTest(owner=owner):
+                theirs = self.colour / owner / "cut_0003_c.png"
+                self.colour_stills(self.shot_list("first", self.row(owner, "cut_0003_c.png", theirs)))
+                before = theirs.read_bytes()
+                own = self.colour / "second" / "cut_0000_a.png"
+                own.unlink(missing_ok=True)
+                manifest = self.shot_list("second", self.row("second", "cut_0000_a.png", theirs, value=140))
+                self.assertEqual(self.colour_stills(manifest)[0]["color_reference"], str(theirs))
+                self.assertFalse(own.exists())
+                for run in range(2):  # asked for, and asked for again
+                    self.assertEqual(self.colour_stills(manifest, force=True)[0]["color_reference"], str(own))
+                    self.assertTrue(own.is_file())
+                self.assertEqual(theirs.read_bytes(), before)
+
+    def test_a_missing_still_is_made_in_the_folder_of_its_own_film(self) -> None:
+        manifest = self.shot_list("second", self.row("second", "cut_0000_a.png", self.colour / "first" / "cut_0003_c.png"))
+        own = self.colour / "second" / "cut_0000_a.png"
+        self.assertEqual(self.colour_stills(manifest)[0]["color_reference"], str(own))
+        self.assertTrue(own.is_file())
+        self.assertFalse((self.colour / "first").exists())
+
+    def test_stills_made_or_edited_by_hand_stay(self) -> None:
+        for path in (self.colour / "film" / "cut_0000_a.png", self.dir / "edits" / "film" / "shot_0000" / "edit_1.png"):
+            with self.subTest(path=path.name):
+                before = self.still(path, 77).read_bytes()
+                rows = self.colour_stills(self.shot_list("film", self.row("film", "cut_0000_a.png", path)))
+                self.assertEqual((rows[0]["color_reference"], path.read_bytes()), (str(path), before))
+
+    def test_a_picture_chosen_by_the_user_stays_when_the_grey_still_changes(self) -> None:
+        manifest = self.shot_list("film", self.row("film", "cut_0000_a.png", ""))
+        self.colour_stills(manifest)
+        chosen = self.still(self.dir / "chosen.png", 200)
+        with patch.object(references, "browse_path", return_value=str(chosen)), patch.object(references.state, "APP", MagicMock()):
+            references.install_custom_color_reference(str(manifest), 0)
+        self.still(self.grey / "film" / "cut_0000_a.png", 30)
+        self.assertEqual(Path(self.colour_stills(manifest)[0]["color_reference"]).read_bytes(), chosen.read_bytes())
+
+    def test_edits_made_during_the_run_are_kept(self) -> None:
+        manifest = self.shot_list("film", self.row("film", "cut_0000_a.png", ""), {**self.row("film", "cut_0001_b.png", ""), "start_frame": 9, "end_frame": 20})
+        colour = ddcolor_script.colorize_frame
+
+        def edit_meanwhile(*args: object, **kwargs: object) -> np.ndarray:
+            comments, fields, rows = read_manifest_lines(manifest)
+            rows[-1]["prompt"] = "typed meanwhile"
+            write_manifest_lines(manifest, comments, fields, rows[-1:])  # and the first shot removed
+            return colour(*args, **kwargs)
+
+        with patch.object(ddcolor_script, "colorize_frame", edit_meanwhile):
+            rows = self.colour_stills(manifest)
+        self.assertEqual([row["prompt"] for row in rows], ["typed meanwhile"])
+        self.assertEqual(rows[0]["color_reference"], str(self.colour / "film" / "cut_0001_b.png"))
+
+    def test_shots_held_back_for_review_are_named_at_the_end(self) -> None:
+        manifest = self.shot_list("film", self.row("film", "cut_0000_a.png", ""), {**self.row("film", "cut_0001_b.png", ""), "start_frame": 9, "end_frame": 20})
+
+        def resolve(rows: list[dict[str, str]], index: int, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(needs_review=index == 1, review_reasons=["colour not approved"], color_bible_version="v", retrieved_ref_ids=[])
+
+        log = io.StringIO()
+        with patch("ai_remaster_gui.semantic_matching.ColorBibleMatcher.resolve_references", resolve), redirect_stdout(log):
+            rows = self.colour_stills(manifest, film_id="film", color_bible_db=self.dir / "bible.db")
+        self.assertIn("Not coloured, waiting for your review: shot 2.", log.getvalue())
+        self.assertEqual([(row.get("qc_status") or "", bool(row["color_reference"])) for row in rows], [("", True), ("needs_review", False)])
+
+
+class FurtherStillsTests(StillsCase):
+    """A shot that moves on to other parts of the scene gets more stills, and stills of one place agree."""
+
+    FPS, HEIGHT, WIDTH, PAN = 8, 120, 200, 32
+
+    def setUp(self) -> None:
+        super().setUp()
+        rng = np.random.default_rng(3)
+        scene = cv2.resize(rng.integers(40, 215, (15, 60), dtype=np.uint8), None, fx=8, fy=8, interpolation=cv2.INTER_CUBIC)
+        self.pan = [scene[:, 8 * frame : 8 * frame + self.WIDTH].copy() for frame in range(self.PAN)]
+        self.video = self.dir / "film.avi"
+        writer = cv2.VideoWriter(str(self.video), cv2.VideoWriter_fourcc(*"FFV1"), self.FPS, (self.WIDTH, self.HEIGHT))
+        for picture in [*self.pan, *[scene[:, : self.WIDTH]] * self.PAN]:
+            writer.write(cv2.cvtColor(picture, cv2.COLOR_GRAY2BGR))
+        writer.release()
+
+    def shot(self, number: int, **columns: object) -> dict[str, object]:
+        """The first shot pans across the scene, the second one stands still."""
+        start = number * self.PAN
+        source = self.grey / "film" / f"cut_{number:04d}_first.png"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(self.pan[16] if number == 0 else self.pan[0]).convert("RGB").save(source)
+        return {
+            "start_frame": start, "end_frame": start + self.PAN, "selected_frame": start + 16, "source_reference": source,
+            "color_reference": self.colour / "film" / source.name, **columns,
+        }
+
+    def shot_list(self, film: str, *rows: dict[str, object]) -> Path:
+        path = super().shot_list(film, *rows)
+        path.write_text(path.read_text(encoding="utf-8").replace("x.mkv", str(self.video)), encoding="utf-8")
+        return path
+
+    def test_only_shots_that_show_more_than_their_first_still_get_others(self) -> None:
+        rows = self.colour_stills(self.shot_list("film", self.shot(0), self.shot(1), self.shot(0, enabled="false")))
+        items = [reference_items(row) for row in rows]
+        self.assertEqual([len(item) for item in items], [len(items[0]), 1, 1])
+        frames = [int(item["selected_frame"]) for item in items[0]]
+        self.assertEqual(frames, sorted(frames, key=lambda frame: abs(frame - 16)))  # colours are handed on in this order
+        frames.sort()
+        # The pan shows a third of a new picture every nine frames.
+        self.assertEqual(len(frames), 3)
+        np.testing.assert_allclose(frames, [7, 16, 25], atol=2)
+        for item in items[0]:
+            self.assertTrue(Path(item["color_reference"]).is_file())
+            grey = cv2.imread(item["source_reference"], cv2.IMREAD_GRAYSCALE)
+            np.testing.assert_allclose(grey, self.pan[int(item["selected_frame"])], atol=2)
+
+    def test_what_the_user_decided_about_the_stills_of_a_shot_stays(self) -> None:
+        manifest = self.shot_list("film", self.shot(0))
+        rows = self.colour_stills(manifest)
+        self.assertGreater(len(reference_items(rows[0])), 2)
+        comments, fields, rows = read_manifest_lines(manifest)
+        while len(reference_items(rows[0])) > 1:
+            remove_reference_item(rows[0], 1)
+        write_manifest_lines(manifest, comments, fields, rows)
+        self.assertEqual(len(reference_items(self.colour_stills(manifest)[0])), 1)
+
+        own = {"selected_frame": "9", "source_reference": str(self.still(self.grey / "film" / "own.png", 90)), "color_reference": "", "prompt": ""}
+        rows = self.colour_stills(self.shot_list("film", self.shot(0, additional_references=json.dumps([own]))))
+        self.assertEqual([item["selected_frame"] for item in reference_items(rows[0])], ["16", "9"])
+        rows = self.colour_stills(self.shot_list("film", self.shot(0)), further_stills=False)
+        self.assertEqual(len(reference_items(rows[0])), 1)
+
+    def test_a_very_long_pan_gets_a_limited_number_of_stills(self) -> None:
+        with patch.object(further_stills, "MAX_STILLS", 2), patch.object(further_stills, "WINDOW", 5):
+            frames = further_stills.frames_for_further_stills(self.video, 0, self.PAN, 0, self.FPS, self.HEIGHT, self.WIDTH)
+        self.assertEqual(len(frames), 1)
+        with patch.object(further_stills, "WINDOW", 5):  # read in small pieces, forwards and backwards
+            forwards = further_stills.frames_for_further_stills(self.video, 0, self.PAN, 0, self.FPS, self.HEIGHT, self.WIDTH)
+            backwards = further_stills.frames_for_further_stills(self.video, 0, self.PAN, 31, self.FPS, self.HEIGHT, self.WIDTH)
+        np.testing.assert_allclose(forwards, [9, 18, 27], atol=2)
+        np.testing.assert_allclose(backwards, [22, 13, 4], atol=2)
+
+    def test_a_run_that_was_stopped_before_the_stills_were_matched_is_made_up_for(self) -> None:
+        manifest = self.shot_list("film", self.shot(0), self.shot(1))
+        options = {"output_root": self.colour, "model_path": Path("none.pth"), "further_stills": False}
+        calls: list[int] = []
+
+        def grey(image: np.ndarray, **_: object) -> np.ndarray:
+            calls.append(1)
+            return image
+
+        with patch.object(ddcolor_script, "load_model"), patch.object(ddcolor_script, "colorize_frame", grey), redirect_stdout(io.StringIO()):
+            with patch("scripts.match_stills.match_new_stills", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                process_manifest(manifest, None, **options)
+            process_manifest(manifest, None, **options)
+            self.assertEqual(len(calls), 4)
+            process_manifest(manifest, None, **options)
+            self.assertEqual(len(calls), 4)
+
+    def test_stills_of_one_place_get_the_same_colours_and_stay_that_way(self) -> None:
+        tints = iter([(24, 12), (-22, 18), (4, -26), (-25, 25), (18, -20), (12, 24)])
+
+        def tinted(image: np.ndarray, **_: object) -> np.ndarray:
+            return apply_strict_l_lock(image[..., 0], np.full((*image.shape[:2], 2), next(tints), np.float32))
+
+        def hues(rows: list[dict[str, str]]) -> list[np.ndarray]:
+            stills = [cv2.imread(item["color_reference"]).astype(np.float32) / 255 for row in rows for item in reference_items(row)]
+            return [np.median(cv2.cvtColor(still, cv2.COLOR_BGR2Lab)[..., 1:], axis=(0, 1)) for still in stills]
+
+        manifest = self.shot_list("film", self.shot(0), self.shot(1))
+        options = {"output_root": self.colour, "model_path": Path("none.pth"), "further_stills": False}
+        with patch.object(ddcolor_script, "load_model"), patch.object(ddcolor_script, "colorize_frame", tinted), redirect_stdout(io.StringIO()):
+            process_manifest(manifest, None, **options)
+            first, second = hues(read_manifest_lines(manifest)[2])
+            self.assertLess(np.linalg.norm(first - (24, 12)), 4)
+            self.assertLess(np.linalg.norm(second - first), 4)
+
+            files = {path: path.read_bytes() for path in self.colour.rglob("*") if path.is_file()}
+            process_manifest(manifest, None, **options)
+            self.assertEqual({path: path.read_bytes() for path in self.colour.rglob("*") if path.is_file()}, files)
+
+            process_manifest(manifest, None, **options, force=True, row_index=1)  # one still again: it follows as well
+            self.assertLess(np.linalg.norm(hues(read_manifest_lines(manifest)[2])[1] - first), 4)
+            process_manifest(manifest, None, **options, force=True, row_index=1, match_stills=False)
+            self.assertLess(np.linalg.norm(hues(read_manifest_lines(manifest)[2])[1] - (-25, 25)), 4)
 
 
 if __name__ == "__main__":

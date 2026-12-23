@@ -143,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     info = colorize_video.video_info(args.colorized_video)
     rows = colorize_video.read_manifest(args.manifest)[1]
-    plan, _transitions = colorize_video.shot_plan(rows, int(info["frames"]), float(info["fps"]))
+    plan, _transitions = colorize_video.film_plan(args.manifest, rows, int(info["frames"]), float(info["fps"]))
     service = ColorBibleService(db_path=args.color_bible_db) if args.color_bible_db else None
     try:
         shots = [

@@ -223,6 +223,24 @@ class FilmTests(unittest.TestCase):
             [row] = read_manifest(manifest)
             self.assertEqual((row["qc_status"], row["qc_failure_codes"]), ("fail", "NO_STILL"))
 
+    def test_the_uncoloured_pictures_of_a_shot_that_is_switched_off_are_not_judged(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            video, manifest, still = folder / "film.avi", folder / "shots.csv", folder / "still.png"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"FFV1"), 24, (WIDTH, HEIGHT))
+            for colour in ({}, {"saturation": 0}):
+                for shift in range(FRAMES):
+                    writer.write(cv2.cvtColor(scene(shift, **colour), cv2.COLOR_RGB2BGR))
+            writer.release()
+            cv2.imwrite(str(still), cv2.cvtColor(scene(4), cv2.COLOR_RGB2BGR))
+            manifest.write_text(
+                f"# source_video={video}\nenabled,start_frame,end_frame,selected_frame,source_reference,color_reference\n"
+                f"true,0,{FRAMES},4,{still},{still}\nfalse,{FRAMES},{2 * FRAMES},{FRAMES + 4},{still},{still}\n", encoding="utf-8",
+            )
+            with redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(check_film(["--manifest", str(manifest), "--colorized-video", str(video)]), 0)
+            self.assertIn("1 fine, 0 to look at, 0 wrong", said.getvalue())
+
     def test_every_shot_gets_its_verdict_in_the_list_the_database_and_the_report(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)

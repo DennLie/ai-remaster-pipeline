@@ -100,12 +100,12 @@ class Film(unittest.TestCase):
             mask_uri=self.dir / "jacket_mask.png", auto_approve=True, approved_by="test",
         )
 
-    def render(self, shots: int = 3) -> tuple[str, np.ndarray]:
+    def render(self, *options: str) -> tuple[str, np.ndarray]:
         output = self.dir / "out.mkv"
         argv = [
             "colorize_video.py", "--manifest", str(self.manifest), "--method", "osi_masked_lab", "--output", str(output),
             "--masks-dir", str(self.masks), "--color-bible-db", str(self.db), "--film-id", "film",
-            "--anchor-strength", "1", "--compliance-output-dir", "",
+            "--anchor-strength", "1", "--compliance-output-dir", "", *options,
         ]
         log = io.StringIO()
         with mock.patch.object(sys, "argv", argv), mock.patch.object(colorize_video, "ROOT", self.dir), redirect_stdout(log):
@@ -117,7 +117,7 @@ class Film(unittest.TestCase):
             if not ok:
                 break
             frames.append(frame[..., ::-1])
-        self.assertEqual(len(frames), shots * SHOT)
+        self.assertEqual(len(frames), 3 * SHOT)
         return log.getvalue(), np.stack(frames)
 
     @staticmethod
@@ -156,9 +156,83 @@ class ColouringTests(Film):
         self.write_manifest(enabled=["true", "false", "true"])
         rows = colorize_video.read_manifest(self.manifest)[1]
         self.assertEqual(colorize_video.manifest_shot_numbers(self.manifest, rows), [0, 2])
-        _, frames = self.render(shots=2)
+        _, frames = self.render()
         self.assertLess(abs(self.redness(frames, 0)), 6)
+        self.assertGreater(self.redness(frames, 2), 40)
+
+    def tint(self, shot: int, rgb: tuple[int, int, int], extra_name: str = "") -> str:
+        """Colour still of a shot with a jacket in this colour."""
+        path = self.dir / f"colour{shot}{extra_name}.png"
+        still = cv2.imread(str(self.dir / f"ref{shot}.png"))
+        still[BOX] = rgb[::-1]
+        cv2.imwrite(str(path), still)
+        return str(path)
+
+    def segments(self) -> list[str]:
+        return sorted(path.name for path in (self.dir / ".cache/colorized_chunks/osi_masked_lab/film").glob("*.mkv"))
+
+    def test_shots_that_are_switched_off_stay_in_the_film_uncoloured(self) -> None:
+        stills = [self.tint(shot, (190, 60, 60)) for shot in range(3)]
+        for enabled in (["false", "true", "true"], ["true", "false", "true"], ["true", "true", "false"]):
+            with self.subTest(enabled=enabled):
+                self.write_manifest(color_reference=stills, enabled=enabled, fade_to_next=["true"] * 3, crossfade_seconds=["0.1"] * 3)
+                _, frames = self.render()
+                for shot in range(3):
+                    redness = self.redness(frames, shot)
+                    self.assertGreater(redness, 40) if enabled[shot] == "true" else self.assertLess(abs(redness), 6)
+                    self.assertAlmostEqual(float(frames[shot * SHOT + 2][0, 0].mean()), 90 + 30 * shot, delta=6)
+
+    def test_a_shot_without_a_colour_still_is_named_before_any_work(self) -> None:
+        missing = str(self.dir / "never_made.png")
+        self.write_manifest(color_reference=[str(self.dir / "ref0.png"), missing, ""], qc_status=["", "", "needs_review"])
+        with self.assertRaisesRegex(RuntimeError, r"shot 2, frame 8 \(.*never_made.png\); shot 3, frame 14 \(waits for review\)"):
+            self.render()
+        self.assertEqual(self.segments(), [])
+
+    def test_a_run_for_chosen_shots_does_not_pass_off_the_others_as_current(self) -> None:
+        self.render()
+        self.write_manifest(color_reference=[self.tint(shot, (190, 60, 60)) for shot in range(3)])
+        log, frames = self.render("--only-shots", "1")
+        self.assertIn("Shots 1, 3 changed since they were coloured", log)
         self.assertGreater(self.redness(frames, 1), 40)
+        self.assertLess(abs(self.redness(frames, 0)), 6)
+        log, frames = self.render()
+        self.assertGreater(self.redness(frames, 0), 40)
+        self.assertIn("Reuse colorized segment 2/3", log)
+        self.assertIn("Reuse colorized video", self.render()[0])
+
+    def test_merging_two_shots_leaves_the_clips_of_the_others_alone(self) -> None:
+        self.render()
+        self.assertEqual(self.segments(), ["segment_000000_000006.mkv", "segment_000006_000012.mkv", "segment_000012_000018.mkv"])
+        source, fields, rows = manifests.read_manifest_details(self.manifest)
+        rows[0]["end_frame"] = rows.pop(1)["end_frame"]
+        manifests.write_manifest_details(self.manifest, source, fields, rows)
+        log, _ = self.render()
+        self.assertIn("Colorize segment 1/2", log)
+        self.assertIn("Reuse colorized segment 2/2", log)
+
+    def test_clips_with_the_shot_number_in_their_name_are_still_used(self) -> None:
+        self.render()
+        folder = self.dir / ".cache/colorized_chunks/osi_masked_lab/film"
+        for path in folder.iterdir():
+            path.rename(folder / path.name.replace("segment_", "segment_0007_"))
+        (self.dir / "out.mkv").unlink()
+        log, _ = self.render()
+        self.assertEqual(log.count("Reuse colorized segment"), 3)
+
+    def test_deciding_the_number_of_stills_does_not_cause_a_new_render(self) -> None:
+        self.render()
+        self.write_manifest(stills_decided_for=["0-6", "6-12", "12-18"])
+        self.assertIn("Reuse colorized video", self.render()[0])
+
+    def test_the_shot_before_a_switched_off_one_keeps_its_length_and_its_masks(self) -> None:
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
+        self.set_colour((190, 60, 60))
+        archive(name="red jacket").save_npz(self.masks / "film_1.masks.npz")
+        self.write_manifest(enabled=["true", "true", "false"])
+        spans = shot_masks.shot_spans(self.manifest)
+        self.assertEqual({number: (span.start, span.count) for number, span in spans.items()}, {0: (0, SHOT), 1: (SHOT, SHOT)})
+        self.assertGreater(self.redness(self.render()[1], 1), 40)
 
     def test_only_the_colours_and_masks_of_this_film_make_a_step_run_again(self) -> None:
         command = [

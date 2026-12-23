@@ -52,6 +52,9 @@ class ColorizationCliContractsTests(unittest.TestCase):
         self.assertEqual(dd_args.film_id, "film_abc")
         self.assertEqual(str(dd_args.color_bible_db).replace("\\", "/"), "manifests/color_bible.db")
         self.assertEqual(dd_args.model_variant, "piddnad/ddcolor_paper_tiny")
+        self.assertTrue(dd_args.further_stills)
+        cmd_dd = app_inst._references_command({}, {"method": "ddcolor", "manifest": "m.csv", "further_stills": "false"})
+        self.assertFalse(ddcolor_reference.build_parser().parse_args(cmd_dd[3:]).further_stills)
 
         # 2. qwen 2511 command
         with mock.patch("ai_remaster_gui.server.qwen_workflow_for", return_value="workflows/qwen.json"):

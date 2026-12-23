@@ -274,7 +274,7 @@ function shotStageVisibleFields(st, s = {}) {
     const method = s.method || 'qwen';
     const runner = s.reference_runner || 'guided_only';
     const showDdcolor = method === 'ddcolor' || runner !== 'guided_only';
-    const ddcolorFields = new Set(['ddcolor_model', 'ddcolor_model_path']);
+    const ddcolorFields = new Set(['ddcolor_model', 'ddcolor_model_path', 'further_stills']);
     const qwenOnlyFields = new Set(['compute', 'prompt', 'prompt_suffix']);
     return st.fields.filter(field => {
       const k = field[0];

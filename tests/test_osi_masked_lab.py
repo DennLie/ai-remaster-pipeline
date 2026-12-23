@@ -12,13 +12,16 @@ import numpy as np
 
 from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive
 from scripts.osi_masked_lab import (
+    ShotFlow,
     apply_strict_l_lock,
     calculate_step_flow,
     colorize_shot_osi_masked_lab,
     fit_chroma_to_gamut,
     guided_filter,
+    guided_radius_for,
     main,
     propagate_shot_chroma,
+    stream_shot_colors,
     warp_chroma_backward,
 )
 
@@ -188,6 +191,48 @@ class TestBidirectionalTemporalBlending(unittest.TestCase):
         chroma_f8 = _get_frame_chroma(output_frames[8]).mean(axis=(0, 1))
         expected_f8 = 0.2 * np.array([-30.0, 20.0]) + 0.8 * np.array([40.0, -20.0])  # [26, -12]
         np.testing.assert_allclose(chroma_f8, expected_f8, atol=2.0)
+
+
+class TestLongShots(unittest.TestCase):
+    """A shot of any length: windows instead of the whole shot in memory."""
+
+    H, W = 48, 96
+
+    def frames(self, count: int) -> list[np.ndarray]:
+        """A textured picture panning by one pixel a frame."""
+        texture = np.random.default_rng(3).integers(40, 215, (12, 50), dtype=np.uint8)
+        wide = cv2.resize(texture, (200, self.H), interpolation=cv2.INTER_CUBIC)
+        return [wide[:, t : t + self.W].copy() for t in range(count)]
+
+    @staticmethod
+    def still(gray: np.ndarray, a: float, b: float) -> np.ndarray:
+        return apply_strict_l_lock(gray, np.full((*gray.shape, 2), (a, b), dtype=np.float32))
+
+    def test_windows_give_the_same_picture_and_never_read_the_whole_shot(self) -> None:
+        frames = self.frames(60)
+        stills = {20: self.still(frames[20], 20, 10), 50: self.still(frames[50], -10, 20)}
+        whole = propagate_shot_chroma(frames, stills, radius=2, flow_scale=0.5)
+        asked: list[tuple[int, int]] = []
+
+        def read(start: int, end: int) -> list[np.ndarray]:
+            asked.append((start, end))
+            return frames[start:end]
+
+        parts = list(stream_shot_colors(read, len(frames), stills, radius=2, flow_scale=0.5, window_bytes=1))
+        np.testing.assert_array_equal(np.stack(parts), np.stack(whole))
+        self.assertLessEqual(max(end - start for start, end in asked), 9)
+
+    def test_what_was_hidden_once_is_not_trusted_again_later(self) -> None:
+        flow = ShotFlow(self.H, self.W, cv2.DISOPTICAL_FLOW_PRESET_FAST, 1.0, None)
+        still, moved = np.zeros((self.H, self.W, 2), np.float32), np.zeros((self.H, self.W, 2), np.float32)
+        moved[12:36, 30:66] = 9
+        path = flow.follow(flow.start(), still, moved)  # the way there and back disagree in the middle
+        path = flow.follow(path, still, still)
+        self.assertLess(path.trust[14:34, 32:64].max(), 0.01)
+        self.assertGreater(path.trust[:10].min(), 0.99)
+
+    def test_filter_radius_follows_the_picture_height(self) -> None:
+        self.assertEqual([guided_radius_for(height, 8) for height in (120, 480, 1080, 2160)], [1, 4, 8, 16])
 
 
 class TestStrictLuminanceLock(unittest.TestCase):
