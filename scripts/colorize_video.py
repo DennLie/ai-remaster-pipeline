@@ -26,6 +26,7 @@ from reference_sets import EXTRA_REFERENCES_FIELD, REFERENCE_KEYS, STILLS_DECIDE
 from comfy_api import ensure_node_types, extract_output_files, free_comfy_models, queue_prompt, wait_for_comfy, wait_for_prompt
 from common import (
     ROOT,
+    WORKING_COLOURS,
     copy_to_comfy_input,
     file_fingerprint,
     find_ffmpeg,
@@ -38,6 +39,7 @@ from common import (
     safe_stem,
     resumable_output,
     signature_path,
+    store_colours,
     video_info,
     write_signature,
 )
@@ -1395,6 +1397,8 @@ def write_frames_to_video(
         "-i",
         "-",
         "-an",
+        "-vf",
+        store_colours(WORKING_COLOURS),
         "-r",
         f"{fps:.8f}",
         "-fps_mode",

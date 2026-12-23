@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from comfy_api import ensure_node_types, extract_output_files, free_comfy_models, object_info, queue_prompt_with_progress, wait_for_comfy
-from common import ROOT, copy_to_comfy_input, ffprobe_for, file_fingerprint, find_ffmpeg, frame_range_input, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, video_info, write_signature, write_split_sidecar
+from common import ROOT, WORKING_COLOURS, copy_to_comfy_input, delivery_colours, ffprobe_for, file_fingerprint, find_ffmpeg, frame_range_input, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, split_sidecar_path, store_colours, stored_colours, tag_colours, video_info, write_signature, write_split_sidecar
 from dependency_manager import (
     LTX25_CQ_ENHANCER_LORA,
     LTX25_DEV_GGUF_MODEL,
@@ -86,9 +86,10 @@ def encode_upscale_delivery(ffmpeg: str, ai_upscale: Path, output: Path) -> None
     partial = output.with_suffix(output.suffix + ".full.partial" + output.suffix)
     # Muxing AAC into the render's MKV starts its video 21 ms after the audio; copied into the
     # MP4 that became a whole frame. Retimed by frame number, video and audio both start at 0.
-    fps = float(video_info(ai_upscale)["fps"])
+    info = video_info(ai_upscale)
+    clock, colours = frame_clock(float(info["fps"])), store_colours(delivery_colours(info["height"]))
     subprocess.run([
-        ffmpeg, "-y", "-i", str(ai_upscale), "-map", "0:v:0", "-map", "0:a?", "-vf", frame_clock(fps),
+        ffmpeg, "-y", "-i", str(ai_upscale), "-map", "0:v:0", "-map", "0:a?", "-vf", f"{clock},{colours}",
         *delivery_codec_args(), *delivery_audio_args(ffmpeg, ai_upscale), "-movflags", "+faststart", str(partial),
     ], check=True)
     replace_with_retry(partial, output, "Full-strength upscaled output")
@@ -559,11 +560,12 @@ def blend_upscale_delivery(
     partial = output.with_suffix(output.suffix + ".blend.partial" + output.suffix)
     # Both inputs on the exact frame clock (an MKV render and an MP4 source otherwise drift),
     # and in YUV so blend's planes 1 and 2 are the chroma.
+    matrix = delivery_colours(height)
+    fit = f"{frame_clock(fps)},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range=tv,setsar=1,format=yuv420p10le"
     filters = (
-        f"[0:v]{frame_clock(fps)},scale={width}:{height}:flags=lanczos,setsar=1,format=yuv420p10le[src];"
-        f"[1:v]{frame_clock(fps)},scale={width}:{height}:flags=lanczos,setsar=1,format=yuv420p10le[ai];"
+        f"[0:v]{fit}[src];[1:v]{fit}[ai];"
         f"[src][ai]blend=c0_expr='{luma_mix}':c1_expr='{chroma_mix}':c2_expr='{chroma_mix}',"
-        "format=yuv420p[vout]"
+        f"format=yuv420p,{tag_colours(matrix)}[vout]"
     )
     command = [
         ffmpeg, "-y", "-i", str(source), "-i", str(ai_upscale),
@@ -1474,7 +1476,8 @@ def prepare_cq_chunk(
     partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
     vf = (
         f"trim=start_frame={start_frame}:end_frame={end_frame},setpts=N/({fps:.8f}*TB),"
-        f"scale={width}:{height}:flags=lanczos,setsar=1,{cq_reverse_filter(fps, reverse)}{cq_working_rate_filter(mode)},"
+        f"scale={width}:{height}:flags=lanczos,setsar=1,{store_colours(WORKING_COLOURS)},"
+        f"{cq_reverse_filter(fps, reverse)}{cq_working_rate_filter(mode)},"
         f"tpad=stop_mode=clone:stop={model_frames},trim=end_frame={model_frames}"
     )
     subprocess.run(
@@ -2016,7 +2019,8 @@ def split_video_chunk(ffmpeg: str, source: Path, target: Path, start_frame: int,
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(target.suffix + ".partial" + target.suffix)
     source_input, trim = frame_range_input(ffmpeg, source, start_frame, end_frame)
-    vf = f"{trim},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1"
+    # Not every video loader reads how the colours are stored, so models get the usual kind.
+    vf = f"{trim},setpts=N/({fps:.8f}*TB),fps={fps:.8f},setsar=1,{store_colours(WORKING_COLOURS)}"
     command = [
         ffmpeg,
         "-y",
@@ -2057,7 +2061,7 @@ def prepare_ltx25_chunk(
     duration = model_frames / max(fps, 0.001)
     vf = (
         f"trim=start_frame={start_frame}:end_frame={end_frame},setpts=N/({fps:.8f}*TB),"
-        f"scale={width}:{height}:flags=lanczos,setsar=1,"
+        f"scale={width}:{height}:flags=lanczos,setsar=1,{store_colours(WORKING_COLOURS)},"
         f"tpad=stop_mode=clone:stop_duration={duration:.8f},trim=end_frame={model_frames},fps={fps:.8f}"
     )
     subprocess.run(
@@ -2178,7 +2182,16 @@ def chunked_standard_upscale_run(
                 path.unlink()
         print(f"Upscale chunk 1/1: frames 0-{int(info['frames'])}, trim 0", flush=True)
         print(f"Queueing {label} in ComfyUI: {source}", flush=True)
-        runner(args, source, raw_partial, output_width, output_height)
+        model_input = source
+        if stored_colours(ffmpeg, source) == "bt709":
+            model_input = output.with_suffix(output.suffix + ".input.mkv")
+            split_video_chunk(ffmpeg, source, model_input, 0, int(info["frames"]), fps, True, source_fingerprint)
+        try:
+            runner(args, model_input, raw_partial, output_width, output_height)
+        finally:
+            if model_input != source:
+                for path in (model_input, split_sidecar_path(model_input)):
+                    path.unlink(missing_ok=True)
         if not raw_partial.exists():
             raise RuntimeError(f"{label} finished but did not create expected output: {raw_partial}")
         raw_info = video_info(raw_partial)
@@ -2378,7 +2391,7 @@ def pre_downscale_source(ffmpeg: str, args: argparse.Namespace, source: Path, ou
         "-i",
         str(source),
         "-vf",
-        f"{frame_clock(fps)},scale={width}:{height}:flags=lanczos,setsar=1",
+        f"{frame_clock(fps)},scale={width}:{height}:flags=lanczos,setsar=1,{store_colours(WORKING_COLOURS)}",
         "-an",
         "-r",
         f"{fps:.8f}",
@@ -2434,8 +2447,8 @@ def run(args: argparse.Namespace) -> int:
     manifest = resolve_path(args.shot_manifest) if args.shot_manifest else None
     final_sig = dict(sig)
     final_sig.update({
-        # 8: video retimed by frame number, so it starts with the audio.
-        "version": 8,
+        # 8: video retimed by frame number, so it starts with the audio. 9: colours stored as players expect.
+        "version": 9,
         "blend_strength": float(args.blend_strength),
         "shot_manifest": root_relative(manifest) if manifest else "",
         "shot_manifest_fingerprint": file_fingerprint(manifest) if manifest and manifest.is_file() else None,

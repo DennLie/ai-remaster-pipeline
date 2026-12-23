@@ -137,6 +137,14 @@ def signature_matches(path: Path, signature: dict[str, Any]) -> bool:
         return False
 
 
+def stored_colours(ffmpeg: str, path: Path) -> str:
+    """The colour matrix a video names, for example "bt709", or "" if it names none."""
+    probe = subprocess.run(
+        [ffprobe_for(ffmpeg), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_space", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=False)
+    return probe.stdout.strip().strip(",").replace("unknown", "")
+
+
 def picture_frames(path: Path, fps: float, estimate: int) -> int:
     """Frame count of the picture. Matroska stores none, so OpenCV multiplies the longest track, often the sound."""
     try:
@@ -152,6 +160,24 @@ def picture_frames(path: Path, fps: float, estimate: int) -> int:
         return round(length * fps) or estimate
     except (OSError, subprocess.CalledProcessError, ValueError, LookupError):
         return estimate
+
+
+WORKING_COLOURS = "smpte170m"      # what FFmpeg writes from RGB unless told otherwise
+
+
+def delivery_colours(height: int) -> str:
+    """The colour matrix that players take for granted at this picture height."""
+    return "bt709" if height >= 720 else WORKING_COLOURS
+
+
+def tag_colours(matrix: str) -> str:
+    """FFmpeg filter that says how the colours are stored. Without it, players guess by the picture size."""
+    return f"setparams=range=tv:colorspace={matrix}:color_primaries=bt709:color_trc=bt709"
+
+
+def store_colours(matrix: str) -> str:
+    """FFmpeg filters that store the colours with this matrix, converting them if they are not yet."""
+    return f"scale=out_color_matrix={matrix}:out_range=tv,{tag_colours(matrix)}"
 
 
 def video_info(path: Path) -> dict[str, Any]:

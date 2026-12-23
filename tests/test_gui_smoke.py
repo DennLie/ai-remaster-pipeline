@@ -5453,7 +5453,8 @@ class GuiSmokeTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertNotIn("-ss", command)
         self.assertNotIn("-t", command)
-        self.assertEqual(command[command.index("-vf") + 1], "trim=start_frame=7:end_frame=19,setpts=N/(23.97602398*TB),fps=23.97602398,setsar=1")
+        self.assertEqual(command[command.index("-vf") + 1], "trim=start_frame=7:end_frame=19,setpts=N/(23.97602398*TB),fps=23.97602398,setsar=1,"
+                         + common.store_colours(common.WORKING_COLOURS))
 
     def test_upscale_normalize_chunk_rebuilds_frame_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_text:

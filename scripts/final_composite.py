@@ -8,7 +8,7 @@ from pathlib import Path
 
 import chunk_plan
 import frame_masks
-from common import ROOT, ensure_inherited_permissions, file_fingerprint, resolve_path, root_relative, resumable_output, safe_stem, write_signature
+from common import ROOT, delivery_colours, ensure_inherited_permissions, file_fingerprint, resolve_path, root_relative, resumable_output, safe_stem, store_colours, tag_colours, write_signature
 from outpaint_geometry import crop_box, native_source_layout, source_placement
 from reference_luminance import ffmpeg_curve, identity_curve, reference_luminance_plan
 from stream_copy import count_video_packets, picture_seconds
@@ -72,6 +72,8 @@ def signature(args):
     offsets = source_offsets(args)
     if offsets:
         values['source_offsets'] = offsets
+    if values.get('colorized'):
+        values['colours_as_players_expect'] = 1
     values['tool'] = 'final_composite.py'
     values['version'] = 13
     return values
@@ -290,6 +292,31 @@ def append_color_luminance(filters: list[str], base_label: str, color_label: str
     filters.append("[lumacolblur][lumabaseblur]blend=all_expr='clip(A-B+32768,0,65535)'[lumadiff]")
     filters.append(f"[lumabase][lumadiff]blend=all_expr='clip(A+{share:.6f}*(B-32768),0,65535)',format=gray[lumashifted]")
     return 'lumashifted'
+
+
+def append_colour_lightness(filters: list[str], base_label: str, color_label: str, matrix: str, opacity: float) -> str:
+    """Give the source's brightness to the colours as the eye sees it.
+
+    A video's Y is not lightness: a saturated red has a much lower Y than a grey that looks as
+    bright. The source's grey picture taken as Y would therefore turn the red pale and too light.
+    So add how far the layer's own Y lies from the Y of a grey of the same lightness.
+    """
+    red, green, blue = (0.2126, 0.7152, 0.0722) if matrix == 'bt709' else (0.299, 0.587, 0.114)
+
+    def grey(r: float, g: float, b: float) -> str:
+        return 'colorchannelmixer=' + ':'.join(f'{out}r={r}:{out}g={g}:{out}b={b}' for out in 'rgb')
+
+    def every(curve: str) -> str:
+        return 'lutrgb=' + ':'.join(f"{channel}='{curve}'" for channel in 'rgb')
+    linear = 'maxval*if(lte(val/maxval,0.04045),val/maxval/12.92,pow((val/maxval+0.055)/1.055,2.4))'
+    encoded = 'maxval*if(lte(val/maxval,0.0031308),val/maxval*12.92,1.055*pow(val/maxval,1/2.4)-0.055)'
+    share = opacity * 219 / 255     # Y runs from 16 to 235, RGB from 0 to 255
+    filters.append(f'[{color_label}]format=gbrp16le,split=2[lightlayer][lightgrey]')
+    filters.append(f'[lightlayer]{grey(red, green, blue)},extractplanes=g,setsar=1[lightluma]')
+    filters.append(f'[lightgrey]{every(linear)},{grey(0.2126, 0.7152, 0.0722)},{every(encoded)},extractplanes=g,setsar=1[lightness]')
+    filters.append(f'[{base_label}]format=gray16le,setsar=1[lightbase]')
+    filters.append(f"[lightbase][lightluma][lightness]mix=inputs=3:weights='1 {share:.6f} -{share:.6f}':scale=1,format=gray[lightshifted]")
+    return 'lightshifted'
 
 
 def temperature_balance(value: float) -> tuple[float, float]:
@@ -621,29 +648,34 @@ def build_filter(args, has_color, fps: float, has_outpainted: bool = True, sourc
     base_label = append_reference_luminance_filter(filters, 'merged', luminance_plan or [], fps) if has_color else 'merged'
     if has_color:
         red, blue = temperature_balance(args.temperature)
+        matrix = delivery_colours(base_size[1] if base_size else out_h or (source_size[1] if source_size else 0))
         filters.append(f'[{color_input}:v]setpts=N/({fps_text}*TB),fps=fps={fps_text}[col0]')
         filters.append(f'[col0][{base_label}]scale2ref=w=iw:h=ih[colscaled][mergedref]')
-        filters.append(f'[colscaled]eq=saturation={sat}:brightness=0:contrast=1,colorbalance=rs={red:.4f}:bs={blue:.4f},format=yuv444p[colfmt]')
+        filters.append(f'[colscaled]eq=saturation={sat}:brightness=0:contrast=1,colorbalance=rs={red:.4f}:bs={blue:.4f},split=2[colrgb][colrgb1]')
+        filters.append(f'[colrgb]{store_colours(matrix)},format=yuv444p[colfmt]')
         filters.append('[mergedref]format=yuv444p[basefmt]')
         if color_opacity < 1.0:
-            filters.append(f'[basefmt][colfmt]blend=all_expr=A*(1-{color_opacity:.6f})+B*{color_opacity:.6f},format=yuv444p[colblend]')
-            color_source = 'colblend'
+            filters.append('[basefmt]split=2[basefmt1][baseluma]')
+            filters.append(f'[basefmt1][colfmt]blend=all_expr=A*(1-{color_opacity:.6f})+B*{color_opacity:.6f},format=yuv444p[colblend]')
+            color_source, base_label = 'colblend', 'baseluma'
         else:
-            color_source = 'colfmt'
+            color_source, base_label = 'colfmt', 'basefmt'
         luminance_share = color_luminance_share(args)
         if luminance_share > 0:
             filters.append(f'[{color_source}]split=2[colchroma][colluma]')
-            filters.append('[basefmt]extractplanes=y,setsar=1[baseyraw]')
+            filters.append(f'[{base_label}]extractplanes=y,setsar=1[baseyraw0]')
+            baseyraw = append_colour_lightness(filters, 'baseyraw0', 'colrgb1', matrix, color_opacity)
             frame_height = out_h or (base_size[1] if base_size else (source_size[1] if source_size else None))
-            basey = append_color_luminance(filters, 'baseyraw', 'colluma', luminance_share, color_luminance_sigma(frame_height))
+            basey = append_color_luminance(filters, baseyraw, 'colluma', luminance_share, color_luminance_sigma(frame_height))
             filters.append(f'[{basey}]setsar=1[basey];[colchroma]extractplanes=u+v[colu0][colv0]')
         else:
-            filters.append(f'[basefmt]extractplanes=y,setsar=1[basey];[{color_source}]extractplanes=u+v[colu0][colv0]')
+            filters.append(f'[{base_label}]extractplanes=y,setsar=1[basey0];[{color_source}]extractplanes=u+v[colu0][colv0]')
+            filters.append(f"[{append_colour_lightness(filters, 'basey0', 'colrgb1', matrix, color_opacity)}]setsar=1[basey]")
         filters.append('[colu0]setsar=1[colu];[colv0]setsar=1[colv]')
         final_frame = max((int(item['end_frame']) for item in (luminance_plan or []) if item.get('end_frame') is not None), default=0)
         output_label = 'vouttimed' if final_frame else 'vout'
         output_format = 'yuv444p10le' if getattr(args, 'intermediate_profile', '') == 'lossless' else 'yuv420p'
-        filters.append(f'[basey][colu][colv]mergeplanes=0x001020:yuv444p,setsar=1,format={output_format}[{output_label}]')
+        filters.append(f'[basey][colu][colv]mergeplanes=0x001020:yuv444p,setsar=1,format={output_format},{tag_colours(matrix)}[{output_label}]')
         if final_frame:
             filters.append(f'[{output_label}]trim=end_frame={final_frame},setpts=N/({fps_text}*TB),fps=fps={fps_text}[vout]')
     else:
