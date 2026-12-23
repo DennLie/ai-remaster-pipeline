@@ -101,7 +101,7 @@ def review_pair(app, candidate: str, stage: str = "denoise", *, method: str | No
             or resolve(str(provenance.get("source", ""))).resolve() != source.resolve()
             or fp.get("size") != source_stat.st_size
             or fp.get("mtime_ns") != source_stat.st_mtime_ns
-            or stage == "denoise" and (provenance.get("method") not in ("off", "hqdn3d", "nlmeans", "bm3d")
+            or stage == "denoise" and (provenance.get("method") not in ("off", "motion", "hqdn3d", "nlmeans", "bm3d")
                                       or provenance.get("preset") not in ("gentle", "balanced", "strong"))
         ):
             raise ValueError("This result belongs to a different source or has stale provenance.")

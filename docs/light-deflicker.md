@@ -6,7 +6,13 @@ commercially cleared full ARP pipeline.
 
 ## What it does
 
-The default **ARP Conservative** method estimates a robust brightness value for each source frame,
+The default method is **Along the motion** (`scripts/motion_clean.py`): it follows the scene from
+picture to picture, so that flicker is told from light that is meant to change, also where only a
+part of the picture flickers. It needs no settings. What it and the others achieve is in
+[noise-and-flicker-measured.md](noise-and-flicker-measured.md). The rest of this page describes the
+older methods.
+
+The **ARP Conservative** method estimates a robust brightness value for each source frame,
 compares it to neighboring frames in the **same estimated shot**, and
 applies a **bounded, uniform brightness gain** where there is an isolated
 discrepancy. Unlike a denoiser, it does **not** spatially blur, invent

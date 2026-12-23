@@ -205,6 +205,8 @@ def migrate_deflicker_settings(stored: dict) -> dict:
                      ("localized_confirm_film_experiment", "localized_confirm_film_experiment")):
         if old in cleanup:
             target.setdefault(new, cleanup.pop(old))
+    if enabled:
+        target.setdefault("method", "arp")     # the only method there was; it must not change by itself
     # An old deflicker-only project must not turn into an empty Clean Up job.
     if enabled and was_cleanup and not any(str(cleanup.get(key, default)).lower() == "true" for key, default in
                                           (("dearchive", "false"), ("ai_descratch", "false"), ("devignette", "false"), ("detect_defects", "false"))):

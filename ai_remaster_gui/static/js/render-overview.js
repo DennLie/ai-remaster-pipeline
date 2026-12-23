@@ -102,7 +102,7 @@ function workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint,
         checked: denoise,
         icon: 'cleanup',
         title: 'Remove Noise',
-        body: 'Optional independent denoising with Off, hqdn3d, NLMeans or BM3D at your chosen video-pipeline position. Retain different versions for comparison.',
+        body: 'Optional independent denoising along the motion of the scene, with hqdn3d or with NLMeans at your chosen video-pipeline position. Retain different versions for comparison.',
       })}
       ${workflowOptionHtml({
         id: 'globalDeflicker',

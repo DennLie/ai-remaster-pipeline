@@ -21,9 +21,17 @@ from .frame_differences import _validate_pair
 from .frame_inspector import _decode, _metadata
 from .paths import resolve, rel
 
-METHODS = ("hqdn3d", "nlmeans", "bm3d")
+METHODS = ("motion", "hqdn3d", "nlmeans", "bm3d")
+RETIRED = "bm3d"     # hardly removes noise as set up here; only projects that already use it still see it
 PRESETS = ("gentle", "balanced", "strong")
 VARIANTS = tuple((m, p) for m in METHODS for p in PRESETS)
+
+
+def offered(values: dict) -> tuple[tuple[str, str], ...]:
+    """The variants a project can compare."""
+    return tuple(pair for pair in VARIANTS if pair[0] != RETIRED or values.get("method") == RETIRED)
+
+
 EXPORT_ROOT = ROOT / "output" / "denoise_comparisons"
 GRID_VERSION = 1
 TILE_W, TILE_H = 320, 240
@@ -47,8 +55,8 @@ def parse_frames(text: str, count: int) -> list[int]:
 
 
 def validate_variants(rows: list[dict]) -> None:
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 9:
-        raise ValueError("Expected 1–9 Remove Noise variants.")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= len(VARIANTS):
+        raise ValueError(f"Expected 1–{len(VARIANTS)} Remove Noise variants.")
     if any(not isinstance(row, dict) or
            not isinstance(row.get("method"), str) or
            not isinstance(row.get("preset"), str) for row in rows):

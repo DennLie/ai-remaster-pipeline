@@ -51,7 +51,7 @@ function sourceInfoHtml(info) {
 // "<field>" fallback for keys that are unique across stages.
 const FIELD_DESCRIPTIONS = {
   'deflicker.method':
-    'ARP Conservative is the default. Localized short-clip mode is for reference tests; Localized Streaming processes entire films with bounded memory and approximate scene/fade protection. Both Localized modes are research-only, not validated.',
+    'Along the motion is the default: it tells flicker from light that is meant to change. Localized short-clip mode is for reference tests; Localized Streaming processes entire films with bounded memory and approximate scene/fade protection. Both Localized modes are research-only, not validated.',
   'deflicker.localized_confirm_single_shot':
     'Research only: confirm a short clip without cuts or deliberate exposure changes. Limit: 240 frames and 75 million decoded pixels. This stage never runs AI cleanup.',
   'deflicker.localized_confirm_film_experiment':
@@ -75,7 +75,7 @@ const FIELD_DESCRIPTIONS = {
   'dust.detector':
     'Film defect detector strategy. Commercial-safe: Farneback 3F (balanced), DIS Flow (fast), Temporal Ridge (vertical scratches), Consensus 5F (high precision), Legacy (spatial). Research-only: DART neural MaskNet (unresolved upstream RTN license).',
   'denoise.method':
-    'Off leaves the source image unchanged. hqdn3d uses a 3D spatial/temporal filter, NLMeans uses similar image patches, and BM3D uses block matching. These are classical FFmpeg methods; trained AI models are not installed by this stage.',
+    'Off leaves the source image unchanged. Along the motion compares every picture with its neighbours, measures the noise by itself and keeps the most detail. hqdn3d is fast, NLMeans works on each picture alone. None of them uses a trained AI model.',
   'detail.method':
     'Off copies the original frames. Unsharp amplifies luminance edges, CAS adapts to local contrast, Multiscale combines two unsharp radii. Richardson-Lucy attempts true deconvolution with an assumed, NOT measured Gaussian point-spread function and can strongly amplify grain/scratches. No learned model is used.',
   'detail.preset':
@@ -486,9 +486,13 @@ async function selectOutpaintHeightMode(mode) {
   await saveStage('outpaint', false);
 }
 
+// Measured against a known original these hardly help; a project that already uses one still sees it.
+const RETIRED_OPTIONS = { denoise_method: 'bm3d', deflicker_method: 'ffmpeg_median' };
+
 function selectFieldHtml(key, label, kind, value, tooltip = '', opts = {}) {
   const isSelected = option => value === option || (option === 'farneback_3f' && (value === 'temporal' || value === ''));
   const options = kind.slice(7).split('|')
+    .filter(option => RETIRED_OPTIONS[key] !== option || value === option)
     .map(option => {
       const reason = opts.blocked?.[option];
       return `<option value="${esc(option)}" ${isSelected(option) ? 'selected' : ''}${reason ? ` disabled title="${esc(reason)}"` : ''}>${esc(selectOptionLabel(key, option))}${reason ? ' (not for commercial use)' : ''}</option>`;
@@ -507,7 +511,8 @@ function selectOptionLabel(key, option) {
     if (option === 'consensus_5f' || option === 'median_5f') return 'Consensus 5F (5-frame median)';
     if (option === 'legacy' || option === 'spatial_scratch') return 'Legacy (single-frame spatial)';
   }
-  if (key === 'deflicker_method' && option === 'arp') return 'ARP Conservative (recommended)';
+  if (key === 'deflicker_method' && option === 'arp') return 'ARP Conservative';
+  if (['denoise_method', 'deflicker_method'].includes(key) && option === 'motion') return 'Along the motion (recommended)';
   if (key === 'deflicker_method' && option === 'ffmpeg_median') return 'FFmpeg Median (experimental)';
   if (key === 'deflicker_method' && option === 'ffmpeg_am') return 'FFmpeg Arithmetic Mean (experimental)';
   if (key === 'deflicker_method' && option === 'localized_research') return 'Localized · short experiment (at most 240 frames)';

@@ -38,6 +38,15 @@ class DeflickerMigrationTests(unittest.TestCase):
         self.assertEqual(new["deflicker"]["strength"], "0.2")
         self.assertEqual(new["deflicker"]["localized_confirm_film_experiment"], "true")
 
+    def test_a_project_from_before_the_choice_keeps_the_only_method_there_was(self):
+        old = {"global": {"cleanup": "true"}, "cleanup": {"light_deflicker": "true"}}
+        self.assertEqual(migrate_deflicker_settings(old)["deflicker"]["method"], "arp")
+
+    def test_a_method_that_hardly_helps_is_offered_only_where_it_is_in_use(self):
+        self.assertNotIn("ffmpeg_median", deflicker.offered({"method": "motion"}))
+        self.assertIn("ffmpeg_median", deflicker.offered({"method": "ffmpeg_median"}))
+        self.assertEqual(set(deflicker.METHODS), {"ffmpeg_median", *deflicker.offered({})})
+
     def test_disabled_legacy_cleanup_does_not_silently_enable_processing(self):
         old = {"global": {"cleanup": "false"}, "cleanup": {"light_deflicker": "true"}}
         self.assertEqual(migrate_deflicker_settings(old)["global"]["deflicker"], "false")
@@ -171,7 +180,7 @@ class DeflickerMediaTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn('Run Remove Noise first', message)
 
-    def test_all_five_existing_algorithms_keep_frames_geometry_audio_and_reuse(self):
+    def test_every_method_keeps_frames_geometry_audio_and_reuse(self):
         original = self.source.read_bytes()
         for method in deflicker.METHODS:
             with self.subTest(method=method):

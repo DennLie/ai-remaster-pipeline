@@ -23,10 +23,12 @@ let denoiseCompareDiffMode = 'direction';
 let denoiseCompareDiffContrast = 32;
 
 const DENOISE_METHODS = [
+  { key: 'motion', label: 'Along the motion' },
   { key: 'hqdn3d', label: 'HQDN3D' },
   { key: 'nlmeans', label: 'NLMeans' },
-  { key: 'bm3d', label: 'BM3D' },
 ];
+// Shown only in projects that already use them: measured against a known original they hardly help.
+const RETIRED_METHODS = { denoise: { key: 'bm3d', label: 'BM3D' }, deflicker: { key: 'ffmpeg_median', label: 'FFmpeg Median' } };
 const DENOISE_PRESETS = [
   { key: 'gentle', label: 'Gentle' },
   { key: 'balanced', label: 'Balanced' },
@@ -38,8 +40,8 @@ let denoiseBatchPending = false;
 let denoiseGridPending = false;
 
 const DEFLICKER_METHODS = [
+  {key:'motion',label:'Along the motion'},
   {key:'arp',label:'ARP Conservative'},
-  {key:'ffmpeg_median',label:'FFmpeg Median'},
   {key:'ffmpeg_am',label:'FFmpeg Arithmetic Mean'},
   {key:'localized_research',label:'Localized · short experiment'},
   {key:'localized_stream',label:'Localized · film streaming'},
@@ -51,7 +53,9 @@ const ENHANCEMENT_METHODS = [
 const STABILIZATION_METHODS = [{key:'zoom0',label:'0% additional zoom'}, {key:'zoom3',label:'3% additional zoom'}, {key:'current',label:'Current pipeline settings'}];
 function comparisonStageKey() { return typeof active==='string' && ['dust','deflicker','enhancement','stabilize'].includes(active) ? active : 'denoise'; }
 function isRestorationComparison() { return typeof active==='string' && ['dust','denoise','deflicker','enhancement','stabilize'].includes(active); }
-function denoiseMethods(key=comparisonStageKey()) { return key==='dust' ? (denoiseMatrixState(key).variants || []).map(v=>({key:v.method,label:dustLabel(v.values)})) : key==='stabilize' ? STABILIZATION_METHODS : key==='enhancement' ? ENHANCEMENT_METHODS : key==='deflicker' ? DEFLICKER_METHODS : DENOISE_METHODS; }
+function denoiseMethods(key=comparisonStageKey()) { return key==='dust' ? (denoiseMatrixState(key).variants || []).map(v=>({key:v.method,label:dustLabel(v.values)})) : key==='stabilize' ? STABILIZATION_METHODS : key==='enhancement' ? ENHANCEMENT_METHODS : withRetiredMethod(key,key==='deflicker' ? DEFLICKER_METHODS : DENOISE_METHODS); }
+function withRetiredMethod(key,methods) { const retired=RETIRED_METHODS[key]; return retired && state?.settings?.[key]?.method===retired.key ? [...methods,retired] : methods; }
+function denoiseVariantTotal(key='denoise') { return denoiseMethods(key).length*denoisePresets(key).length; }
 function denoisePresets(key=comparisonStageKey()) { return key!=='denoise' ? [{key:'settings',label:'Current settings'}] : DENOISE_PRESETS; }
 function denoiseMatrixState(key=comparisonStageKey()) { return key==='dust' && typeof dustMatrix==='function' ? dustMatrix() : state?.[key+'_matrix'] || {}; }
 
@@ -68,7 +72,7 @@ function denoiseVariantFromPath(path) {
     const row=denoiseMatrixState().variants?.find(item=>item.output===path);
     return row ? {method:row.method,preset:'settings'} : null;
   }
-  const match = String(path || '').match(/_denoised_(hqdn3d|nlmeans|bm3d)_(gentle|balanced|strong)_[0-9a-f]+\.mkv$/i);
+  const match = String(path || '').match(/_denoised_(motion|hqdn3d|nlmeans|bm3d)_(gentle|balanced|strong)_[0-9a-f]+\.mkv$/i);
   if (!match) return null;
   return { method: match[1].toLowerCase(), preset: match[2].toLowerCase() };
 }
@@ -104,7 +108,7 @@ function denoiseStageVariant(key=comparisonStageKey()) {
   const values = state?.settings?.[key] || {};
   if(key==='dust') return {method:state.dust_matrix?.variants?.find(v=>v.adopted)?.method || 'off',preset:'settings'};
   if(key==='stabilize') return {method:Number(values.zoom ?? 3)===0 ? 'zoom0' : Number(values.zoom ?? 3)===3 ? 'zoom3' : 'current',preset:'settings'};
-  const method = values.method || (key==='deflicker' ? 'arp' : 'off');
+  const method = values.method || (key==='deflicker' ? 'motion' : 'off');
   const preset = key!=='denoise' ? 'settings' : values.preset || 'gentle';
   if (method === 'off' || !denoiseMethods(key).some(x => x.key === method) ||
       !denoisePresets(key).some(x => x.key === preset)) return { method: 'off', preset: '' };
@@ -136,7 +140,7 @@ function denoiseSelectedVariant() {
       }
     }
   }
-  denoiseMatrixSelected = comparisonStageKey()==='deflicker' ? current : { method: 'bm3d', preset: 'balanced' };
+  denoiseMatrixSelected = comparisonStageKey()==='deflicker' ? current : { method: 'motion', preset: 'balanced' };
   return denoiseMatrixSelected;
 }
 
@@ -372,6 +376,7 @@ function denoiseMatrixHtml() {
   const raw = state?.settings?.denoise || {};
   const selectedLabel = denoiseVariantLabelFor(selected.method, selected.preset);
   const stageLabel = denoiseVariantLabelFor(stage.method, stage.preset);
+  const methods = denoiseMethods('denoise'), total = denoiseVariantTotal();
   return `
     <section class="denoise-variant-picker" aria-labelledby="denoiseVariantHeading">
       <input type="hidden" data-field="method" value="${esc(raw.method || 'off')}">
@@ -379,16 +384,16 @@ function denoiseMatrixHtml() {
       <div class="denoise-variant-head">
         <div>
           <h3 id="denoiseVariantHeading">Compare variants</h3>
-          <p class="denoise-variant-help">Select up to nine variants. Comparing does not change the pipeline.</p>
+          <p class="denoise-variant-help">Select the variants to compare. Comparing does not change the pipeline.</p>
         </div>
-        <output id="denoiseMatrixStatus" class="denoise-matrix-status" role="status">${count}/9 rendered</output>
+        <output id="denoiseMatrixStatus" class="denoise-matrix-status" role="status">${count}/${total} rendered</output>
       </div>
-      <div class="denoise-variant-grid" role="group" aria-label="Variants included in comparison" onkeydown="denoiseMatrixKeyboard(event)">
+      <div class="denoise-variant-grid" style="--methods:${methods.length}" role="group" aria-label="Variants included in comparison" onkeydown="denoiseMatrixKeyboard(event)">
         <span class="denoise-variant-corner" aria-hidden="true"></span>
-        ${DENOISE_METHODS.map(method => `<span class="denoise-variant-col">${method.label}</span>`).join('')}
+        ${methods.map(method => `<span class="denoise-variant-col">${method.label}</span>`).join('')}
         ${DENOISE_PRESETS.map(preset => `
           <span class="denoise-variant-row">${preset.label}</span>
-          ${DENOISE_METHODS.map(method => denoiseMatrixCellHtml(method, preset, selected)).join('')}
+          ${methods.map(method => denoiseMatrixCellHtml(method, preset, selected)).join('')}
         `).join('')}
       </div>
       <div class="denoise-selection-tools">
@@ -409,10 +414,10 @@ function denoiseMatrixHtml() {
       </button>
       ${comparisonSelectedHtml(selectedLabel,stageLabel,busy)}
       <details class="denoise-batch-export">
-        <summary>Batch export · ${count}/9 rendered</summary>
-        <p>Render all nine variants at once, reuse matching signatures, then export frame grids and pixel differences as a ZIP.</p>
+        <summary>Batch export · ${count}/${total} rendered</summary>
+        <p>Render every variant at once, reuse matching signatures, then export frame grids and pixel differences as a ZIP.</p>
         <div class="actions">
-          <button id="denoiseMatrixRun" class="primary" type="button" onclick="denoiseMatrixRunAll()" ${busy ? 'disabled' : ''}>Render all 9 variants</button>
+          <button id="denoiseMatrixRun" class="primary" type="button" onclick="denoiseMatrixRunAll()" ${busy ? 'disabled' : ''}>Render all ${total} variants</button>
         </div>
         <div class="denoise-matrix-controls">
           <label for="denoiseMatrixFrames">Frames to compare (1-based, comma-separated, max 5)</label>
@@ -693,7 +698,7 @@ function updateDenoiseMatrixStatus() {
     if (bar) bar.value = percent;
   }
   const summary = document.querySelector('.denoise-batch-export > summary');
-  if (summary) summary.textContent = `Batch export · ${count}/9 rendered`;
+  if (summary) summary.textContent = `Batch export · ${count}/${denoiseVariantTotal()} rendered`;
   const download = document.getElementById('denoiseMatrixDownload');
   if (download) {
     download.hidden = !matrix.download;
@@ -702,7 +707,7 @@ function updateDenoiseMatrixStatus() {
   const run = document.getElementById('denoiseMatrixRun');
   if (run) {
     run.disabled = !!state.running || denoiseBatchPending;
-    if (!denoiseBatchPending) run.textContent = 'Render all 9 variants';
+    if (!denoiseBatchPending) run.textContent = `Render all ${denoiseVariantTotal()} variants`;
   }
   const exportButton = document.getElementById('denoiseMatrixExport');
   if (exportButton) exportButton.disabled = !!state.running || denoiseGridPending || !count;

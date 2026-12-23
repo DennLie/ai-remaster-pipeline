@@ -65,8 +65,8 @@ STAGES = (
         "Compare classical spatial and temporal noise reduction methods before film cleanup. Optional; preserve the original for A/B comparison.",
         ("intermediate/denoised",),
         (
-            ("method", "Denoising algorithm", "select:off|hqdn3d|nlmeans|bm3d", "off"),
-            ("preset", "Intensity (method-specific)", "select:gentle|balanced|strong", "gentle"),
+            ("method", "Denoising algorithm", "select:off|motion|hqdn3d|nlmeans|bm3d", "motion"),
+            ("preset", "Intensity (method-specific)", "select:gentle|balanced|strong", "balanced"),
         ),
         (),
     ),
@@ -76,7 +76,7 @@ STAGES = (
         "Compare model-free brightness correction after Remove Noise and before Clean Up. Experimental; inspect intentional lighting, cuts and fades.",
         ("intermediate/deflickered",),
         (
-            ("method", "Deflicker algorithm", "select:off|arp|ffmpeg_median|ffmpeg_am|localized_research|localized_stream", "arp"),
+            ("method", "Deflicker algorithm", "select:off|motion|arp|ffmpeg_median|ffmpeg_am|localized_research|localized_stream", "motion"),
             ("window", "FFmpeg window (frames)", "select:3|5|7|9", "5"),
             ("strength", "ARP correction strength", "range:0|1|0.05", "0.65"),
             ("max_correction", "ARP maximum brightness correction", "range:0|0.15|0.01", "0.08"),

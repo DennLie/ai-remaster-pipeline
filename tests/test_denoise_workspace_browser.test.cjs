@@ -8,10 +8,10 @@ const script = ['review-zoom.js','render-denoise.js','denoise-workspace.js','den
 
 function setup() {
   const source = {path:'input/source.mkv',kind:'source'};
-  const variants = ['hqdn3d','nlmeans','bm3d'].flatMap(method =>
+  const variants = ['motion','hqdn3d','nlmeans'].flatMap(method =>
     ['gentle','balanced','strong'].map(preset => ({method,preset,
       output:`intermediate/denoised/source_denoised_${method}_${preset}_abc123.mkv`,revision:'v1'})));
-  const state = {settings:{global:{source:source.path},denoise:{method:'bm3d',preset:'balanced'}},
+  const state = {settings:{global:{source:source.path},denoise:{method:'motion',preset:'balanced'}},
     source_info:{duration:'2.4'},
     stages:[{key:'denoise',files:variants.map(v => ({path:v.output}))}],
     denoise_matrix:{source:source.path,source_revision:'s1',variants}};
@@ -31,7 +31,7 @@ test('all nine selected variants have stable independent slots; empty selection 
   const first=Array.from(context.denoiseWorkspaceSnapshot().paths);
   assert.equal(first.length,10);
   assert.equal(new Set(first).size,10);
-  context.denoiseMatrixSelect('hqdn3d','gentle');
+  context.denoiseMatrixSelect('motion','gentle');
   context.denoiseCompareInitializePaths(candidates);
   const second=Array.from(context.denoiseWorkspaceSnapshot().paths);
   assert.equal(second[1],'');
@@ -74,13 +74,13 @@ test('full-film duration is not capped; legacy clip start clamps against the who
 
 test('stale output files are excluded even if count is unchanged; server-selected output wins',()=>{
   const {context,state,variants}=setup();
-  const stale='intermediate/denoised/older_denoised_bm3d_balanced_def456.mkv';
+  const stale='intermediate/denoised/older_denoised_motion_balanced_def456.mkv';
   state.stages[0].files.unshift({path:stale});
-  assert.equal(context.denoiseVariantPath('bm3d','balanced'),variants[7].output);
+  assert.equal(context.denoiseVariantPath('motion','balanced'),variants[1].output);
   assert.ok(!context.denoiseCompareCandidates(state.stages[0]).some(v => v.path===stale));
-  state.denoise_matrix.variants=variants.filter(v => v.method!=='bm3d');
-  assert.equal(context.denoiseVariantPath('bm3d','balanced'),'');
-  assert.equal(context.denoiseVariantReady('bm3d','balanced'),false);
+  state.denoise_matrix.variants=variants.filter(v => v.method!=='motion');
+  assert.equal(context.denoiseVariantPath('motion','balanced'),'');
+  assert.equal(context.denoiseVariantReady('motion','balanced'),false);
 });
 
 test('selection and arrows never generate or adopt; explicit confirmation renders missing pairs only',async()=>{
@@ -133,7 +133,7 @@ test('pipeline adoption is explicit and neither regenerates nor changes comparis
   assert.equal(calls.length,1);
   assert.equal(calls[0].url,'/api/settings');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].body)),{
-    stage:'denoise',values:{method:'bm3d',preset:'gentle',force:'false'},
+    stage:'denoise',values:{method:'nlmeans',preset:'gentle',force:'false'},
   });
   assert.equal(context.denoiseWorkspaceSnapshot().selection.length,9);
   assert.equal(context.denoiseWorkspaceSnapshot().adoptionPending,false);

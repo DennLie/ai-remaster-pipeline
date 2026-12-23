@@ -5,11 +5,11 @@ const vm=require('node:vm');
 const path=require('node:path');
 const base=path.join(__dirname,'../ai_remaster_gui/static/js');
 function setup() {
-  const methods=['arp','ffmpeg_median','ffmpeg_am','localized_research','localized_stream'];
-  const noise=['hqdn3d','nlmeans','bm3d'].flatMap(method=>['gentle','balanced','strong'].map(preset=>({method,preset,
+  const methods=['motion','arp','ffmpeg_am','localized_research','localized_stream'];
+  const noise=['motion','hqdn3d','nlmeans'].flatMap(method=>['gentle','balanced','strong'].map(preset=>({method,preset,
     output:`intermediate/denoised/source_denoised_${method}_${preset}_abc123.mkv`,revision:'v1'})));
   const flicker=methods.map(method=>({method,preset:'settings',output:`intermediate/deflickered/source_deflickered_${method}_abc123.mkv`,revision:'v1'}));
-  const state={settings:{global:{source:'raw.mkv'},denoise:{method:'bm3d',preset:'balanced'},deflicker:{method:'arp',strength:'.65',max_correction:'.08',window:'5'}},
+  const state={settings:{global:{source:'raw.mkv'},denoise:{method:'motion',preset:'balanced'},deflicker:{method:'arp',strength:'.65',max_correction:'.08',window:'5'}},
     source_info:{duration:'1200',fps:'30'},
     denoise_matrix:{source:'raw.mkv',source_revision:'s1',variants:noise},
     deflicker_matrix:{source:noise[7].output,source_revision:'s2',variants:flicker},

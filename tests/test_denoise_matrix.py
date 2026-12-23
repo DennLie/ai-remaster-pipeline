@@ -27,7 +27,9 @@ class DenoiseMatrixTests(unittest.TestCase):
                     matrix.parse_frames(invalid, 11)
 
     def test_variant_matrix_rejects_invalid_methods_and_duplicates(self):
-        self.assertEqual(len(matrix.VARIANTS), 9)
+        self.assertEqual(len(matrix.offered({"method": "motion"})), 9)
+        self.assertNotIn(("bm3d", "gentle"), matrix.offered({}))
+        self.assertIn(("bm3d", "gentle"), matrix.offered({"method": "bm3d"}))
         matrix.validate_variants([{"method": a, "preset": b} for a, b in matrix.VARIANTS])
         for bad in (
             None, {}, "hqdn3d", [], [None], [{"method": [], "preset": "gentle"}],

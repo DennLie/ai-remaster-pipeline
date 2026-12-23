@@ -22,7 +22,7 @@ class DenoiseMethodTests(unittest.TestCase):
         for method in denoise_video.METHODS:
             for preset in denoise_video.PRESETS:
                 filt = denoise_video.filter_for(method, preset)
-                self.assertIsNone(filt) if method == "off" else self.assertTrue(filt.startswith(method))
+                self.assertIsNone(filt) if method in ("off", "motion") else self.assertTrue(filt.startswith(method))
                 self.assertFalse(filt and (";" in filt or "[" in filt))
         with self.assertRaises(ValueError):
             denoise_video.filter_for("arbitrary-filter-injection", "gentle")
@@ -35,7 +35,7 @@ class DenoiseMethodTests(unittest.TestCase):
         from ai_remaster_gui.server import denoise_output_for, outpaint_source_for_settings
         opts = base_settings()
         self.assertEqual(opts["global"]["denoise"], "false")
-        self.assertEqual(opts["denoise"]["method"], "off")
+        self.assertEqual(opts["denoise"]["method"], "motion")
         self.assertEqual(opts["global"]["deflicker"], "false")
         self.assertEqual([stage.key for stage in STAGES][:5],
                          ["denoise", "deflicker", 'enhancement', "cleanup", "stabilize"])

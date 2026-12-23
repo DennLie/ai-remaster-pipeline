@@ -7,10 +7,11 @@ import json
 import math
 from pathlib import Path
 
-from common import ROOT, file_fingerprint, find_ffmpeg, resolve_path, resumable_output, root_relative, signature_path, write_signature
+import motion_clean
+from common import ROOT, file_fingerprint, find_ffmpeg, replace_with_retry, resolve_path, resumable_output, root_relative, signature_path, write_signature
 from intermediate_video import canonical_profile
 
-METHODS = ("arp", "ffmpeg_median", "ffmpeg_am", "localized_research", "localized_stream")
+METHODS = ("motion", "arp", "ffmpeg_median", "ffmpeg_am", "localized_research", "localized_stream")
 VERSION = 1
 
 
@@ -19,7 +20,9 @@ def options(values: dict) -> dict:
     if method not in ("off", *METHODS):
         raise ValueError("Choose a supported Light Deflicker method.")
     result = {"method": method}
-    if method == "arp":
+    if method == "motion":
+        result.update(motion_clean=motion_clean.VERSION)
+    elif method == "arp":
         strength = float(values.get("strength", 0.65))
         limit = float(values.get("max_correction", 0.08))
         if not math.isfinite(strength) or not 0 <= strength <= 1 or not math.isfinite(limit) or not 0 <= limit <= .15:
@@ -94,6 +97,21 @@ def run(source: Path, values: dict, profile: str = "high", *, output: Path | Non
         print(f"Would run Light Deflicker {selected}: {source} -> {output}", flush=True)
         return output
     ffmpeg = find_ffmpeg()
+    if selected["method"] == "motion":
+        # A failed run must not leave the previous ready marker attached.
+        signature_path(output).unlink(missing_ok=True)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        partial = output.with_name(f"{output.stem}.partial{output.suffix}")
+        try:
+            motion_clean.clean_video(ffmpeg, source, partial, work="flicker", profile=profile, label="Light Deflicker")
+            if not resumable_geometry(source, partial):
+                raise ValueError("Light Deflicker output lost its frame mapping or dimensions; it was not published as ready.")
+            replace_with_retry(partial, output, "Light Deflicker")
+        finally:
+            partial.unlink(missing_ok=True)
+        write_signature(output, signature)
+        print(f"Wrote Light Deflicker video: {output}", flush=True)
+        return output
     args = arguments(values, profile, force)
     workdir = work_directory(source, values, profile)
     if selected["method"] == "arp":

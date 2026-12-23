@@ -73,7 +73,7 @@ from .color_bible_autofill import installed_tracker
 from .color_bible_autofill_api import MASKS_LABEL, waiting as color_bible_waiting
 from .commercial_policy import blocked_choices, permitted_settings, pipeline_issues, stage_issue
 from .models import CLEANUP_NEGATIVE_PROMPT, CLEANUP_PROMPT, COLORIZE_STAGE_KEYS, SHOT_STAGE_KEYS, STAGES, Stage, output_stage
-from .denoise_matrix import VARIANTS as DENOISE_MATRIX_VARIANTS, parse_frames as denoise_matrix_parse_frames, export_identity as denoise_matrix_identity, output_path as denoise_matrix_output, validate_variants as denoise_matrix_validate_variants
+from .denoise_matrix import offered as denoise_matrix_offered, parse_frames as denoise_matrix_parse_frames, export_identity as denoise_matrix_identity, output_path as denoise_matrix_output, validate_variants as denoise_matrix_validate_variants
 from .denoise_review import review_pair as denoise_review_pair
 from .denoise_review import output_ready as comparison_output_ready
 from .denoise_review import readiness_snapshot
@@ -774,7 +774,7 @@ class PipelineApp:
         return [
             {"method": method, "preset": preset,
              "output": denoise_output_for(source, {"method": method, "preset": preset}, profile)}
-            for method, preset in DENOISE_MATRIX_VARIANTS
+            for method, preset in denoise_matrix_offered(self.settings.get("denoise", {}))
         ]
 
     def denoise_matrix_ready(self) -> list[dict]:
@@ -812,7 +812,7 @@ class PipelineApp:
             source_revision = f"{stat.st_mtime_ns}-{stat.st_size}"
         except (OSError, ValueError):
             pass
-        return {"ready": len(ready), "total": len(DENOISE_MATRIX_VARIANTS),
+        return {"ready": len(ready), "total": len(denoise_matrix_offered(self.settings.get("denoise", {}))),
                 "source": source, "source_revision": source_revision,
                 "variants": ready,
                 "download": downloadable, "filename": Path(request["path"]).name if downloadable else "",
@@ -965,7 +965,7 @@ class PipelineApp:
                 revision = f"{stat.st_mtime_ns}-{stat.st_size}"
             except OSError:
                 pass
-            for method in deflicker_stage.METHODS:
+            for method in deflicker_stage.offered(values):
                 try:
                     output = deflicker_stage.output_for(source, {**values, "method": method}, profile)
                     _, path = review_pair(self, output, "deflicker")
@@ -982,7 +982,7 @@ class PipelineApp:
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
         return {"source": source, "source_revision": revision, "variants": ready, "ready": len(ready),
-                "total": len(deflicker_stage.METHODS), "running": self.running_stage_key == "deflicker"}
+                "total": len(deflicker_stage.offered(values)), "running": self.running_stage_key == "deflicker"}
 
     def run_deflicker_batch(self, variants: list[dict] | None = None) -> tuple[bool, str]:
         if not self.deflicker_enabled():
@@ -993,7 +993,7 @@ class PipelineApp:
         with self.lock:
             if self.process and self.process.poll() is None:
                 return False, "A command is already running."
-        rows = variants if variants is not None else [{"method": method, "preset": "settings"} for method in deflicker_stage.METHODS]
+        rows = variants if variants is not None else [{"method": method, "preset": "settings"} for method in deflicker_stage.offered(self.settings.get("deflicker", {}))]
         try:
             deflicker_stage.validate_variants(rows)
             self.ensure_pipeline_source()
@@ -6158,7 +6158,7 @@ def denoise_output_for(source_text: str, values: dict[str, str], profile: str = 
         return ''
     source = resolve_video_source(source_text)
     method = values.get('method', 'off')
-    if method not in ('off', 'hqdn3d', 'nlmeans', 'bm3d'):
+    if method not in ('off', 'motion', 'hqdn3d', 'nlmeans', 'bm3d'):
         method = 'off'
     preset = values.get('preset', 'gentle')
     if preset not in ('gentle', 'balanced', 'strong'):

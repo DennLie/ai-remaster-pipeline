@@ -2,9 +2,10 @@
 
 This is the experimental GUI/CLI implementation of **stage 2** of the
 video-inspired workflow: `Source → Remove Noise → Clean Up → Stabilize`.
-It is **off by default**, including existing ARP projects. All algorithms
-in this PR are classical, local FFmpeg implementations. **No AI weights
-or DART models are bundled or downloaded.**
+It is **off by default**, including existing ARP projects. All methods are
+classical and run on this computer. **No AI weights or DART models are
+bundled or downloaded.** What they achieve against a known original is in
+[noise-and-flicker-measured.md](noise-and-flicker-measured.md).
 
 ## GUI selection
 
@@ -14,9 +15,10 @@ denoising algorithm and method-specific preset.
 | Method | FFmpeg filter | Kind of noise | Practical caveat |
 |---|---|---|---|
 | Off | Stream copy/remux | Unchanged baseline | Keeps source pixels but changes container to MKV |
+| **Along the motion** (`motion`, recommended) | none; `scripts/motion_clean.py` | Grain and noise, light and strong | Very fast movement keeps some noise |
 | hqdn3d | `hqdn3d` | Spatial and temporal noise | Can soften moving details or grain |
 | NLMeans | `nlmeans` | Similar-patch spatial noise | More expensive, can smear details |
-| BM3D | `bm3d` (basic) | Transform-domain image noise | High CPU cost; basic single-pass implementation |
+| BM3D | `bm3d` (basic) | Hardly any at these settings | No longer offered; projects that use it keep it |
 
 Presets `gentle`, `balanced` and `strong` are **method-specific**,
 not universal percentages. Their source-native FFmpeg parameters are
@@ -44,8 +46,8 @@ python scripts/denoise_video.py \
 
 python scripts/denoise_video.py \
   --source input/my_archive.mkv \
-  --output intermediate/denoised/example_bm3d.mkv \
-  --method bm3d --preset balanced --intermediate-profile lossless
+  --output intermediate/denoised/example_motion.mkv \
+  --method motion --preset balanced --intermediate-profile lossless
 ```
 
 An `off` method copies video/audio streams into MKV without filtering

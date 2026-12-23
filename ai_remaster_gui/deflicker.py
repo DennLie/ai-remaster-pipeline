@@ -14,6 +14,12 @@ if str(SCRIPTS) not in sys.path:
 import deflicker_video as backend
 
 METHODS = backend.METHODS
+RETIRED = "ffmpeg_median"     # leaves as much flicker as it removes; only projects that already use it still see it
+
+
+def offered(values: dict) -> tuple[str, ...]:
+    """The methods a project can compare."""
+    return tuple(method for method in METHODS if method != RETIRED or values.get("method") == RETIRED)
 
 
 def output_for(source: str, values: dict, profile: str = "high") -> str:
@@ -22,7 +28,7 @@ def output_for(source: str, values: dict, profile: str = "high") -> str:
 
 def validate_variants(rows: list[dict]) -> None:
     if not isinstance(rows, list) or not 1 <= len(rows) <= len(METHODS):
-        raise ValueError("Choose 1–5 Light Deflicker variants.")
+        raise ValueError(f"Choose 1–{len(METHODS)} Light Deflicker variants.")
     methods = []
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("method"), str) or row["method"] not in METHODS or row.get("preset", "settings") != "settings":

@@ -48,7 +48,7 @@ STEP_FIELDS: dict[str, tuple[str, ...]] = {
 }
 # A field is asked for only while another one has one of these values.
 SHOWN_WITH: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
-    "denoise": {"preset": ("method", ("hqdn3d", "nlmeans", "bm3d"))},
+    "denoise": {"preset": ("method", ("motion", "hqdn3d", "nlmeans", "bm3d"))},
     "deflicker": {"strength": ("method", ("arp",)), "max_correction": ("method", ("arp",)), "window": ("method", ("ffmpeg_median", "ffmpeg_am"))},
     "enhancement": {
         "preset": ("method", ("unsharp", "cas", "multiscale", "richardson_lucy")),

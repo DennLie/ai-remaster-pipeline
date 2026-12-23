@@ -18,10 +18,11 @@ from common import (
     ROOT, file_fingerprint, find_ffmpeg, resolve_path, resumable_output,
     root_relative, write_signature, signature_path,
 )
+import motion_clean
 from intermediate_video import canonical_profile, codec_args, container_args
 
 ALGORITHM_VERSION = 1
-METHODS = ("off", "hqdn3d", "nlmeans", "bm3d")
+METHODS = ("off", "motion", "hqdn3d", "nlmeans", "bm3d")
 PRESETS = ("gentle", "balanced", "strong")
 
 # Each preset uses native FFmpeg filter units; there is deliberately no
@@ -40,7 +41,7 @@ def filter_for(method: str, preset: str) -> str | None:
         raise ValueError(f"Unsupported denoise method: {method}")
     if preset not in PRESETS:
         raise ValueError(f"Unsupported denoise preset: {preset}")
-    if method == "off":
+    if method in ("off", "motion"):     # "motion" is ARP's own and no filter of FFmpeg
         return None
     if method == "hqdn3d":
         ls, cs, lt, ct = HQDN3D[preset]
@@ -71,6 +72,7 @@ def signature(source: Path, method: str, preset: str, profile: str) -> dict:
         "source_fingerprint": file_fingerprint(source),
         "method": method, "preset": preset,
         "intermediate_profile": canonical_profile(profile),
+        **({"motion_clean": motion_clean.VERSION} if method == "motion" else {}),
     }
 
 
@@ -97,7 +99,9 @@ def run(source: Path, target: Path, *, method: str, preset: str,
         return {"output": str(target), "reused": True, "method": method, "preset": preset}
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.stem + ".partial.mkv")
-    if method == "off":
+    if method == "motion":
+        cmd = []
+    elif method == "off":
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
                "-c", "copy", str(partial)]
@@ -112,7 +116,10 @@ def run(source: Path, target: Path, *, method: str, preset: str,
                 "command": cmd, "dry_run": True}
     partial.unlink(missing_ok=True)
     try:
-        subprocess.run(cmd, check=True)
+        if method == "motion":
+            motion_clean.clean_video(ffmpeg, source, partial, work="noise", preset=preset, profile=profile, label="Remove Noise")
+        else:
+            subprocess.run(cmd, check=True)
         finished = probe(ffmpeg, partial)
         if (int(finished["width"]), int(finished["height"])) != (
             int(info["width"]), int(info["height"])

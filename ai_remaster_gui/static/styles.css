@@ -1106,7 +1106,7 @@ input#cleanupCompareSlider[hidden]{display:none !important}
 .denoise-variant-head h3 {margin:0 0 3px;font-size:15px}
 .denoise-variant-help {margin:0;color:var(--muted);font-size:12px;line-height:1.4;max-width:31ch}
 .denoise-matrix-status {font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.denoise-variant-grid {display:grid;grid-template-columns:minmax(52px,auto) repeat(3,minmax(0,1fr));gap:4px;margin:10px 0 6px}
+.denoise-variant-grid {display:grid;grid-template-columns:minmax(52px,auto) repeat(var(--methods,3),minmax(0,1fr));gap:4px;margin:10px 0 6px}
 .denoise-variant-corner {min-height:18px}
 .denoise-variant-col {display:flex;align-items:end;justify-content:center;padding:0 2px 2px;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.02em}
 .denoise-variant-row {display:flex;align-items:center;justify-content:flex-end;padding-right:4px;font-size:12px;color:var(--muted)}
