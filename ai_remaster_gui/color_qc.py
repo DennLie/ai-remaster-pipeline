@@ -746,7 +746,7 @@ def evaluate_shot_qc(
             for sample_i, orig_t in enumerate(sampled_indices):
                 if orig_t >= archive.frame_count:
                     continue
-                mask_2d = archive.get_mask(orig_t, obj.obj_id)
+                mask_2d = archive.get_mask_at_size(orig_t, obj.obj_id, *sampled_lab[sample_i].shape[:2])
                 if mask_2d is None or np.count_nonzero(mask_2d) == 0:
                     continue
 

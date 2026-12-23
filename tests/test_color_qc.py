@@ -190,6 +190,23 @@ class ColorQCTests(unittest.TestCase):
         self.assertGreater(qc_res.object_scores["hero_jacket"].chroma_delta_e, 8.0)
 
     # 4. Temporal Metrics
+    def test_evaluate_shot_qc_accepts_masks_tracked_at_source_size(self) -> None:
+        """The colorized video may be smaller than the source the masks were tracked on."""
+        frames = [np.full((48, 80, 3), 90, dtype=np.uint8) for _ in range(3)]
+        for frame in frames:
+            frame[16:32, 20:40] = (180, 60, 60)
+        scores = []
+        for scale in (1, 2):
+            archive = ShotMaskArchive("shot", 3, 48 * scale, 80 * scale, [MaskObjectMetadata(1, "jacket", "object")])
+            mask = np.zeros((48 * scale, 80 * scale), dtype=np.uint8)
+            mask[16 * scale : 32 * scale, 20 * scale : 40 * scale] = 255
+            for t in range(3):
+                archive.set_mask(t, 1, mask)
+            reference = {"jacket": {"mean_lab": [45.0, 40.0, 25.0]}}
+            scores.append(evaluate_shot_qc("shot", frames, archive, reference).object_scores)
+        self.assertTrue(scores[0])
+        self.assertEqual(scores[0], scores[1])
+
     def test_compute_cdc_flicker(self) -> None:
         """Verify CDC is 1.0 on static frames and drops below threshold on alternating flicker."""
         h, w = 50, 50

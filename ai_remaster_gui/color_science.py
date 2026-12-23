@@ -97,6 +97,30 @@ def load_mask(path: Path | str | None) -> np.ndarray | None:
         return arr > 127
 
 
+def load_reference_mask(path: Path | str, image_shape: tuple[int, ...]) -> np.ndarray:
+    """Load the mask that selects an entity in a still, or raise when it cannot select anything.
+
+    Measuring the whole still instead would store the background colour as the entity's
+    colour, and the Color Bible would then spread it over every assigned shot.
+    """
+    mask = load_mask(path)
+    if mask is None:
+        raise FileNotFoundError(f"Mask file not found: {path}")
+    height, width = image_shape[:2]
+    mask_height, mask_width = mask.shape
+    if (mask_height, mask_width) != (height, width):
+        if abs(mask_width * height - width * mask_height) > 0.01 * width * mask_height:
+            raise ValueError(
+                f"Mask {Path(path).name} is {mask_width}x{mask_height}, but the image is {width}x{height}. "
+                "The mask must show the same picture."
+            )
+        resized = Image.fromarray(mask.astype(np.uint8) * 255).resize((width, height), Image.Resampling.NEAREST)
+        mask = np.array(resized) > 127
+    if not mask.any():
+        raise ValueError(f"Mask {Path(path).name} is empty: it selects no pixels in the image.")
+    return mask
+
+
 def filter_pixels_by_mask(
     image_rgb: np.ndarray,
     mask: np.ndarray | None = None,

@@ -25,7 +25,7 @@ from .color_science import (
     compute_lab_percentiles,
     extract_rgb_palette,
     load_image_rgb,
-    load_mask,
+    load_reference_mask,
 )
 from .manifests import read_manifest_details
 
@@ -518,7 +518,7 @@ class ColorBibleService:
 
         keyframe_file = Path(keyframe_path)
         img_rgb = load_image_rgb(keyframe_file)
-        mask = load_mask(Path(mask_uri)) if mask_uri else None
+        mask = load_reference_mask(mask_uri, img_rgb.shape) if mask_uri else None
 
         lab_stats = compute_lab_percentiles(img_rgb, mask)
         rgb_palette = extract_rgb_palette(img_rgb, mask)

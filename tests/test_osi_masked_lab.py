@@ -318,6 +318,36 @@ class TestTexturePreservingMaskedChromaTransfer(unittest.TestCase):
         )
 
 
+class TestMaskResolution(unittest.TestCase):
+    """Masks are tracked at source size while colour may be processed at a smaller scale."""
+
+    def _colour(self, mask_height: int, mask_width: int) -> list[np.ndarray]:
+        height, width = 96, 160
+        gray = [np.full((height, width), 120, dtype=np.uint8) for _ in range(3)]
+        archive = ShotMaskArchive("shot", 3, mask_height, mask_width, [MaskObjectMetadata(1, "jacket", "object")])
+        mask = np.zeros((mask_height, mask_width), dtype=np.uint8)
+        mask[mask_height // 3 : mask_height * 2 // 3, mask_width // 4 : mask_width // 2] = 255
+        for t in range(3):
+            archive.set_mask(t, 1, mask)
+        return propagate_shot_chroma(
+            frames_gray=gray,
+            keyframes_color={0: np.dstack([gray[0]] * 3)},
+            mask_archive=archive,
+            color_bible_anchors={1: (30.0, 20.0)},
+            anchor_strength=1.0,
+        )
+
+    def test_source_size_masks_colour_a_downscaled_shot(self) -> None:
+        same_size, double_size = self._colour(96, 160), self._colour(192, 320)
+        for expected, actual in zip(same_size, double_size, strict=True):
+            np.testing.assert_array_equal(actual, expected)
+        self.assertGreater(int(double_size[1][48, 60, 0]) - int(double_size[1][48, 60, 1]), 40)
+
+    def test_masks_of_another_picture_format_are_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "another picture format"):
+            self._colour(120, 160)
+
+
 class TestSyntheticShotEndToEnd(unittest.TestCase):
     """End-to-end integration test on synthetic 6-frame motion sequence."""
 

@@ -408,8 +408,8 @@ def propagate_shot_chroma(
             # Forward mask tracking alignment
             for t in range(1, T):
                 if mask_archive.has_mask(t, obj_id) and mask_archive.has_mask(t - 1, obj_id):
-                    m_curr = mask_archive.get_mask(t, obj_id)
-                    m_prev = mask_archive.get_mask(t - 1, obj_id)
+                    m_curr = mask_archive.get_mask_at_size(t, obj_id, H, W)
+                    m_prev = mask_archive.get_mask_at_size(t - 1, obj_id, H, W)
                     if m_curr is not None and m_prev is not None:
                         fg_curr = (m_curr > 0)
                         fg_prev = (m_prev > 0)
@@ -428,8 +428,8 @@ def propagate_shot_chroma(
             # Backward mask tracking alignment
             for t in range(0, T - 1):
                 if mask_archive.has_mask(t, obj_id) and mask_archive.has_mask(t + 1, obj_id):
-                    m_curr = mask_archive.get_mask(t, obj_id)
-                    m_next = mask_archive.get_mask(t + 1, obj_id)
+                    m_curr = mask_archive.get_mask_at_size(t, obj_id, H, W)
+                    m_next = mask_archive.get_mask_at_size(t + 1, obj_id, H, W)
                     if m_curr is not None and m_next is not None:
                         fg_curr = (m_curr > 0)
                         fg_next = (m_next > 0)
@@ -523,7 +523,7 @@ def propagate_shot_chroma(
             for obj in mask_archive.objects:
                 if not mask_archive.has_mask(t, obj.obj_id):
                     continue
-                mask = mask_archive.get_mask(t, obj.obj_id)
+                mask = mask_archive.get_mask_at_size(t, obj.obj_id, H, W)
                 if mask is None:
                     continue
                 fg = (mask > 0)

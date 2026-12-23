@@ -298,6 +298,20 @@ class ShotMaskArchive:
 
         return None
 
+    def get_mask_at_size(self, frame_idx: int, obj_id: int, height: int, width: int) -> np.ndarray | None:
+        """Retrieve a mask scaled to a video size: masks are tracked on the source, later steps may run smaller."""
+        if abs(self.width * height - width * self.height) > 0.01 * width * self.height:
+            raise ValueError(
+                f"Masks of shot {self.shot_id} are {self.width}x{self.height}, but the video is {width}x{height}. "
+                "They were made for another picture format; track the masks again."
+            )
+        mask = self.get_mask(frame_idx, obj_id)
+        if mask is None or mask.shape == (height, width):
+            return mask
+        rows = np.minimum(((np.arange(height) + 0.5) * self.height / height).astype(int), self.height - 1)
+        cols = np.minimum(((np.arange(width) + 0.5) * self.width / width).astype(int), self.width - 1)
+        return mask[rows[:, None], cols[None, :]]
+
     def get_frame_masks(
         self,
         frame_idx: int,

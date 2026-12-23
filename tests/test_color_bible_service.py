@@ -739,24 +739,37 @@ class TestColorBibleService:
         hash_empty = service.get_snapshot_hash("film_hash_del")
         assert hash_empty != hash_without_ref
 
-    def test_register_reference_missing_mask_fallback(self, service: ColorBibleService, tmp_path: Path) -> None:
-        """Verify registering a reference with a missing mask gracefully falls back without failing."""
-        char = service.create_character("film_mask_fallback", "Eve")
-        img_path = tmp_path / "eve_ref.png"
-        Image.new("RGB", (32, 32), (200, 100, 50)).save(img_path)
+    def test_register_reference_never_measures_background_instead_of_entity(
+        self, service: ColorBibleService, tmp_path: Path
+    ) -> None:
+        """A mask that selects nothing must not store the background colour as the entity's colour."""
+        jacket = service.create_object("film_mask", "other", "Red jacket")
+        still = np.full((100, 200, 3), (60, 120, 60), dtype=np.uint8)
+        still[40:60, 80:120] = (200, 40, 40)
+        img_path = tmp_path / "still.png"
+        Image.fromarray(still).save(img_path)
+        fits = np.zeros((100, 200), dtype=np.uint8)
+        fits[40:60, 80:120] = 255
 
-        ref = service.register_reference_image(
-            "film_mask_fallback",
-            "character",
-            char.character_id,
-            keyframe_path=img_path,
-            mask_uri=tmp_path / "non_existent_mask.png",
-            auto_approve=False,
-        )
-        assert ref.ref_id.startswith("ref_")
-        assert ref.approval_status == "draft"
-        stats = json.loads(ref.lab_stats_json)
-        assert "L" in stats
+        def register(name: str, mask: np.ndarray | None):
+            path = tmp_path / name
+            if mask is not None:
+                Image.fromarray(mask).save(path)
+            return service.register_reference_image(
+                "film_mask", "object", jacket.object_id, keyframe_path=img_path, mask_uri=path
+            )
+
+        for name, mask in (("same_size.png", fits), ("half_size.png", fits[::2, ::2])):
+            stats = json.loads(register(name, mask).lab_stats_json)
+            assert stats["a"][2] > 50, name
+
+        with pytest.raises(FileNotFoundError):
+            register("missing.png", None)
+        with pytest.raises(ValueError, match="is empty"):
+            register("empty.png", np.zeros((100, 200), dtype=np.uint8))
+        with pytest.raises(ValueError, match="same picture"):
+            register("other_shape.png", np.full((100, 100), 255, dtype=np.uint8))
+        assert len(service.list_references("film_mask")) == 2
 
     def test_create_film_and_empty_film_id_validation(self, service: ColorBibleService, tmp_path: Path) -> None:
         """Verify dedicated create_film works and empty film_id is rejected across entity creation methods."""

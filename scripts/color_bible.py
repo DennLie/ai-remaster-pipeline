@@ -17,7 +17,7 @@ from ai_remaster_gui.color_science import (
     compute_lab_percentiles,
     extract_rgb_palette,
     load_image_rgb,
-    load_mask,
+    load_reference_mask,
 )
 
 
@@ -126,7 +126,7 @@ def handle_extract_palette(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"Mask file not found: {mask_path}")
 
     img_rgb = load_image_rgb(image_path)
-    mask = load_mask(mask_path) if mask_path else None
+    mask = load_reference_mask(mask_path, img_rgb.shape) if mask_path else None
 
     lab_stats = compute_lab_percentiles(img_rgb, mask)
     rgb_palette = extract_rgb_palette(img_rgb, mask, num_colors=args.num_colors)
