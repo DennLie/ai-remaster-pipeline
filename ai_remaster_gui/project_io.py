@@ -195,6 +195,12 @@ def project_asset_paths(settings: dict[str, dict[str, str]]) -> list[Path]:
                     if project_asset_is_bundleable(image) and image not in seen:
                         seen.add(image)
                         assets.append(image)
+    from . import scene_settings  # reads films through media, which asks this module for the last folder
+
+    scenes = scene_settings.file_for(settings)
+    if scenes is not None and project_asset_is_bundleable(scenes) and scenes not in seen:
+        seen.add(scenes)
+        assets.append(scenes)
     # Outpaint chunk manifests and the hand-edited guide frames they reference, so a project
     # keeps the user's manual guide work for safekeeping.
     for asset in outpaint_guide_asset_paths(settings):

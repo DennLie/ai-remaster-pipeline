@@ -8,6 +8,7 @@ the producer scripts can never disagree on a filename.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from .config import ROOT, SCRIPTS
 from .paths import rel, resolve
@@ -21,6 +22,6 @@ def manifest_for_outpainted(outpainted_text: str) -> str:
     """Path to the shot manifest CSV for a given outpainted video (keyed on that video only)."""
     if not outpainted_text:
         return ""
-    outpainted = resolve(outpainted_text)
-    ident = aid.shots_identity(outpainted.stem)
-    return rel(ROOT / "manifests" / "references" / aid.artifact_name(aid.source_word(outpainted.name), "shots", ident, "csv"))
+    name = aid.film_name(resolve(outpainted_text))
+    ident = aid.shots_identity(Path(name).stem)
+    return rel(ROOT / "manifests" / "references" / aid.artifact_name(aid.source_word(name), "shots", ident, "csv"))

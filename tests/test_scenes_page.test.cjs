@@ -1,0 +1,82 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const read=name=>fs.readFileSync(path.join(__dirname,'../ai_remaster_gui/static/js',name),'utf8');
+const steps=[
+  {key:'denoise',title:'Remove Noise',on:true,values:{method:'hqdn3d',preset:'gentle'},shown_with:{preset:['method',['hqdn3d','nlmeans']]},
+    fields:[['method','Method','select:hqdn3d|nlmeans','off'],['preset','Strength','select:gentle|strong','gentle']]},
+  {key:'enhancement',title:'Enhancement',on:false,values:{method:'off',mix:'100'},shown_with:{mix:['method',['cas']]},
+    fields:[['method','Method','select:nafnet|cas','off'],['mix','Mix','range:0|100|1','100']]},
+  {key:'cleanup',title:'Clean Up',on:false,values:{devignette:'false',ai_descratch:'false'},shown_with:{},
+    fields:[['devignette','DeVignette','checkbox','false'],['ai_descratch','AI','checkbox','false']]},
+];
+function setup(changes={},more={}) {
+  const places={},sent=[],said=[];
+  const context=vm.createContext({console,
+    state:{settings:{global:{source:'f'}},blocked_choices:{enhancement:{method:{nafnet:'no'}},cleanup:{ai_descratch:{true:'no'}}},
+      scenes:{source:'f.mkv',film:'',steps,starts:[0,24,48],frames:72,fps:24,settings:{},changed:[],tried:{},...changes},...more},
+    document:{getElementById:id=>places[id]||null,querySelector:()=>null,querySelectorAll:()=>[]},
+    postJson:async(url,data)=>{sent.push([url,JSON.parse(JSON.stringify(data))]);return {ok:false,error:'no'};},
+    api:async()=>({ok:true,pictures:{}}),alert:text=>said.push(text),confirm:()=>true,drawTabs(){},renderSignature:()=>'',lastRenderSignature:'',
+  });
+  vm.runInContext(read('core.js').match(/function esc\(value\) \{[\s\S]*?\n\}/)[0],context);
+  vm.runInContext(read('core.js').match(/const media = [\s\S]*?\n\);/)[0],context);
+  vm.runInContext(read('render-helpers.js'),context);
+  vm.runInContext(read('render-scenes.js'),context);
+  places.app={innerHTML:''};places.sceneGrid={innerHTML:''};places.scenePanel={innerHTML:''};
+  return {context,places,sent,said};
+}
+const choose=(context,...starts)=>starts.forEach(start=>context.chooseScene(start));
+test('without a list the page offers to look for the scenes',()=>{
+  const {context,places}=setup({starts:[],frames:0});context.drawScenes();
+  assert.match(places.app.innerHTML,/>Find scenes</);assert.doesNotMatch(places.app.innerHTML,/scene-card/);
+});
+test('every scene has a card, those set differently say in what',()=>{
+  const {context}=setup({changed:[24],settings:{24:{denoise:{mode:'skip'}}}});
+  const html=context.sceneGridHtml();
+  assert.equal((html.match(/class="scene-card"/g)||[]).length,3);assert.match(html,/set differently \(1\)/);
+  assert.equal((html.match(/scene-mark/g)||[]).length,1);assert.match(html,/scene-mark"><span>Remove Noise/);
+  vm.runInContext('sceneOnlyChanged=true',context);assert.equal((context.sceneGridHtml().match(/class="scene-card"/g)||[]).length,1);
+});
+test('a long film is shown in parts',()=>{
+  const {context}=setup({starts:Array.from({length:60},(_,at)=>at*10),frames:600});
+  context.showScenePage(9);const html=context.sceneGridHtml();
+  assert.match(html,/49 to 60 of 60/);assert.equal((html.match(/class="scene-card"/g)||[]).length,12);
+  context.goToScene(30);assert.match(context.sceneGridHtml(),/25 to 48 of 60/);assert.match(context.scenePanelHtml(),/Scene 30/);
+});
+test('a step says what the film does, and shows its own fields only when they matter',()=>{
+  const {context}=setup({settings:{24:{enhancement:{mode:'own',values:{method:'cas',mix:'40'}}}},changed:[24]});choose(context,24);
+  const html=context.scenePanelHtml();
+  assert.match(html,/Like the film \(on\)/);assert.match(html,/Like the film \(off\)/);assert.equal((html.match(/Leave out/g)||[]).length,1);
+  assert.match(html,/value="40" data-step="enhancement" data-scene-field="mix"/);assert.doesNotMatch(html,/data-field=/);
+  assert.doesNotMatch(html,/data-step="denoise"/);assert.doesNotMatch(html,/sceneAfter/);
+});
+test('several scenes with different settings are not made equal by looking at them',()=>{
+  const {context}=setup({settings:{24:{denoise:{mode:'skip'}}},changed:[24]});choose(context,24,48);
+  const html=context.scenePanelHtml();
+  assert.match(html,/2 scenes/);assert.match(html,/Not the same in these scenes/);assert.doesNotMatch(html,/<video/);assert.match(html,/Try these scenes \(1\)/);
+});
+test('settings of its own begin with something that works and is allowed',async()=>{
+  const {context,sent}=setup();choose(context,0,24);
+  for(const key of ['denoise','enhancement','cleanup']) await context.setSceneMode(key,'own');
+  await context.setSceneMode('denoise','skip');
+  assert.deepEqual(sent.map(([url,data])=>[url,data.starts,data.step,data.mode,data.values]),[
+    ['/api/scenes/choose',[0,24],'denoise','own',{method:'hqdn3d',preset:'gentle'}],
+    ['/api/scenes/choose',[0,24],'enhancement','own',{method:'cas',mix:'100'}],
+    ['/api/scenes/choose',[0,24],'cleanup','own',{devignette:'true',ai_descratch:'false'}],
+    ['/api/scenes/choose',[0,24],'denoise','skip',{}],
+  ]);
+});
+test('a tried scene stands beside the film, in the same pictures',()=>{
+  const {context}=setup({film:'done.mkv',changed:[24],settings:{24:{denoise:{mode:'skip'}}},tried:{24:'piece.mkv'}});choose(context,24);
+  const html=context.scenePanelHtml();
+  assert.match(html,/path=done\.mkv&(amp;)?clip_start=1&(amp;)?clip_end=2/);assert.match(html,/path=piece\.mkv&(amp;)?clip_start=0&(amp;)?clip_end=1/);
+  assert.match(html,/Like the film</);assert.match(html,/Play both together/);
+});
+test('a scene is split only inside itself',()=>{
+  const {context,places,sent,said}=setup();places.sceneBefore={currentTime:0};
+  context.splitScene(24);assert.equal(said.length,1);places.sceneBefore.currentTime=0.5;context.splitScene(24);
+  assert.deepEqual(sent,[['/api/scenes/split',{frame:36}]]);
+});
+test('nothing starts while ARP is working',()=>{
+  const {context,places}=setup({changed:[24],settings:{24:{denoise:{mode:'skip'}}}},{running:true});context.drawScenes();choose(context,24);context.drawScenes();
+  for(const name of ['Put changed scenes','Find scenes again','Try this scene']) assert.match(places.app.innerHTML,new RegExp(`disabled>${name}`));
+});

@@ -1,0 +1,248 @@
+/* Single scenes: restore some scenes in another way than the rest of the film. */
+
+const SCENES_PER_PAGE = 24;
+const scenesChosen = new Set();
+const scenePictures = new Map();
+let scenePage = 0, sceneOnlyChanged = false, scenesFilm = '';
+
+const sceneList = () => state.scenes || { starts: [], steps: [], settings: {}, changed: [], tried: {} };
+
+function sceneEnd(start) {
+  const { starts, frames } = sceneList();
+  return starts[starts.indexOf(start) + 1] ?? frames;
+}
+
+function sceneTime(frame) {
+  const seconds = Math.floor(frame / (sceneList().fps || 24)), two = value => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  return hours ? `${hours}:${two(minutes)}:${two(seconds % 60)}` : `${minutes}:${two(seconds % 60)}`;
+}
+
+function sceneBusy() { return state.running || state.queue_running ? 'disabled' : ''; }
+
+function shownScenes() {
+  const { starts, changed } = sceneList();
+  return sceneOnlyChanged ? starts.filter(start => changed.includes(start)) : starts;
+}
+
+function sceneCardHtml(start) {
+  const { starts, steps, settings, changed } = sceneList();
+  const different = steps.filter(step => settings[start]?.[step.key]).map(step => step.title);
+  const picture = scenePictures.get(`${start}-${sceneEnd(start)}`);
+  const number = starts.indexOf(start) + 1;
+  return `
+    <button type="button" class="scene-card" data-scene="${start}" aria-pressed="${scenesChosen.has(start)}" aria-label="Scene ${number}" onclick="chooseScene(${start})">
+      <span class="scene-picture">${picture ? `<img src="${media(picture)}" alt="" loading="lazy">` : ''}</span>
+      <span class="scene-name"><strong>${number}</strong> <span>${sceneTime(start)}</span></span>
+      ${changed.includes(start) ? `<span class="scene-mark">${different.map(title => `<span>${esc(title)}</span>`).join(', ')}</span>` : ''}
+    </button>`;
+}
+
+function sceneGridHtml() {
+  const shown = shownScenes(), last = Math.max(0, Math.ceil(shown.length / SCENES_PER_PAGE) - 1);
+  scenePage = Math.min(scenePage, last);
+  const first = scenePage * SCENES_PER_PAGE;
+  return `
+    <div class="shot-pager">
+      ${last ? `
+        <button type="button" onclick="showScenePage(${scenePage - 1})" ${scenePage ? '' : 'disabled'}>Previous</button>
+        <span>${first + 1} to ${Math.min(shown.length, first + SCENES_PER_PAGE)} of ${shown.length}</span>
+        <button type="button" onclick="showScenePage(${scenePage + 1})" ${scenePage < last ? '' : 'disabled'}>Next</button>
+        <label>Go to scene <input type="number" min="1" max="${sceneList().starts.length}" onchange="goToScene(Number(this.value))"></label>` : ''}
+      <label><input type="checkbox" ${sceneOnlyChanged ? 'checked' : ''} onchange="sceneOnlyChanged=this.checked;showScenePage(0)">Only scenes that are set differently (${sceneList().changed.length})</label>
+    </div>
+    <div class="scene-grid">${shown.slice(first, first + SCENES_PER_PAGE).map(sceneCardHtml).join('') || '<p>None.</p>'}</div>`;
+}
+
+/* What the chosen scenes say about one step: '' like the film, 'own', 'skip', or 'mixed'. */
+function sceneChoice(step) {
+  const { settings } = sceneList();
+  const found = [...scenesChosen].map(start => JSON.stringify(settings[start]?.[step.key] || {}));
+  if (new Set(found).size > 1) return { mode: 'mixed', values: {} };
+  return { mode: '', values: {}, ...JSON.parse(found[0] || '{}') };
+}
+
+function sceneFieldHtml(step, field, values) {
+  const [key, label, kind] = field;
+  const [other, needed] = step.shown_with[key] || [];
+  if (other && !needed.includes(values[other])) return '';
+  const value = values[key] ?? '', help = fieldDescription(step.key, key);
+  const blocked = state.blocked_choices?.[step.key]?.[key] || {};
+  const saves = `data-step="${step.key}" data-scene-field="${key}" onchange="saveSceneStep('${step.key}')"`;
+  if (kind.startsWith('select:')) return `<div>${selectFieldHtml(key === 'method' ? `${step.key}_method` : key, label, kind, value, help, { blocked }).replace(/data-field="[^"]*"/, saves)}</div>`;
+  if (kind === 'checkbox') return `<label class="scene-check"${tooltipTitle(help)}><input type="checkbox" ${saves} ${value === 'true' ? 'checked' : ''} ${blocked.true ? 'disabled' : ''}><span>${esc(label)}</span>${blocked.true ? ' <small>(not for commercial use)</small>' : ''}</label>`;
+  const [low = 0, high = '', by = 'any'] = kind.startsWith('range:') ? kind.slice(6).split('|') : [];
+  return `<div><label${tooltipTitle(help)}>${esc(label)}</label><input type="number" min="${low}" max="${high}" step="${by}" value="${esc(value)}" ${saves}></div>`;
+}
+
+function sceneStepHtml(step) {
+  const { mode, values } = sceneChoice(step);
+  const option = (value, text) => `<option value="${value}" ${mode === value ? 'selected' : ''}>${text}</option>`;
+  return `
+    <li>
+      <label for="scene-${step.key}">${esc(step.title)}</label>
+      <select id="scene-${step.key}" onchange="setSceneMode('${step.key}',this.value)">
+        ${mode === 'mixed' ? '<option value="mixed" selected disabled>Not the same in these scenes</option>' : ''}
+        ${option('', step.on ? 'Like the film (on)' : 'Like the film (off)')}
+        ${option('own', 'Own settings')}
+        ${step.on || mode === 'skip' ? option('skip', 'Leave out') : ''}
+      </select>
+      ${mode === 'own' ? `<div class="scene-fields" data-scene-fields="${step.key}">${step.fields.map(field => sceneFieldHtml(step, field, { ...step.values, ...values })).join('')}</div>` : ''}
+    </li>`;
+}
+
+function sceneVideosHtml(start) {
+  const { fps, film, source, tried } = sceneList(), end = sceneEnd(start);
+  const clip = (path, from, to, title, id) => `
+    <figure><figcaption>${title}</figcaption><video id="${id}" controls loop muted playsinline preload="metadata" src="${mediaClip(path, from / fps, to / fps, `scene-${path}`)}"></video></figure>`;
+  return `
+    <div class="scene-videos">
+      ${clip(film || source, start, end, film ? 'Like the film' : 'Before', 'sceneBefore')}
+      ${tried[start] ? clip(tried[start], 0, end - start, 'With the settings of this scene', 'sceneAfter') : ''}
+    </div>
+    ${tried[start] ? '<button type="button" onclick="playSceneTogether()">Play both together</button>' : ''}`;
+}
+
+function scenePanelHtml() {
+  const { starts, steps, changed, settings } = sceneList();
+  const chosen = [...scenesChosen], [start] = chosen;
+  if (!chosen.length) return '<p>Select one or several scenes to set them differently.</p>';
+  const some = chosen.filter(item => changed.includes(item)).length;
+  return `
+    <div class="scene-panel-head">
+      <h2>${chosen.length === 1 ? `Scene ${starts.indexOf(start) + 1}` : `${chosen.length} scenes`}</h2>
+      ${chosen.length === 1 ? `<span>${sceneTime(start)} to ${sceneTime(sceneEnd(start))}</span>` : ''}
+      <button type="button" onclick="chooseScene(null)">Select none</button>
+    </div>
+    ${chosen.length === 1 ? sceneVideosHtml(start) : ''}
+    <ul class="scene-steps">${steps.map(sceneStepHtml).join('')}</ul>
+    <div class="actions">
+      <button type="button" class="primary" onclick="changeScenes('try',{starts:[...scenesChosen]})" ${sceneBusy() || (some ? '' : 'disabled')}>${chosen.length === 1 ? 'Try this scene' : `Try these scenes (${some})`}</button>
+      <button type="button" onclick="changeScenes('reset',{starts:[...scenesChosen]})" ${chosen.some(item => settings[item]) ? '' : 'disabled'}>Everything like the film</button>
+    </div>
+    ${chosen.length === 1 ? `
+      <details class="scene-borders"><summary>This is not one scene</summary>
+        <p class="field-help">Stop the first video where the new scene begins, then split. Both parts keep their settings.</p>
+        <div class="actions">
+          <button type="button" onclick="splitScene(${start})">Split here</button>
+          <button type="button" onclick="joinScene(${start})" ${start ? '' : 'disabled'}>Join with the scene before</button>
+        </div>
+      </details>` : ''}
+    ${steps.some(step => step.key === 'dust') ? '<p class="field-help">Corrections that you painted into the dust mask of the film do not apply to a scene with settings of its own.</p>' : ''}`;
+}
+
+function drawScenes() {
+  const { source, starts, changed } = sceneList();
+  if (scenesFilm !== source) { scenesFilm = source; scenesChosen.clear(); scenePage = 0; }
+  for (const start of scenesChosen) if (!starts.includes(start)) scenesChosen.delete(start);
+  const find = first => `<button type="button" ${first ? 'class="primary"' : ''} onclick="findScenes()" ${sceneBusy() || (source ? '' : 'disabled')}>${first ? 'Find scenes' : 'Find scenes again'}</button>`;
+  document.getElementById('app').innerHTML = `
+    <section class="card scenes-page">
+      <h1>Single Scenes</h1>
+      <p>Repair single scenes more strongly, more gently or not at all. All others follow the settings of the film. Only the scenes that differ are computed again.</p>
+      ${starts.length ? `
+        <div class="actions">
+          <button type="button" class="${changed.length ? 'primary' : ''}" onclick="runStage('scenes')" ${sceneBusy() || (changed.length ? '' : 'disabled')}>Put changed scenes into the film (${changed.length})</button>
+          ${find(false)}
+        </div>
+        <div class="scene-columns"><div id="sceneGrid">${sceneGridHtml()}</div><aside id="scenePanel" class="scene-panel">${scenePanelHtml()}</aside></div>`
+    : `<div class="actions">${find(true)}</div><p class="field-help">${source ? 'ARP looks through the film once for its cuts. A long film takes some minutes.' : 'Choose a film on the Overview tab first.'}</p>`}
+    </section>`;
+  loadScenePictures();
+}
+
+function redrawScenes() {
+  const grid = document.getElementById('sceneGrid'), panel = document.getElementById('scenePanel');
+  if (!grid || !panel) return drawScenes();
+  grid.innerHTML = sceneGridHtml();
+  panel.innerHTML = scenePanelHtml();
+  loadScenePictures();
+}
+
+async function loadScenePictures() {
+  const first = scenePage * SCENES_PER_PAGE, film = scenesFilm;
+  const wanted = shownScenes().slice(first, first + SCENES_PER_PAGE).filter(start => !scenePictures.has(`${start}-${sceneEnd(start)}`));
+  if (!wanted.length) return;
+  const result = await api(`/api/scenes/pictures?starts=${wanted.join(',')}`);
+  if (film !== scenesFilm || !result.ok) return;
+  for (const [start, path] of Object.entries(result.pictures)) {
+    scenePictures.set(`${start}-${sceneEnd(Number(start))}`, path);
+    const place = document.querySelector(`[data-scene="${start}"] .scene-picture`);
+    if (place && path) place.innerHTML = `<img src="${media(path)}" alt="">`;
+  }
+}
+
+function showScenePage(page) { scenePage = Math.max(0, page); redrawScenes(); }
+
+function goToScene(number) {
+  const start = sceneList().starts[number - 1];
+  if (start === undefined) return;
+  sceneOnlyChanged = false;
+  scenesChosen.clear();
+  scenesChosen.add(start);
+  showScenePage(Math.floor((number - 1) / SCENES_PER_PAGE));
+}
+
+function chooseScene(start) {
+  if (start === null) scenesChosen.clear();
+  else if (!scenesChosen.delete(start)) scenesChosen.add(start);
+  document.querySelectorAll('[data-scene]').forEach(card => card.setAttribute('aria-pressed', scenesChosen.has(Number(card.dataset.scene))));
+  document.getElementById('scenePanel').innerHTML = scenePanelHtml();
+}
+
+async function changeScenes(action, data = {}) {
+  const result = await postJson(`/api/scenes/${action}`, data);
+  if (!result.ok) { alert(result.error); redrawScenes(); return false; }
+  state = result.state;
+  drawTabs();
+  drawScenes();
+  lastRenderSignature = renderSignature();
+  return true;
+}
+
+function setSceneMode(key, mode) {
+  const step = sceneList().steps.find(item => item.key === key), values = {};
+  if (mode === 'own') {
+    for (const [name, , kind] of step.fields) {
+      const allowed = kind.startsWith('select:') ? kind.slice(7).split('|').filter(option => !state.blocked_choices?.[key]?.[name]?.[option]) : null;
+      values[name] = !allowed || allowed.includes(step.values[name]) ? step.values[name] : allowed[0];
+    }
+    if (key === 'cleanup' && !['devignette', 'dearchive', 'ai_descratch'].some(name => values[name] === 'true')) values.devignette = 'true';
+  }
+  return changeScenes('choose', { starts: [...scenesChosen], step: key, mode, values });
+}
+
+function saveSceneStep(key) {
+  const step = sceneList().steps.find(item => item.key === key);
+  const values = { ...step.values, ...sceneChoice(step).values };
+  document.querySelectorAll(`[data-step="${key}"]`).forEach(input => {
+    values[input.dataset.sceneField] = input.type === 'checkbox' ? String(input.checked) : input.value;
+  });
+  const own = Object.fromEntries(step.fields.map(([name]) => [name, values[name]]));
+  return changeScenes('choose', { starts: [...scenesChosen], step: key, mode: 'own', values: own });
+}
+
+function findScenes() {
+  const { changed } = sceneList();
+  if (changed.length && !confirm('Scenes that you split or joined will begin and end as ARP finds them, and lose their settings. Go on?')) return;
+  return changeScenes('find');
+}
+
+function splitScene(start) {
+  const video = document.getElementById('sceneBefore');
+  const frame = start + Math.round((video?.currentTime || 0) * sceneList().fps);
+  if (frame <= start || frame >= sceneEnd(start)) return alert('Stop the first video at the picture where the new scene begins.');
+  return changeScenes('split', { frame });
+}
+
+function joinScene(start) {
+  const { starts } = sceneList(), before = starts[starts.indexOf(start) - 1];
+  scenesChosen.clear();
+  scenesChosen.add(before);
+  return changeScenes('join', { start });
+}
+
+function playSceneTogether() {
+  const videos = ['sceneBefore', 'sceneAfter'].map(id => document.getElementById(id));
+  videos.forEach(video => { video.currentTime = 0; void video.play(); });
+}

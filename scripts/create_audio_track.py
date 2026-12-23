@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import artifact_ids as aid
 from comfy_api import free_comfy_models, wait_for_comfy
 from dependency_manager import ensure_audio_models
 from common import (
@@ -490,7 +491,7 @@ def run(args: argparse.Namespace) -> int:
     print("Waiting for ComfyUI", flush=True)
     wait_for_comfy(args.comfy_url, timeout_seconds=180, poll_seconds=args.poll_seconds)
 
-    work_dir = ROOT / ".cache" / "audio" / safe_stem(source.name)
+    work_dir = ROOT / ".cache" / "audio" / safe_stem(aid.film_name(source))
     work_dir.mkdir(parents=True, exist_ok=True)
 
     try:

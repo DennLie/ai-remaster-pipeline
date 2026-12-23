@@ -1,0 +1,121 @@
+"""What the page "Single Scenes" asks for and changes."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from . import scene_settings
+from .config import ROOT
+from .media import extract_video_frame_at_frame, pipeline_source_text
+from .models import STAGES
+from .paths import rel, resolve, resolve_video_source
+
+PICTURES = ROOT / ".cache" / "scenes" / "pictures"
+MOST_PICTURES = 60  # in one answer
+
+TITLES = {**{stage.key: stage.title for stage in STAGES}, "detail": "Detail Enhancement (legacy)"}
+
+
+def _output(settings: scene_settings.Settings, step: str, source: str) -> str:
+    from .server import ordered_video_output
+
+    return ordered_video_output(settings, step, source)
+
+
+def _trial(app: Any, starts: list[int]) -> dict[str, Any]:
+    """The plan for some scenes alone. It begins with the newest finished film, or with the film as it was chosen."""
+    return scene_settings.plan(app.settings, _output, only=starts, ready=app.stage_is_current)
+
+
+def state(app: Any) -> dict[str, Any]:
+    settings = app.settings
+    scenes = scene_settings.load(settings)
+    film = dict(scene_settings.film_steps(settings))
+    steps = [
+        {
+            "key": key, "title": TITLES[key], "on": key in film, "values": scene_settings.values_of(settings, key),
+            "fields": scene_settings.fields(key), "shown_with": scene_settings.SHOWN_WITH.get(key, {}),
+        }
+        for key in scene_settings.steps_in_order(settings)
+        # The older sharpening step is offered only where it is in use.
+        if key != "detail" or key in film or scenes and any(key in chosen for chosen in scenes.settings.values())
+    ]
+    source = pipeline_source_text(settings)
+    answer: dict[str, Any] = {"source": source, "steps": steps, "starts": [], "frames": 0, "fps": 24.0, "settings": {}, "changed": [], "tried": {}, "film": ""}
+    if scenes is None:
+        return answer
+    changed = scene_settings.changed(settings)
+    trial = _trial(app, changed)
+    tried = {row["start"]: scene_settings.result_of(trial, row) for row in trial["scenes"]}
+    film_ready = all(app.stage_is_current(key) for key in film) and resolve(trial["film"]).is_file()
+    return {
+        **answer, "starts": scenes.starts, "frames": scenes.frames, "fps": scenes.fps, "settings": scenes.settings, "changed": changed,
+        "tried": {start: rel(path) for start, path in tried.items() if path.is_file()},
+        "film": trial["film"] if film and film_ready else "",
+    }
+
+
+def pictures(app: Any, starts: list[int]) -> dict[int, str]:
+    """A still from the middle of each of these scenes."""
+    scenes = scene_settings.load(app.settings)
+    source = resolve_video_source(pipeline_source_text(app.settings))
+    if scenes is None or not source.is_file():
+        return {}
+    wanted = [start for start in starts if start in scenes.starts][:MOST_PICTURES]
+
+    def still(start: int) -> str:
+        middle = (start + scenes.end(start)) // 2
+        return extract_video_frame_at_frame(source, PICTURES, f"scene_{middle}", middle)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(zip(wanted, pool.map(still, wanted)))
+
+
+def _starts(data: dict[str, Any]) -> list[int]:
+    return [int(start) for start in data.get("starts") or []]
+
+
+def _start(app: Any, label: str, *arguments: str) -> None:
+    if getattr(app, "queue_running", False):
+        raise ValueError("ARP is working on the film. Try again when it has finished.")
+    ok, message = app.start_background_command(label, [sys.executable, "-u", "-m", "ai_remaster_gui.scene_run", *arguments], stage_key=scene_settings.KEY)
+    if not ok:
+        raise ValueError(message)
+
+
+def _find(app: Any, _data: dict[str, Any]) -> None:
+    if not pipeline_source_text(app.settings):
+        raise ValueError("Choose a film on the Overview tab first.")
+    app.settle_source_frames()
+    _start(app, "The search for scenes", "find")
+
+
+def _try(app: Any, data: dict[str, Any]) -> None:
+    changed = scene_settings.changed(app.settings)
+    content = _trial(app, [start for start in _starts(data) if start in changed])
+    if not content["scenes"]:
+        raise ValueError("These scenes are set like the rest of the film. Change a step first.")
+    if problem := app.prepare_scene_steps(content):
+        raise ValueError(problem)
+    _start(app, "The trial of single scenes", "try", "--plan", str(scene_settings.plan_file(content)))
+
+
+def _changing(change: Callable[[scene_settings.Settings, dict[str, Any]], None]) -> Callable[[Any, dict[str, Any]], None]:
+    def act(app: Any, data: dict[str, Any]) -> None:
+        change(app.settings, data)
+        app.hydrate_stage_inputs()  # the later steps work on the film with its changed scenes, or no longer
+    return act
+
+
+ACTIONS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
+    "find": _find,
+    "try": _try,
+    "choose": _changing(lambda settings, data: scene_settings.choose(
+        settings, _starts(data), str(data.get("step", "")), str(data.get("mode", "")), data.get("values"))),
+    "reset": _changing(lambda settings, data: scene_settings.reset(settings, _starts(data))),
+    "split": _changing(lambda settings, data: scene_settings.split(settings, int(data["frame"]))),
+    "join": _changing(lambda settings, data: scene_settings.join(settings, int(data["start"]))),
+}

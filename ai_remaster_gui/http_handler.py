@@ -10,7 +10,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import Request, urlopen
 
-from . import color_bible_autofill_api as autofill_api, film_list
+from . import color_bible_autofill_api as autofill_api, film_list, scenes_api
 from . import state
 from .color_bible_context import canonical_shot_id, resolve_color_bible_context
 from .frame_inspector import inspection as inspect_frame
@@ -207,6 +207,9 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                 }
             )
+        elif parsed.path == "/api/scenes/pictures":
+            starts = [int(start) for start in parse_qs(parsed.query).get("starts", [""])[0].split(",") if start.isdigit()]
+            self._send_result("Scene pictures", lambda: {"pictures": scenes_api.pictures(state.APP, starts)})
         elif parsed.path == "/api/frame-inspector":
             query = parse_qs(parsed.query)
             try:
@@ -1124,6 +1127,9 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path.removeprefix("/api/films/") in film_list.ACTIONS:
             change = film_list.ACTIONS[parsed.path.rsplit("/", 1)[1]]
             self._send_result("Films and scenes", lambda: {"done": change(state.APP, data), "state": state.APP.state("global")})
+        elif parsed.path.removeprefix("/api/scenes/") in scenes_api.ACTIONS:
+            change_scenes = scenes_api.ACTIONS[parsed.path.rsplit("/", 1)[1]]
+            self._send_result("Single scenes", lambda: {"done": change_scenes(state.APP, data), "state": state.APP.state("scenes")})
         elif parsed.path.removeprefix("/api/color-bible/autofill/") in autofill_api.ACTIONS:
             act = autofill_api.ACTIONS[parsed.path.rsplit("/", 1)[1]]
             self._send_result("Color Bible", lambda: act(state.APP, data))

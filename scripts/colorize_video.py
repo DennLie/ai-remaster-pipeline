@@ -45,6 +45,7 @@ from common import (
     write_signature,
 )
 from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args
+from scene_insert import pictures_from
 from stream_copy import copy_join, count_video_packets, in_working_colours, require_frames
 
 try:
@@ -598,13 +599,14 @@ def segment_signature(
 ) -> dict[str, Any]:
     if isinstance(references, Path):
         references = [{"path": references, "selected_frame": optional_int(row.get("selected_frame"))}]
+    film, fingerprint = pictures_from(source_video, min(start_frame, base_start_frame), max(end_frame, base_end_frame))
     sig: dict[str, Any] = {
         "version": 11,
         "tool": "colorize_video.py",
         "kind": f"{args.method} segment",
         "reference_input_copy": REFERENCE_INPUT_COPY_STRATEGY,
-        "source_video": root_relative(source_video),
-        "source_fingerprint": file_fingerprint(source_video),
+        "source_video": root_relative(film),
+        "source_fingerprint": fingerprint,
         "grayscale_video_input": True,
         "references": [
             {"selected_frame": item["selected_frame"], "reference": root_relative(item["path"]), "reference_fingerprint": file_fingerprint(item["path"])}
@@ -1180,7 +1182,7 @@ def run_cmnet2_colorization(
     runtime_dir = resolve_path(args.cmnet2_dir)
     model_path = resolve_model(runtime_dir, args.cmnet2_model, args.comfy_dir)
     plan, transitions = film_plan(resolve_path(args.manifest), rows, total_frames, fps)
-    cache_dir = ROOT / ".cache" / "colorized_chunks" / "cmnet2" / safe_stem(source_video.name)
+    cache_dir = ROOT / ".cache" / "colorized_chunks" / "cmnet2" / safe_stem(aid.film_name(source_video))
     cache_dir.mkdir(parents=True, exist_ok=True)
     session: CMNet2Session | None = None
     chunks: list[Path] = []
@@ -1568,7 +1570,7 @@ def run_osi_masked_lab_colorization(
 
     # 3. Divide processing video into shots
     plan, transitions = film_plan(manifest, rows, total_frames, fps)
-    cache_dir = ROOT / ".cache" / "colorized_chunks" / "osi_masked_lab" / safe_stem(source_video.name)
+    cache_dir = ROOT / ".cache" / "colorized_chunks" / "osi_masked_lab" / safe_stem(aid.film_name(source_video))
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     only_shots: set[int] = set()
@@ -2004,7 +2006,7 @@ def run(args: argparse.Namespace) -> int:
 
     chunks: list[Path] = []
     plan, transitions = film_plan(manifest, rows, total_frames, fps)
-    cache_dir = ROOT / ".cache" / "colorized_chunks" / method_suffix(args.method) / safe_stem(source_video.name)
+    cache_dir = ROOT / ".cache" / "colorized_chunks" / method_suffix(args.method) / safe_stem(aid.film_name(source_video))
     cache_dir.mkdir(parents=True, exist_ok=True)
     try:
         for index, row in enumerate(rows):

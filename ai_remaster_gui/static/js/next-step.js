@@ -1,6 +1,7 @@
 /* One line above every page: what to do next, and the button that does it. */
 
 const NEXT_STEP_TASKS = {
+  scenes: 'Restore the scenes that are set differently',
   shots: 'Find the shots of the film',
   references: 'Make one coloured still for every shot',
   colour: 'Carry the colours of the stills through the film',
@@ -19,7 +20,8 @@ function nextStep(now) {
     const run = now.films?.run || {};
     const place = run.total > 1 ? `Film ${run.position} of ${run.total}: ` : '';
     if (making.label) return { text: place + making.label, percent: making.percent };
-    return { text: `${place}${now.running_stage || 'The whole remaster'} is running`, percent: row?.percent ?? null, detail: row?.label || '' };
+    const work = row || now.running_progress || {};
+    return { text: `${place}${now.running_stage || 'The whole remaster'} is running`, percent: work.percent ?? null, detail: work.label || '' };
   }
   if (!film) return { text: 'Choose a film, or one scene of it', button: 'Choose…', act: 'browseGlobalSource()' };
   if (now.blocked_stages?.length) {

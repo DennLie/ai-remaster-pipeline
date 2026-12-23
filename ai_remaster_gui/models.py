@@ -179,6 +179,14 @@ STAGES = (
         (),
     ),
     Stage(
+        "scenes",
+        "Single Scenes",
+        "Restore single scenes in another way than the rest of the film, and put them into the restored film.",
+        ("intermediate/scenes",),
+        (),
+        (),
+    ),
+    Stage(
         "outpaint",
         "Outpainting",
         "Prepare the source clip chosen on the Global tab for outpainting.",

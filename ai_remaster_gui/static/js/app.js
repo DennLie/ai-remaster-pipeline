@@ -3,6 +3,7 @@ function draw(followLogs = false) {
   if (active === 'settings') return drawSettings();
   if (active === 'cache') return drawCache();
   if (active === 'output') return drawOutput();
+  if (active === 'scenes') return drawScenes();
   if (active === 'shots') return drawShots(followLogs);
   if (active === 'references') return drawReferences(followLogs);
   if (active === 'colour') return drawColour(followLogs);

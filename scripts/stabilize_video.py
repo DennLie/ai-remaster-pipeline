@@ -35,7 +35,7 @@ def clamp(value: float, lower: float, upper: float) -> float:
 
 def stabilization_identity(source: Path, args: argparse.Namespace) -> dict[str, Any]:
     return aid.stabilize_identity(
-        source.name,
+        aid.film_name(source),
         smoothing=int(args.smoothing),
         max_shift=int(args.max_shift),
         max_angle=float(args.max_angle),
@@ -49,7 +49,7 @@ def stabilization_identity(source: Path, args: argparse.Namespace) -> dict[str, 
 
 def default_output(source: Path, args: argparse.Namespace) -> Path:
     return DEFAULT_OUTPUT_ROOT / aid.artifact_name(
-        aid.source_word(source.name), "stabilized", stabilization_identity(source, args), "mkv"
+        aid.source_word(aid.film_name(source)), "stabilized", stabilization_identity(source, args), "mkv"
     )
 
 

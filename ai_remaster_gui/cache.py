@@ -75,6 +75,12 @@ def cache_categories() -> tuple[dict, ...]:
             ),
         },
         {
+            "key": "scenes",
+            "title": "Single Scenes",
+            "description": "Restored single scenes, films with their changed scenes, and the small pictures of the scene list. What you set for each scene is kept.",
+            "folders": (ROOT / ".cache" / "scenes", ROOT / "intermediate" / "scenes"),
+        },
+        {
             "key": "stabilize",
             "title": "Stabilization",
             "description": "Temporary per-shot transforms and lossless stabilized source videos.",

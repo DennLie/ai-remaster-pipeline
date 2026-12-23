@@ -512,6 +512,16 @@ function selectOptionLabel(key, option) {
   if (key === 'deflicker_method' && option === 'ffmpeg_am') return 'FFmpeg Arithmetic Mean (experimental)';
   if (key === 'deflicker_method' && option === 'localized_research') return 'Localized · short experiment (at most 240 frames)';
   if (key === 'deflicker_method' && option === 'localized_stream') return 'Localized · whole film (experimental)';
+  if (key === 'detector' && option === 'motion_check') return 'Motion check (recommended)';
+  if (key === 'repair' && option === 'motion_fill') return 'From the neighbouring pictures';
+  if (key === 'repair' && option === 'telea') return 'From the surroundings (Telea)';
+  if (key === 'denoise_method' && option === 'hqdn3d') return 'Fast (hqdn3d)';
+  if (key === 'denoise_method' && option === 'nlmeans') return 'Thorough (NLMeans)';
+  if (key === 'denoise_method' && option === 'bm3d') return 'Very thorough, slow (BM3D)';
+  if (['enhancement_method', 'detail_method'].includes(key) && option === 'unsharp') return 'Edges (unsharp mask)';
+  if (['enhancement_method', 'detail_method'].includes(key) && option === 'cas') return 'By contrast (CAS)';
+  if (['enhancement_method', 'detail_method'].includes(key) && option === 'multiscale') return 'Fine and coarse edges (multiscale)';
+  if (['enhancement_method', 'detail_method'].includes(key) && option === 'richardson_lucy') return 'Against blur (Richardson-Lucy)';
   if (key === 'compute' && option === 'local') return 'This computer';
   if (key === 'compute' && option === 'runpod') return 'RunPod cloud worker';
   if (key === 'outpaint_model' && option === 'official') return '2.3 - Official LoRA';

@@ -72,7 +72,7 @@ AI_DESCRATCH_VERSION = 3
 
 def cleanup_identity(source: Path, args: argparse.Namespace) -> dict[str, Any]:
     return aid.cleanup_identity(
-        source.name,
+        aid.film_name(source),
         args.cleanup_lora,
         args.prompt,
         args.negative_prompt,
@@ -101,7 +101,7 @@ def cleanup_identity(source: Path, args: argparse.Namespace) -> dict[str, Any]:
 
 def default_output(source: Path, args: argparse.Namespace) -> Path:
     ident = cleanup_identity(source, args)
-    return ROOT / "intermediate" / "cleaned" / aid.artifact_name(aid.source_word(source.name), "cleanup", ident, "mkv")
+    return ROOT / "intermediate" / "cleaned" / aid.artifact_name(aid.source_word(aid.film_name(source)), "cleanup", ident, "mkv")
 
 
 def model_dimensions(width: int, height: int, processing_height: int | str = 720) -> tuple[int, int]:

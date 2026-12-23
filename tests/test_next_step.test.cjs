@@ -13,6 +13,10 @@ test('a method that may not be used is named before anything runs',()=>{
   const next=step({blocked_stages:['Outpainting'],phase_progress:{stages:[stage('shots',0)]}});
   assert.match(next.text,/Outpainting/);assert.equal(next.act,'usePermittedMethods()');
 });
+test('work without a stage of its own shows how far it is',()=>{
+  const next=step({running:true,running_stage:'The search for scenes',running_progress:{percent:40,label:'Finding scenes'},phase_progress:{stages:[]}});
+  assert.equal(next.percent,40);assert.equal(next.detail,'Finding scenes');
+});
 test('the first unfinished stage is next, repairs open their page',()=>{
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('references',12,'1 of 8'),stage('colour',0)]}}).act,"runFilms('prepare',true)");
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('recomp',0)]}}).act,"runFilms('finish',true)");

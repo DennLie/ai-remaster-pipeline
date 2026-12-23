@@ -332,6 +332,21 @@ timestamps. DART is limited to short reviewed shots;
 neither neural adapter has been GPU-quality-validated by this implementation.
 See [workflow, constraints and unfinished work](dust-and-scratches-workspace.md).
 
+### Single Scenes
+
+The restoration steps treat the whole film alike. On this page you set single scenes differently, for example to repair one badly scratched scene more strongly, or to leave a clean one untouched.
+
+1. **Find scenes** looks through the film once for its cuts.
+2. Click one or several scenes. For each restoration step choose **Like the film**, **Own settings** or **Leave out**. A step that is off for the film can be on for a single scene.
+3. **Try this scene** restores only that scene and shows it beside the film. **Play both together** compares them.
+4. **Put changed scenes into the film** does so for every scene that differs. When you use **Next** or run everything, this happens by itself after the restoration.
+
+Every picture outside the changed scenes stays exactly as it was. The shot list, your prompts and your coloured stills are kept, and Colorization colours only the shots in which a picture has changed. Outpainting, Recomposition and Upscaling still work through the whole film again.
+
+If a scene does not begin or end where it should, open **This is not one scene** to split it or join it with the one before. **Find scenes again** keeps the settings of every scene that begins and ends where it did.
+
+Only the steps before Outpainting, Shot Detection and the later stages can differ, and only with methods that the commercial model guard permits. Corrections painted into the dust mask of the film do not apply to a scene with dust settings of its own. The settings are stored in `manifests/scenes/` and are part of a saved project.
+
 ### Outpainting
 
 Set the target aspect ratio, output height, chunk length, overlap frames, and signed per-edge **Trim / Extend** values. Negative values trim source pixels; positive values reserve extra canvas for LTX on that edge. The selected target aspect ratio always remains the outer frame, so positive values can deliberately shrink and position the source inside it to outpaint above, below, left, and right at once. **Auto Trim** detects baked-in bars and writes negative values. The target preview shows the resulting canvas before LTX fills it.

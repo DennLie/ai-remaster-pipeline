@@ -127,6 +127,20 @@ test('commercialPolicySettingsHtml includes auto_free_vram and core updateSystem
   assert.ok(sysStatusEl.innerHTML.includes('disabled'));
 });
 
+test('the page for single scenes follows the restoration, also while no scene differs', () => {
+  const context = { console, window: { addEventListener() {} }, document: { addEventListener() {}, getElementById() { return null; }, querySelector() { return null; } } };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ai_remaster_gui', 'static', 'js', 'core.js'), 'utf8'), context);
+  const tabs = (stages, source = 'film.mkv') => {
+    vm.runInContext(`state = ${JSON.stringify({ stages: [...stages, 'output'].map(key => ({ key })), settings: { global: { source } } })}`, context);
+    return Array.from(vm.runInContext('availableTabs()', context)).slice(0, 4);
+  };
+  assert.deepEqual(tabs(['denoise', 'dust', 'shots']), ['global', 'denoise', 'dust', 'scenes']);
+  assert.deepEqual(tabs(['shots', 'references']), ['global', 'scenes', 'shots', 'color_bible']);
+  assert.deepEqual(tabs(['denoise', 'scenes', 'shots']), ['global', 'denoise', 'scenes', 'shots']);
+  assert.equal(tabs(['denoise', 'shots'], '').includes('scenes'), false);
+});
+
 test('availableTabs places color_bible between shots and references', () => {
   const jsDir = path.join(__dirname, '..', 'ai_remaster_gui', 'static', 'js');
   const coreCtx = {

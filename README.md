@@ -42,6 +42,7 @@ The line **Next** at the top of every page says what to do now, and its button d
 |---|---|---|---|
 | Clean Up | DeVignette, scratch repair, archive restoration | ProPainter, LTX 2.3 Dearchive IC-LoRA | Off by default. Dearchive outputs 720p. |
 | Stabilization | Removes gate weave, one shot at a time | FFmpeg vid.stab | No auto-zoom, so framing never pulses. |
+| Single Scenes | Restores single scenes in another way than the rest of the film | As in the restoration steps | Try a scene first. Everything outside the changed scenes stays as it is. |
 | Outpainting | Extends 4:3 to 16:9, 21:9, 9:16 and so on | LTX 2.3 + Oumoumad LoRA (default), LTX 2.5, Wan VACE, MiniMax H3 | Slowest stage. Paint guide frames to steer it. Keep 20 s chunks. |
 | Shot Detection | Splits the film into shots | OpenCV cut and dissolve detector | Merge, split and nudge cuts. Mark fades. |
 | Reference Generation | Colours one or more stills per shot | DDColor, Qwen Image Edit 2511, Qwen-Image-2.1, OpenAI | Add extra references to long shots. Each reference has its own prompt and seed. |

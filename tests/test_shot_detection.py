@@ -110,6 +110,22 @@ class ShotListTests(unittest.TestCase):
         ours.write_bytes(b"new")
         self.assertEqual(theirs.read_bytes(), b"coloured by hand")
 
+    def test_the_list_stays_when_single_scenes_of_the_film_are_exchanged(self) -> None:
+        film = self.film("film.avi", 1, 2)
+        self.detect(film)
+        manifest = self.dir / "film.csv"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(",,false,", ",a red coat,false,"), encoding="utf-8")
+        # The second scene looks quite different now, but every picture is where it was.
+        exchanged = self.dir / "intermediate" / "scenes" / "0123" / "film.avi"
+        exchanged.parent.mkdir(parents=True)
+        shutil.move(self.film("other.avi", 1, 5), exchanged)
+        with mock.patch.object(shots, "ROOT", self.dir):
+            for video in (exchanged, film):
+                rows = self.detect(video)
+                self.assertEqual([row["prompt"] for row in rows], ["a red coat"] * 2)
+                self.assertIn(video.as_posix(), manifest.read_text(encoding="utf-8").splitlines()[0])
+        self.assertFalse(shots.same_film(film, self.dir / "elsewhere" / "film.avi"))
+
     def test_further_stills_of_a_shot_are_refreshed_and_not_swept_away(self) -> None:
         film = self.film("film.avi", 0, 1)
         manifest = self.dir / "film.csv"

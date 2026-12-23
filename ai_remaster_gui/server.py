@@ -87,6 +87,8 @@ from . import enhancement as enhancement_stage
 from . import stabilization as stabilization_stage
 from . import dust as dust_stage
 from . import stage_plan
+from . import scene_settings
+from . import scenes_api
 from .dust_mask_edits import (
     DUST_MASKS_REL_DIR,
     EDIT_SCHEMA_VERSION,
@@ -595,7 +597,7 @@ def source_defaults_for(source: Path, monochrome: bool | None = None, info: dict
 
 DEFAULT_ANCHOR_PROMPT = "Replace the black bars."
 # Tabs with their own page renderer; they never show the generic stage file list.
-CUSTOM_PAGE_VIEWS = {"shots", "references", "colour", "recomp", "upscale", "output", "color_bible"}
+CUSTOM_PAGE_VIEWS = {"scenes", "shots", "references", "colour", "recomp", "upscale", "output", "color_bible"}
 
 
 def project_marker_file() -> Path:
@@ -730,10 +732,12 @@ class PipelineApp:
     def active_stages(self) -> tuple[Stage, ...]:
         by_key = {stage.key: stage for stage in STAGES}
         if stage_plan.pipeline_configured(self.settings):
-            return tuple(by_key[key] for key in stage_plan.ordered_stages(self.settings,()) if stage_plan.enabled(self.settings,key))
+            return tuple(by_key[key] for key in scene_settings.in_order(self.settings, stage_plan.ordered_stages(self.settings,())) if stage_plan.enabled(self.settings,key))
         stages: list[Stage] = []
         stages.extend(by_key[key] for key in stage_plan.ordered_video_stages(self.settings, preprocessing_order(self.settings))
                       if is_true(self.settings.get('global', {}), key))
+        if scene_settings.changed(self.settings):
+            stages.append(by_key[scene_settings.KEY])
         if self.outpaint_enabled():
             stages.append(by_key["outpaint"])
         if self.colorize_enabled() or self.upscale_enabled():
@@ -1285,7 +1289,16 @@ class PipelineApp:
                                  self.settings.get("cloud", {}).get("intermediate_format", "high")) if source else ""
 
     def detailed_source_for_downstream(self) -> str:
-        if stage_plan.uses_stage_order(self.settings):
+        if stage_plan.pipeline_configured(self.settings):
+            return self.processing_input()
+        return scene_settings.with_scenes(self.settings, self.restored_film())
+
+    def restored_film(self) -> str:
+        """The film after every restoration step, before single scenes are exchanged in it."""
+        if stage_plan.pipeline_configured(self.settings):
+            nodes = self.pipeline_plan()['nodes']
+            return nodes[scene_settings.KEY]['input'] if scene_settings.KEY in nodes else self.processing_input()
+        if stage_plan.video_configured(self.settings):
             return self.processing_input()
         return self.detail_output() if self.detail_enabled() else self.dust_source_for_downstream()
 
@@ -2246,6 +2259,7 @@ class PipelineApp:
         for key,row in plan['nodes'].items():
             values=self.settings.setdefault(key,{})
             if key=='shots':
+                self.adopt_shared_name_shot_list(row['input'],row['bindings'].get('manifest',''))
                 values['outpainted_video']=row['input']
                 values['manifest']=row['bindings'].get('manifest','')
             if key=='upscale':values['manifest']=row['bindings'].get('manifest','')
@@ -2356,7 +2370,7 @@ class PipelineApp:
         if not source_text:
             return []
         source = resolve(source_text)
-        work_dir = ROOT / ".cache" / "audio" / safe_stem(source.name)
+        work_dir = ROOT / ".cache" / "audio" / safe_stem(aid.film_name(source))
         stems = (
             ("music", "Music stem", "music_stem.wav"),
             ("sfx", "Sound effects stem", "sfx_stem.wav"),
@@ -2504,6 +2518,15 @@ class PipelineApp:
                 percent, label = 100, "Dust analysis complete"
             elif "repair complete" in lower or "wrote repaired video" in lower:
                 percent, label = 100, "Dust repair complete"
+        elif self.running_stage_key == scene_settings.KEY:
+            label = "Preparing the scenes"
+            for line in log_text.splitlines():
+                if match := re.match(r"Finding scenes: (\d+)%", line):
+                    percent, label = int(match[1]), "Finding scenes"
+                elif match := re.match(r"Scene (\d+) of (\d+): (.*)", line):
+                    percent, label = min(95, int(95 * (int(match[1]) - 1) / int(match[2]))), line
+                elif line.startswith("Putting the scenes into the film"):
+                    percent, label = 95, line
         elif self.running_stage_key == "deflicker":
             label = "Preparing Light Deflicker"
             for line in log_text.splitlines():
@@ -2871,6 +2894,7 @@ class PipelineApp:
                 'pipeline_plan': self.pipeline_plan() if stage_plan.pipeline_configured(self.settings) else {},
                 'queue_running': getattr(self, 'queue_running', False),
                 "films": {},
+                "scenes": scenes_api.state(self) if view == scene_settings.KEY else {},
                 "reference_luminance": {"enabled": False, "plan": [], "matched_shots": 0},
                 "upscale_preview": self.upscale_preview_state(),
                 "upscale_auto_target": self.upscale_auto_target_state() if view == "upscale" else "",
@@ -2897,6 +2921,7 @@ class PipelineApp:
                 "system_status": system_status(),
                 "running": running or bool(self.preparing),
                 "running_stage": self.running_stage,
+                "running_progress": self.estimate_running_progress() if running else {},
                 "running_reference": {
                     "manifest": self.running_reference_manifest,
                     "index": self.running_reference_index,
@@ -3502,7 +3527,28 @@ class PipelineApp:
         if not candidates:
             return ""
         other_clip, saved = max(candidates, key=lambda pair: pair[1].stat().st_mtime)
-        old_stem, new_stem = other_clip.stem, resolve(outpainted_text).stem
+        if not self._carry_shot_list(saved, current, outpainted_text, other_clip.stem, resolve(outpainted_text).stem):
+            return ""
+        self.log.append(f"Carried the shot list and its reference images over from the other outpaint model: {rel(saved)} -> {current_text}")
+        return current_text
+
+    def adopt_shared_name_shot_list(self, film_text: str, current_text: str) -> None:
+        """Every dust repair is called repaired.mkv, and all those films once shared one shot list.
+
+        The film it was made for keeps it, with its prompts, edits and reference images.
+        """
+        film = resolve(film_text) if film_text else None
+        if film is None or not current_text or aid.film_name(film) == film.name or resolve(current_text).exists():
+            return
+        own, current = resolve(manifest_for_outpainted(film_text)), resolve(current_text)
+        shared = aid.artifact_name("repaired", "shots", aid.shots_identity(film.stem), "csv")
+        saved = own.with_name(Path(shared).stem + current.stem[len(own.stem):] + ".csv")
+        made_for = manifest_source_video(saved)
+        if made_for and resolve(made_for) == film and self._carry_shot_list(saved, current, film_text, film.stem, Path(aid.film_name(film)).stem):
+            self.log.append(f"This film has a shot list of its own now, with everything from the shared one: {rel(saved)} -> {current_text}")
+
+    def _carry_shot_list(self, saved: Path, current: Path, film_text: str, old_stem: str, new_stem: str) -> bool:
+        """Copy a shot list and its reference images for a film with another name."""
         try:
             for root in ("outpainted_references", "outpainted_references_color"):
                 folder = ROOT / "intermediate" / root / old_stem
@@ -3514,16 +3560,15 @@ class PipelineApp:
                     return value
                 return value.replace(f"/{old_stem}/", f"/{new_stem}/").replace(f"\\{old_stem}\\", f"\\{new_stem}\\")
             rows = [{key: repoint(value) for key, value in row.items()} for row in rows]
-            write_manifest_details(current, outpainted_text, fieldnames, rows)
+            write_manifest_details(current, film_text, fieldnames, rows)
             signature = saved.with_name(saved.name + ".sig.json")
             if signature.is_file():
                 # Keeps the detection settings it was made with, so changing those still re-detects.
                 shutil.copy2(signature, current.with_name(current.name + ".sig.json"))
         except OSError as exc:
-            self.log.append(f"Could not carry the shot list {rel(saved)} over to {current_text}: {exc}")
-            return ""
-        self.log.append(f"Carried the shot list and its reference images over from the other outpaint model: {rel(saved)} -> {current_text}")
-        return current_text
+            self.log.append(f"Could not carry the shot list {rel(saved)} over to {rel(current)}: {exc}")
+            return False
+        return True
 
     def clear_derived_stage_inputs(self) -> None:
         for stage_key, keys in {
@@ -3621,6 +3666,9 @@ class PipelineApp:
         if stage_plan.video_configured(self.settings):
             stabilize_settings['input_video'] = self.processing_input('stabilize')
             upstream_text = self.processing_input() if not self.preprocessing_problem() else ''
+        if upstream_text and scene_settings.changed(self.settings):
+            with_scenes = scene_settings.output_for(upstream_text)
+            upstream_text = with_scenes if safe_is_file(with_scenes, on_error=self.log_inaccessible_artifact) else ''
 
         any_inaccessible = bool(clean_err or stab_err or dust_inaccessible or detail_err)
 
@@ -3630,6 +3678,7 @@ class PipelineApp:
                 self.settings.setdefault("shots", {})["outpainted_video"] = outpainted_text
                 self.settings.setdefault("recomp", {})["outpainted_video"] = ""
                 manifest = manifest_for_outpainted(outpainted_text)
+                self.adopt_shared_name_shot_list(outpainted_text, manifest)
                 self.settings.setdefault("references", {})["manifest"] = manifest
                 self.settings.setdefault("colour", {})["manifest"] = manifest
                 self.settings.setdefault("recomp", {})["manifest"] = manifest
@@ -3741,6 +3790,9 @@ class PipelineApp:
             if stage_key=='colour':return colorized_outputs_for_manifest(manifest,self.settings.get('colour',{}).get('method','osi_masked_lab'))
             return [row['output']] if row['output'] else []
         values = self.settings.get(stage_key, {})
+        if stage_key == scene_settings.KEY:
+            output = scene_settings.output_for(self.restored_film()) if scene_settings.changed(self.settings) else ''
+            return [output] if output else []
         if stage_key == 'dust':
             return [self.dust_output()] if is_true(self.settings.get('global', {}), 'dust') else []
         if stage_key == 'enhancement':
@@ -3883,6 +3935,7 @@ class PipelineApp:
             "stabilize": self._stabilize_command,
             'dust': self._dust_command,
             "detail": self._detail_command,
+            scene_settings.KEY: self._scenes_command,
             "outpaint": self._outpaint_command,
             "shots": self._shots_command,
             "references": self._references_command,
@@ -4024,6 +4077,25 @@ class PipelineApp:
             '--output', self.enhancement_output(), '--method', values.get('method', 'off'),
             '--preset', values.get('preset', 'gentle'), '--mix', values.get('mix', '100'),
             '--intermediate-profile', canonical_intermediate_profile(self.settings.get('cloud', {}).get('intermediate_format'))]
+
+    def _scenes_command(self, config: dict[str, str], values: dict[str, str]) -> list[str]:
+        content = scene_settings.plan(self.settings, ordered_video_output)
+        if not content["scenes"]:
+            return []
+        return [sys.executable, "-u", "-m", "ai_remaster_gui.scene_run", "film", "--plan", str(scene_settings.plan_file(content))]
+
+    def prepare_scene_steps(self, content: dict[str, Any]) -> str:
+        """Before scenes are restored: is every method permitted, and does ComfyUI run if one needs it? The answer is empty or a problem."""
+        comfy = False
+        for scene in content["scenes"]:
+            for step, values in scene["steps"]:
+                if problem := stage_issue({**self.settings, step: values}, step):
+                    return problem
+                comfy = comfy or step == "cleanup" and is_true(values, "dearchive") and not stage_uses_runpod(step, values)
+        if not comfy:
+            return ""
+        ok, message = ensure_comfy_available_for_stage("Clean Up")
+        return "" if ok else message
 
     def _outpaint_command(self, config: dict[str, str], values: dict[str, str]) -> list[str]:
         cmd = [sys.executable, "-u", str(SCRIPTS / "outpaint_video.py")]
@@ -4417,6 +4489,12 @@ class PipelineApp:
         values = self.settings.get(stage_key, {})
         if stage_uses_runpod(stage_key, values):
             return False
+        if stage_key == scene_settings.KEY:
+            scenes = scene_settings.load(self.settings)
+            return scenes is not None and any(
+                step == "cleanup" and is_true(used, "dearchive")
+                for start in scene_settings.changed(self.settings) for step, used in scene_settings.scene_steps(self.settings, scenes.settings[start])
+            )
         return (
             stage_key in {"outpaint", "audio", "upscale"}
             or (stage_key == "colour" and values.get("method", "osi_masked_lab") not in {"openai", "cmnet2", "osi_masked_lab"})
@@ -4540,6 +4618,14 @@ class PipelineApp:
             detailed_output = self.detail_output()
             if not detailed_output or not resolve(detailed_output).exists():
                 return False, "Run Detail Enhancement first so this stage has its upstream video."
+        if stage_key == scene_settings.KEY:
+            content = scene_settings.plan(self.settings, ordered_video_output)
+            if not content["scenes"]:
+                return False, "No scene is set differently from the film."
+            if problem := self.prepare_scene_steps(content):
+                return False, problem
+        elif stage_key not in stage_plan.VIDEO_STAGES and scene_settings.changed(self.settings) and not self.stage_is_current(scene_settings.KEY):
+            return False, "Run Single Scenes first so this stage has the film with its changed scenes."
         # MiniMax H3's licence excludes some territories, so it only runs once the user confirms a licence.
         if (
             stage_key == "outpaint"
@@ -5184,6 +5270,10 @@ class PipelineApp:
             return {"path": soundtrack_output, "kind": "soundtrack", "label": "Soundtrack output"}
         if recomposed and safe_exists(recomposed, on_error=self.log_inaccessible_artifact):
             return {"path": recomposed, "kind": "recomposed", "label": "Recomposed output"}
+        if scene_settings.changed(self.settings):
+            with_scenes = scene_settings.output_for(self.restored_film())
+            if safe_exists(with_scenes, on_error=self.log_inaccessible_artifact):
+                return {"path": with_scenes, "kind": "scenes", "label": "Restored film with its single scenes"}
         if stage_plan.video_configured(self.settings):
             ready = bool(preprocessing_output and not self.preprocessing_problem())
             kind = {'denoise':'denoised','deflicker':'deflickered','enhancement':'enhanced','stabilize':'stabilized'}.get(last,last or '')
@@ -5886,7 +5976,7 @@ def _outpaint_mask_path(source_text: str, values: dict[str, str], tag: str, ext:
     work_w, work_h = outpaint_work_size_for_source(source_text, aspect, values.get("target_height", "720"))
     crop, black = _outpaint_crop_black(values)
     return ROOT / "manifests" / "outpaint_masks" / aid.outpaint_name(
-        source.name, aspect, work_w, work_h, crop, black, tag, ext
+        aid.film_name(source), aspect, work_w, work_h, crop, black, tag, ext
     )
 
 
@@ -6073,12 +6163,12 @@ def denoise_output_for(source_text: str, values: dict[str, str], profile: str = 
     preset = values.get('preset', 'gentle')
     if preset not in ('gentle', 'balanced', 'strong'):
         preset = 'gentle'
-    identity = json.dumps({'source': source.name, 'method': method,
+    identity = json.dumps({'source': aid.film_name(source), 'method': method,
                            'preset': preset, 'profile': canonical_intermediate_profile(profile)},
                           sort_keys=True)
     digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:12]
     return rel(ROOT / 'intermediate' / 'denoised' /
-               f'{aid.source_word(source.name)}_denoised_{method}_{preset}_{digest}.mkv')
+               f'{aid.source_word(aid.film_name(source))}_denoised_{method}_{preset}_{digest}.mkv')
 
 
 def detail_output_for(source_text: str, values: dict[str, str], profile: str = "high") -> str:
@@ -6099,7 +6189,7 @@ def detail_output_for(source_text: str, values: dict[str, str], profile: str = "
                            "profile": canonical_intermediate_profile(profile)}, sort_keys=True)
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
     return rel(ROOT / "intermediate" / "detail_enhanced" /
-               f"{aid.source_word(source.name)}_detail_{method}_{preset}_{mix}_{digest}.mkv")
+               f"{aid.source_word(aid.film_name(source))}_detail_{method}_{preset}_{mix}_{digest}.mkv")
 
 
 def cleanup_output_for(source_text: str, values: dict[str, str]) -> str:
@@ -6131,7 +6221,7 @@ def cleanup_output_for(source_text: str, values: dict[str, str]) -> str:
     except ValueError:
         ai_chunk_frames = 41
     ident = aid.cleanup_identity(
-        source.name,
+        aid.film_name(source),
         "ltx-2.3-dearchive-lora.safetensors",
         values.get("prompt", CLEANUP_PROMPT),
         values.get("negative_prompt", CLEANUP_NEGATIVE_PROMPT),
@@ -6152,7 +6242,7 @@ def cleanup_output_for(source_text: str, values: dict[str, str]) -> str:
         dearchive=is_true(values, "dearchive", "true"),
         dearchive_height=values.get("dearchive_height", "720"),
     )
-    return rel(ROOT / "intermediate" / "cleaned" / aid.artifact_name(aid.source_word(source.name), "cleanup", ident, "mkv"))
+    return rel(ROOT / "intermediate" / "cleaned" / aid.artifact_name(aid.source_word(aid.film_name(source)), "cleanup", ident, "mkv"))
 
 
 def stabilize_output_for(source_text: str, values: dict[str, str], intermediate_profile: str = "high") -> str:
@@ -6171,7 +6261,7 @@ def stabilize_output_for(source_text: str, values: dict[str, str], intermediate_
         shot_threshold, min_shot_seconds = 0.075, 1.0
     scene_aware = is_true(values, "scene_aware", "true")
     identity = aid.stabilize_identity(
-        source.name,
+        aid.film_name(source),
         smoothing=smoothing,
         max_shift=max_shift,
         max_angle=max_angle,
@@ -6181,7 +6271,7 @@ def stabilize_output_for(source_text: str, values: dict[str, str], intermediate_
         scene_aware=scene_aware,
         intermediate_profile=intermediate_profile,
     )
-    return rel(ROOT / "intermediate" / "stabilized" / aid.artifact_name(aid.source_word(source.name), "stabilized", identity, "mkv"))
+    return rel(ROOT / "intermediate" / "stabilized" / aid.artifact_name(aid.source_word(aid.film_name(source)), "stabilized", identity, "mkv"))
 
 
 PREPROCESSING_STAGES = ('denoise', 'deflicker', 'enhancement')
@@ -6235,11 +6325,18 @@ def ordered_video_output(settings,key,source):
 
 
 def complete_pipeline_plan(settings):
+    film_of={}
     def output(key,source,bindings):
         values=settings.get(key,{})
         if key in stage_plan.VIDEO_STAGES:return ordered_video_output(settings,key,source)
+        if key==scene_settings.KEY:
+            result=scene_settings.output_for(source)
+            film_of[result]=source
+            return result
         if key=='outpaint':return outpaint_output_for(source,values.get('target_aspect','16:9'),values.get('target_height','720'),values=values)
         if key=='shots':
+            # The shots stay where they are when single scenes are exchanged, and so does their list.
+            source=film_of.get(source,source)
             base=manifest_for_outpainted(source)
             if not base:return ''
             stat = None
@@ -6263,7 +6360,8 @@ def complete_pipeline_plan(settings):
         if key=='audio':return soundtrack_output_for(source,values)
         if key=='upscale':return upscale_output_for(source,values)
         raise ValueError('Unknown pipeline producer: '+key)
-    return stage_plan.build(settings,pipeline_source_text(settings),stage_plan.ordered_stages(settings,()),output)
+    order=scene_settings.in_order(settings,stage_plan.ordered_stages(settings,()))
+    return stage_plan.build(settings,pipeline_source_text(settings),order,output)
 
 
 def outpaint_source_for_settings(settings: dict) -> str:
@@ -6275,6 +6373,11 @@ def outpaint_source_for_settings(settings: dict) -> str:
     chunks appear to be missing.
     """
     if stage_plan.pipeline_configured(settings):return complete_pipeline_plan(settings)['nodes'].get('outpaint',{}).get('input','')
+    return scene_settings.with_scenes(settings, restored_film_for_settings(settings))
+
+
+def restored_film_for_settings(settings: dict) -> str:
+    """The film after every restoration step, for the two older ways to order the steps."""
     source_text = preprocessing_input_for(settings)
     if stage_plan.video_configured(settings):
         return source_text
@@ -6379,7 +6482,7 @@ def outpaint_output_for(source_text: str, aspect: str, target_height_text: str =
     if values is None:values = APP.settings.get("outpaint", {}) if "APP" in globals() else {}
     crop, black = _outpaint_crop_black(values)
     tag = f"outpaint{outpaint_model_tag_suffix(values)}"
-    return rel(ROOT / "intermediate" / "outpainted" / aid.outpaint_name(source.name, aspect, width, height, crop, black, tag, "mkv"))
+    return rel(ROOT / "intermediate" / "outpainted" / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, tag, "mkv"))
 
 
 def outpaint_render_outputs_for_settings(source_text: str, values: dict[str, str]) -> list[Path]:
@@ -6393,8 +6496,8 @@ def outpaint_render_outputs_for_settings(source_text: str, values: dict[str, str
     folder = ROOT / "intermediate" / "outpainted"
     suffix = outpaint_model_tag_suffix(values)
     return [
-        folder / aid.outpaint_name(source.name, aspect, width, height, crop, black, f"outpaint{suffix}", "mkv"),
-        folder / aid.outpaint_name(source.name, aspect, width, height, crop, black, f"rawcomfy{suffix}", "mkv"),
+        folder / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, f"outpaint{suffix}", "mkv"),
+        folder / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, f"rawcomfy{suffix}", "mkv"),
     ]
 
 
@@ -6506,8 +6609,8 @@ def upscale_output_for(source_text: str, values: dict[str, str]) -> str:
         return ""
     source = resolve(source_text)
     width, height = upscale_target_size(values)
-    ident = aid.upscale_identity(source.stem, width, height, *upscale_identity_model(values))
-    return rel(ROOT / "output" / "upscaled" / aid.artifact_name(aid.source_word(source.name), "upscale", ident, "mp4"))
+    ident = aid.upscale_identity(aid.safe_stem(aid.film_name(source)), width, height, *upscale_identity_model(values))
+    return rel(ROOT / "output" / "upscaled" / aid.artifact_name(aid.source_word(aid.film_name(source)), "upscale", ident, "mp4"))
 
 
 def soundtrack_output_for(source_text: str, values: dict[str, str]) -> str:
@@ -6516,10 +6619,10 @@ def soundtrack_output_for(source_text: str, values: dict[str, str]) -> str:
     source = resolve(source_text)
     music = is_true(values, "create_music", "true")
     sfx = is_true(values, "create_sfx", "true")
-    ident = aid.soundtrack_identity(source.stem, music, sfx)
+    ident = aid.soundtrack_identity(aid.safe_stem(aid.film_name(source)), music, sfx)
     # The video stream is copied, so a ProRes recomposition needs a .mov (MP4 cannot hold ProRes).
     extension = "mov" if source.suffix.lower() == ".mov" else "mp4"
-    return rel(ROOT / "output" / "with_soundtrack" / aid.artifact_name(aid.source_word(source.name), "audio", ident, extension))
+    return rel(ROOT / "output" / "with_soundtrack" / aid.artifact_name(aid.source_word(aid.film_name(source)), "audio", ident, extension))
 
 
 def upscale_preview_output_for(source_text: str, values: dict[str, str]) -> str:
@@ -6529,8 +6632,8 @@ def upscale_preview_output_for(source_text: str, values: dict[str, str]) -> str:
     width, height = upscale_target_size(values)
     seconds = str(values.get("preview_seconds", "6") or "6")
     model, pre_downscale, scale = upscale_identity_model(values)
-    ident = aid.upscale_preview_identity(source.stem, width, height, model, seconds, pre_downscale, scale)
-    return rel(ROOT / "output" / "upscaled" / "previews" / aid.artifact_name(aid.source_word(source.name), "upscalepreview", ident, "mp4"))
+    ident = aid.upscale_preview_identity(aid.safe_stem(aid.film_name(source)), width, height, model, seconds, pre_downscale, scale)
+    return rel(ROOT / "output" / "upscaled" / "previews" / aid.artifact_name(aid.source_word(aid.film_name(source)), "upscalepreview", ident, "mp4"))
 
 
 def source_duration_text(source: Path) -> str:
@@ -6609,7 +6712,7 @@ def outpaint_chunk_dir_for(source_text: str, values: dict[str, str]) -> Path:
     width, height = outpaint_work_size_for_source(source_text, aspect, values.get("target_height", "720"))
     crop, black = _outpaint_crop_black(values)
     tag = f"chunks{outpaint_model_tag_suffix(values)}"
-    return ROOT / ".cache" / "outpaint_chunks" / aid.outpaint_basename(source.name, aspect, width, height, crop, black, tag)
+    return ROOT / ".cache" / "outpaint_chunks" / aid.outpaint_basename(aid.film_name(source), aspect, width, height, crop, black, tag)
 
 
 def legacy_ltx25_outpaint_chunk_manifest_for(source_text: str, values: dict[str, str]) -> Path:
@@ -6624,7 +6727,7 @@ def legacy_ltx25_outpaint_chunk_manifest_for(source_text: str, values: dict[str,
     width, height = outpaint_work_size_for_source(source_text, aspect, values.get("target_height", "720"))
     crop, black = _outpaint_crop_black(values)
     return ROOT / "manifests" / "outpaint_chunks" / aid.outpaint_name(
-        source.name, aspect, width, height, crop, black, "chunks25", "csv"
+        aid.film_name(source), aspect, width, height, crop, black, "chunks25", "csv"
     )
 
 
@@ -6638,7 +6741,7 @@ def outpaint_chunk_manifest_for(source_text: str, values: dict[str, str]) -> str
     # Model choice affects generated files, not the user's chunk plan. All engines share this
     # manifest so model comparison cannot discard seeds, prompts, offsets, guide frames, or
     # previous-chunk guide choices.
-    return rel(ROOT / "manifests" / "outpaint_chunks" / aid.outpaint_name(source.name, aspect, width, height, crop, black, "chunks", "csv"))
+    return rel(ROOT / "manifests" / "outpaint_chunks" / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, "chunks", "csv"))
 
 
 def legacy_outpaint_chunk_manifests(source_text: str, values: dict[str, str]) -> list[Path]:
@@ -6656,8 +6759,8 @@ def legacy_outpaint_chunk_manifests(source_text: str, values: dict[str, str]) ->
     width, height = outpaint_work_size_for_source(source_text, aspect, values.get("target_height", "720"))
     crop, black = _outpaint_crop_black(values)
     current = resolve(outpaint_chunk_manifest_for(source_text, values))
-    source_names = [source.name]
-    section = re.fullmatch(r"(.+_\d{10}_\d{10})_(?:low|medium|high|lossless)\.mkv", source.name)
+    source_names = [aid.film_name(source)]
+    section = re.fullmatch(r"(.+_\d{10}_\d{10})_(?:low|medium|high|lossless)\.mkv", aid.film_name(source))
     if section and source.parent.name == "source_sections":
         source_names.append(f"{section.group(1)}.mp4")
     basenames: list[str] = []
@@ -6736,7 +6839,7 @@ def outpaint_prepared_for(source_text: str, values: dict[str, str]) -> Path:
     height_text = values.get("target_height", "720")
     work_w, work_h = outpaint_work_size_for_source(source_text, aspect, height_text)
     crop, black = _outpaint_crop_black(values)
-    return ROOT / "intermediate" / "outpaint_prepared" / aid.outpaint_name(source.name, aspect, work_w, work_h, crop, black, "prepared", "mkv")
+    return ROOT / "intermediate" / "outpaint_prepared" / aid.outpaint_name(aid.film_name(source), aspect, work_w, work_h, crop, black, "prepared", "mkv")
 
 
 def ensure_outpaint_prepared_canvas(source_text: str, values: dict[str, str]) -> Path:

@@ -183,6 +183,7 @@ function renderSignature() {
     expected_outputs: state.expected_outputs,
     existing_outputs: state.existing_outputs,
     cleanup_comparison: state.cleanup_comparison,
+    scenes: state.scenes,
     denoise_matrix: state.denoise_matrix,
     deflicker_matrix: state.deflicker_matrix,
     enhancement_matrix: state.enhancement_matrix,
@@ -490,11 +491,16 @@ function availableTabs() {
   }
   if (!colorBibleInserted) tabs.push('color_bible');
   tabs.push('settings');
+  if (!tabs.includes('scenes') && state.settings?.global?.source) {
+    // Not a stage of the run while no scene differs. The page still has its place after the restoration.
+    const restoration = pipelineOrder().slice(0, 7).filter(key => tabs.includes(key));
+    tabs.splice(restoration.length ? tabs.indexOf(restoration.at(-1)) + 1 : 1, 0, 'scenes');
+  }
   return tabs;
 }
 
 function drawTabs() {
-  const names = { global: 'Overview', cache: 'Cached Files', color_bible: 'Color Bible', settings: 'Settings', detail: 'Detail Enhancement (legacy)' };
+  const names = { global: 'Overview', cache: 'Cached Files', color_bible: 'Color Bible', scenes: 'Single Scenes', settings: 'Settings', detail: 'Detail Enhancement (legacy)' };
   const tabs = availableTabs().map(tabButton).join('');
   document.getElementById('tabs').innerHTML = tabs;
   drawNextStep();
@@ -519,7 +525,7 @@ function drawTabs() {
 
 let tabRequest=null;
 function showStageLoading(tab,error='') {
-  const title=state?.stages?.find(item=>item.key===tab)?.title || ({global:'Overview',cache:'Cached Files',color_bible:'Color Bible',settings:'Settings'})[tab] || tab;
+  const title=state?.stages?.find(item=>item.key===tab)?.title || ({global:'Overview',cache:'Cached Files',color_bible:'Color Bible',scenes:'Single Scenes',settings:'Settings'})[tab] || tab;
   document.getElementById('app').innerHTML=`<section class="card stage-loading" aria-busy="${!error}"><h1>${esc(title)}</h1>
     <p role="${error ? 'alert' : 'status'}">${esc(error || 'Loading input and result status…')}</p>
     ${error ? '<button type="button" onclick="selectTab(active)">Try again</button>' : '<output data-tab-loading>Waiting for the server. You can switch to another tab.</output>'}</section>`;

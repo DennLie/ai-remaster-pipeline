@@ -45,6 +45,7 @@ EXPECTED_GET_ROUTES = {
     "/api/denoise-playback-video",
     "/api/cleanup-frame-differences",
     "/api/frame-inspector",
+    "/api/scenes/pictures",
     "/api/dust-mask-frame",
     "/api/color-bible/state",
     "/api/color-bible/shot-assignments",

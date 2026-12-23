@@ -40,10 +40,10 @@ from reference_sets import (  # noqa: E402
 def recomposition_output_for(outpainted_text: str, encoder: str = "h264") -> str:
     if not outpainted_text:
         return ""
-    outpainted = resolve(outpainted_text)
-    ident = aid.recomp_identity(outpainted.stem)
+    name = aid.film_name(resolve(outpainted_text))
+    ident = aid.recomp_identity(Path(name).stem)
     extension = "mov" if str(encoder).lower() == "prores" else "mp4"
-    return rel(ROOT / "output" / "reassembled" / aid.artifact_name(aid.source_word(outpainted.name), "recomp", ident, extension))
+    return rel(ROOT / "output" / "reassembled" / aid.artifact_name(aid.source_word(name), "recomp", ident, extension))
 
 def colorized_outputs_for_manifest(manifest_text: str, method: str = "deepexemplar") -> list[str]:
     if method == "both":
@@ -794,7 +794,7 @@ def extract_reference_frame(manifest_text: str, index: int, seconds: float, fram
         folder = resolve(old_reference).parent
     else:
         source = resolve(source_video)
-        folder = ROOT / "intermediate" / "outpainted_references" / safe_stem(source.name)
+        folder = ROOT / "intermediate" / "outpainted_references" / safe_stem(aid.film_name(source))
     new_source = folder / reference_name_for_time(index, seconds)
     ffmpeg = local_tool("ffmpeg")
     if not ffmpeg:

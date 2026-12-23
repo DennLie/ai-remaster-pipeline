@@ -502,7 +502,9 @@ def _stage_reasons(
                 reasons.append(issue)
         elif issue := _upscaler_issue(model, values):
             reasons.append(issue)
-    elif stage not in {"denoise", "deflicker", "stabilize", "shots", "recomp", "output"}:
+    # "detail" has only filters of FFmpeg and ARP's own. The methods of single scenes ("scenes") are checked
+    # step by step, when they are chosen and when they run.
+    elif stage not in {"denoise", "deflicker", "stabilize", "detail", "scenes", "shots", "recomp", "output"}:
         reasons.append(f"unrecognized stage {stage!r} has not been reviewed")
 
     return reasons

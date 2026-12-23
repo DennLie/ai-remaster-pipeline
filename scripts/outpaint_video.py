@@ -245,13 +245,13 @@ def outpaint_artifact_tag(args: Any | None, base: str) -> str:
 def default_output(source: Path, aspect: str, target_height: int | None, args: Any | None = None) -> Path:
     width, height = model_safe_size(source, aspect, target_height)
     crop, black = _crop_black(args)
-    return ROOT / "intermediate" / "outpainted" / aid.outpaint_name(source.name, aspect, width, height, crop, black, outpaint_artifact_tag(args, "outpaint"), "mkv")
+    return ROOT / "intermediate" / "outpainted" / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, outpaint_artifact_tag(args, "outpaint"), "mkv")
 
 
 def default_raw_output(source: Path, aspect: str, target_height: int | None, args: Any | None = None) -> Path:
     width, height = model_safe_size(source, aspect, target_height)
     crop, black = _crop_black(args)
-    return ROOT / "intermediate" / "outpainted" / aid.outpaint_name(source.name, aspect, width, height, crop, black, outpaint_artifact_tag(args, "rawcomfy"), "mkv")
+    return ROOT / "intermediate" / "outpainted" / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, outpaint_artifact_tag(args, "rawcomfy"), "mkv")
 
 
 def render_size(args: Any | None, work_w: int, work_h: int) -> tuple[int, int]:
@@ -269,7 +269,7 @@ def prepared_for(source: Path, aspect: str, target_height: int | None, args: Any
     crop, black = _crop_black(args)
     # A smaller H3 canvas gets its own file: the working-size one also feeds the GUI's guide editor.
     tag = outpaint_artifact_tag(args, "prepared") if render_size(args, work_w, work_h) != (work_w, work_h) else "prepared"
-    return ROOT / "intermediate" / "outpaint_prepared" / aid.outpaint_name(source.name, aspect, work_w, work_h, crop, black, tag, "mkv")
+    return ROOT / "intermediate" / "outpaint_prepared" / aid.outpaint_name(aid.film_name(source), aspect, work_w, work_h, crop, black, tag, "mkv")
 
 
 def run_command(command: list[str], dry_run: bool) -> None:
@@ -2829,13 +2829,13 @@ def default_chunk_manifest(source: Path, aspect: str, width: int, height: int, a
     crop, black = _crop_black(args)
     # Chunk rows and guide-frame paths are authored project data, not a render cache. Keep one
     # plan across every LTX backend; raw/prepared chunk directories remain model-specific.
-    return ROOT / "manifests" / "outpaint_chunks" / aid.outpaint_name(source.name, aspect, width, height, crop, black, "chunks", "csv")
+    return ROOT / "manifests" / "outpaint_chunks" / aid.outpaint_name(aid.film_name(source), aspect, width, height, crop, black, "chunks", "csv")
 
 
 def legacy_ltx25_chunk_manifest(source: Path, aspect: str, width: int, height: int, args) -> Path:
     crop, black = _crop_black(args)
     return ROOT / "manifests" / "outpaint_chunks" / aid.outpaint_name(
-        source.name, aspect, width, height, crop, black, "chunks25", "csv"
+        aid.film_name(source), aspect, width, height, crop, black, "chunks25", "csv"
     )
 
 
@@ -3829,14 +3829,14 @@ def _run_main(args: argparse.Namespace) -> int:
     if args.ltx_version == "2.5" and not args.dry_run:
         generation_prepared = prepare_ltx25_frame_rate(find_ffmpeg(), prepared, args.generation_fps, args.force, args.intermediate_profile)
 
-    output_prefix = f"arp_outpaint/{safe_stem(source.name)}_{aspect_slug(args.target_aspect)}_{render_width}x{render_height}"
+    output_prefix = f"arp_outpaint/{safe_stem(aid.film_name(source))}_{aspect_slug(args.target_aspect)}_{render_width}x{render_height}"
     print(f"Prepared expanded canvas for ComfyUI: {prepared}", flush=True)
     chunk_manifest: Path | None = None
     if not args.dry_run:
         ffmpeg = find_ffmpeg()
         chunk_crop, chunk_black = _crop_black(args)
         chunk_dir = ROOT / ".cache" / "outpaint_chunks" / aid.outpaint_basename(
-            source.name, args.target_aspect, work_width, work_height, chunk_crop, chunk_black,
+            aid.film_name(source), args.target_aspect, work_width, work_height, chunk_crop, chunk_black,
             outpaint_artifact_tag(args, "chunks"),
         )
         shared_chunk_manifest = default_chunk_manifest(

@@ -52,6 +52,18 @@ def safe_stem(path_text: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in stem)
 
 
+def film_name(path: str | Path) -> str:
+    """The file name that everything made from this film is called after.
+
+    Every dust repair is called repaired.mkv, each in a folder of its own. Named after the file
+    alone, two films that end with a dust repair would share one shot list and one finished film.
+    """
+    path = Path(path)
+    if path.name == "repaired.mkv" and path.parent.parent.name == "dust_scratches":
+        return f"repaired_{path.parent.name[:12]}.mkv"
+    return path.name
+
+
 def source_word(name: str) -> str:
     """First alphanumeric token of a source filename, capped, for a human-readable name prefix.
     e.g. 'Metropolis 1927 BDrip...' -> 'Metropolis'."""

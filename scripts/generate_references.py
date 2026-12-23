@@ -1,11 +1,12 @@
 ﻿#!/usr/bin/env python3
 from __future__ import annotations
 
-import argparse, csv, io, json, shutil
+import argparse, csv, io, json, os, re, shutil
 from dataclasses import dataclass
 from pathlib import Path
 import cv2
 import numpy as np
+import artifact_ids as aid
 from common import ROOT, file_fingerprint, format_time, resolve_path, root_relative, safe_stem, resumable_output, signature_path, write_signature
 from reference_sets import additional_references
 
@@ -312,7 +313,7 @@ def existing_color_candidates(color_root,bw_root):
     return out
 
 def build_rows(args,source_path,info,shots):
-    clip_id=args.reference_set or safe_stem(source_path.name); src_dir=args.reference_root/clip_id; col_dir=args.color_reference_root/clip_id
+    clip_id=args.reference_set or safe_stem(aid.film_name(source_path)); src_dir=args.reference_root/clip_id; col_dir=args.color_reference_root/clip_id
     candidates=existing_color_candidates(args.color_reference_root,args.reference_root) if args.reuse_existing_references else []
     rows=[]
     for index,shot in enumerate(shots):
@@ -401,13 +402,24 @@ def copy_reused_colors(rows):
         if row.reused_color_from and row.reused_color_from!=row.color_reference and not row.color_reference.exists():
             row.color_reference.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(row.reused_color_from,row.color_reference)
 
+def same_film(before,now):
+    """One video, or the film before and after some of its scenes were exchanged: that moves no picture."""
+    scenes=ROOT/'intermediate'/'scenes'
+    return before==now or (scenes in before.parents or scenes in now.parents) and aid.safe_stem(aid.film_name(before))==aid.safe_stem(aid.film_name(now))
+
+def point_to(manifest,source_path):
+    """Name the video the shot list now belongs to; its rows stay as they are."""
+    data=manifest.read_bytes(); line=f'# source_video={root_relative(source_path)}'.encode()
+    named=re.sub(rb'# source_video=[^\r\n]*',lambda _m:line,data,count=1)
+    if named!=data: tmp=manifest.with_suffix(manifest.suffix+'.tmp'); tmp.write_bytes(named); os.replace(tmp,manifest)
+
 def cuts_still_fit(manifest,source_path,info,args):
     """The existing shots still describe this video: it is the manifest's own video, with the same
     frame count, and the detection settings are unchanged (or unknown, for a manifest written
     before manifests were signed). Outpainting repaints only the edges, so a re-render changes
     the video's bytes, not where its shots fall; re-cutting it would only throw away edits."""
     source,_fields,rows=read_manifest(manifest)
-    if not rows or not source or resolve_path(source).resolve()!=source_path.resolve(): return False
+    if not rows or not source or not same_film(resolve_path(source).resolve(),source_path.resolve()): return False
     spans=manifest_reference_rows(rows,info.fps)
     if not spans or max(row.end_frame for row in spans)!=info.frame_count: return False
     try: stored=json.loads(signature_path(manifest).read_text(encoding='utf-8-sig'))
@@ -495,6 +507,7 @@ def main():
         print(f'Keeping all {len(rows)} shots and their edits: the video changed but its length and the detection settings did not. Refreshing the reference frames only.')
         if args.dry_run: return 0
         extract_frames(args,source_path,info,manifest_reference_rows(rows,info.fps)+extra_reference_rows(rows,info.fps),fingerprint)
+        point_to(manifest,source_path)
         write_signature(manifest,sig)
         print(f'Reuse shot manifest: {manifest}'); return 0
     samples=sample_video(source_path,info,args)

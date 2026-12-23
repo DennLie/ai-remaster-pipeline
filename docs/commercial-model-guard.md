@@ -58,7 +58,8 @@ reporting enabled. Existing outputs are not audited.
 | Stable Audio Open / MMAudio | Pending audit, blocked | Weight and dependency terms need review |
 | FlashVSR / SeedVR2 upscale | Allowed (OSI) | Apache-2.0 weights; only the model files listed in the registry. The guard checks the selected model name, not the file content on disk |
 | LTX upscale | Blocked until confirmed | Revenue limit and LoRA clearance, see below |
-| Stabilization / shot detection / recomposition | Not blocked | No AI checkpoint selected; other obligations remain |
+| Stabilization / detail enhancement / shot detection / recomposition | Not blocked | No AI checkpoint selected; other obligations remain |
+| Single scenes | Each restoration step of each scene is checked like the same step of the film | A blocked method stays blocked for a single scene |
 
 The LTX backends open when Settings confirm company revenue below USD 10 million
 (`company_revenue_under_10m_usd`), the IC-LoRA audit (`ic_lora_audited`) and the Gemma encoder audit
