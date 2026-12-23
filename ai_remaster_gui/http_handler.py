@@ -765,6 +765,8 @@ class Handler(BaseHTTPRequestHandler):
             data = {key: value for key, value in data.items() if value is not None}
         if parsed.path == "/api/settings":
             self._send_result('Settings', lambda: state.APP.update_settings(str(data.get('stage', '')), data.get('values', {}), project_expected=data.get('project')) or {})
+        elif parsed.path == "/api/use-permitted-methods":
+            self._send_result("Permitted methods", lambda: {"replaced": state.APP.use_permitted_methods()})
         elif parsed.path == "/api/run":
             ok, message = state.APP.run_all(keep_shots=bool(data.get("keep_shots"))) if data.get("all") else state.APP.run_stage(str(data.get("stage", "")))
             self.send_json({"ok": ok, "message": message})

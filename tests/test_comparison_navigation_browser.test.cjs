@@ -6,7 +6,7 @@ const path=require('node:path');
 
 function setup() {
   const pending=[],draws=[],app={innerHTML:'',children:[]},timers=new Map();let timer=0;
-  const context=vm.createContext({URLSearchParams,AbortController,esc:String,window:{addEventListener(){}},
+  const context=vm.createContext({URLSearchParams,AbortController,esc:String,drawNextStep(){},window:{addEventListener(){}},
     setInterval:fn=>{timers.set(++timer,fn);return timer},clearInterval:id=>timers.delete(id),
     document:{querySelectorAll:()=>[],querySelector:selector=>selector==='#app > .stage-loading'?app.innerHTML.includes('stage-loading')?{}:null:selector==='.denoise-workspace'?{}:null,getElementById:id=>id==='app'?app:id==='root'?{textContent:''}:null},
     fetch:(url,options)=>new Promise((resolve,reject)=>pending.push({url,signal:options?.signal,reject,reply:payload=>resolve({json:async()=>payload}),finish:marker=>resolve({json:async()=>({marker,stages:[],settings:{global:{}}})})})),

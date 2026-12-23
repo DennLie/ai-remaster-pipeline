@@ -68,7 +68,7 @@ test('source metadata keeps every supported value and moves into the shared sour
  context.state.source_info={resolution:'960x720',aspect:'1.333:1',duration:'0:02',frame_rate:'30 fps',frames:'72',video_codec:'ffv1',pixel_format:'yuv420p',colour:'bt470bg / tv',audio:'none',container:'matroska',overall_bitrate:'47 Mbps',video_bitrate:'46 Mbps',size:'13 MB',codec_note:'<unsafe> "note"'};
  const info=context.sourceInfoHtml(context.state.source_info);
  assert.equal([...info.matchAll(/<dt>/g)].length,14);assert.equal([...info.matchAll(/<dd>/g)].length,14);
- assert.match(info,/Metadata of the selected source clip/);assert.match(info,/&lt;unsafe> &quot;note&quot;/);
+ assert.match(info,/<summary>960x720 · 0:02 · 30 fps · none<\/summary>/);assert.match(info,/&lt;unsafe> &quot;note&quot;/);
  const html=context.overviewSectionPicker({},'source.mp4','playback.mp4');
  assert.ok(html.indexOf('id="overviewSourceInfo"')<html.indexOf('class="editor-controls"'));
  assert.match(html,/class="source-metadata"/);assert.equal(context.sourceInfoHtml({}),'');
@@ -87,14 +87,14 @@ test('paired status follows the stage key, not the position or similar stage nam
  context.state.phase_progress={stages:[{key:'enhancement',stage:'Detail Enhancement / Deblur',percent:61,label:'Working'},{key:'detail',stage:'Detail Enhancement',percent:100,label:'Ready'}]};
  context.state.progress=[{stage:'Detail Enhancement',status:'Ready',latest:'legacy.mkv'},{stage:'Detail Enhancement / Deblur',status:'Running',latest:'current/<frame>.mkv'}];
  const html=context.workflowStageProgressHtml('globalEnhancement',true);
- assert.match(html,/Running/);assert.match(html,/value="61"/);assert.match(html,/current\/&lt;frame>\.mkv/);
+ assert.match(html,/Working/);assert.match(html,/value="61"/);assert.match(html,/current\/&lt;frame>\.mkv/);
  assert.doesNotMatch(html,/legacy\.mkv|value="100"/);
 });
 test('disabled and unreported stages keep truthful paired rows without invented percentages',()=>{
  const context=setup();
  context.state.phase_progress={stages:[{key:'detail',stage:'Detail Enhancement',percent:100,label:'Ready'}]};
  const off=context.workflowStageProgressHtml('globalDetail',false);
- assert.match(off,/Off · skipped/);assert.doesNotMatch(off,/<progress|100|Ready/);
+ assert.equal(off,'');
  const pending=context.workflowStageProgressHtml('globalUpscale',true);
  assert.match(pending,/Selected/);assert.match(pending,/No status reported yet/);assert.doesNotMatch(pending,/<progress/);
 });

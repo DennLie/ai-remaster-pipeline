@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +69,8 @@ from .manifests import (
     write_manifest_details,
     write_outpaint_chunk_rows,
 )
-from .commercial_policy import pipeline_issues, stage_issue
+from .color_bible_autofill_api import waiting as color_bible_waiting
+from .commercial_policy import blocked_choices, permitted_settings, pipeline_issues, stage_issue
 from .models import CLEANUP_NEGATIVE_PROMPT, CLEANUP_PROMPT, COLORIZE_STAGE_KEYS, SHOT_STAGE_KEYS, STAGES, Stage, output_stage
 from .denoise_matrix import VARIANTS as DENOISE_MATRIX_VARIANTS, parse_frames as denoise_matrix_parse_frames, export_identity as denoise_matrix_identity, output_path as denoise_matrix_output, validate_variants as denoise_matrix_validate_variants
 from .denoise_review import review_pair as denoise_review_pair
@@ -2387,8 +2389,17 @@ class PipelineApp:
                     latest = max(existing, key=lambda path: path.stat().st_mtime_ns)
                 except OSError:
                     latest = None
-            rows.append({"stage": stage.title, "status": "Ready" if ready else "Waiting", "latest": rel(latest) if latest else ""})
+            rows.append({
+                "stage": stage.title, "status": "Ready" if ready else "Waiting", "latest": rel(latest) if latest else "",
+                "done": len(existing), "total": len(expected), "changed": ready and self.stage_has_changed(stage.key),
+            })
         return rows
+
+    def stage_has_changed(self, stage_key: str) -> bool:
+        """True when a finished stage would give something else now. Unknown for results without a stamp."""
+        outputs = [path for path in self.expected_outputs(stage_key) if path]
+        recorded = stage_stamps.read_stamp(stage_key, outputs)
+        return bool(recorded) and recorded != self.stage_stamp(stage_key)
 
     def phase_progress(self, progress_rows=None) -> dict:
         current = self.estimate_running_progress()
@@ -2399,17 +2410,21 @@ class PipelineApp:
         progress_rows = self.progress() if progress_rows is None else progress_rows
         for stage in active:
             title = stage.title
-            latest = next((item["latest"] for item in progress_rows if item["stage"] == title), "")
+            row = next((item for item in progress_rows if item["stage"] == title), {})
+            done, total = row.get("done", 0), row.get("total", 0)
             if self.running_stage_key == stage.key and current:
                 percent = current["percent"]
                 label = current["label"]
                 active_label = label
-            elif latest:
-                percent = 100
-                label = "Ready"
-            else:
+            elif not done:
                 percent = 0
                 label = "Waiting"
+            elif done < total:
+                percent = int(100 * done / total)
+                label = f"{done} of {total}"
+            else:
+                percent = 0 if row.get("changed") else 100
+                label = "Changed since the last run" if row.get("changed") else "Ready"
             completed += percent / 100
             stages.append({"key": stage.key, "stage": title, "percent": percent, "label": label})
         global_percent = int(round((completed / max(1, len(active))) * 100))
@@ -2821,6 +2836,9 @@ class PipelineApp:
                     for stage in (*self.active_stages(), output_stage())
                 ],
                 "settings": settings_snapshot,
+                "blocked_choices": blocked_choices(settings_snapshot),
+                "blocked_stages": [stage.title for stage in self.active_stages() if stage_issue(settings_snapshot, stage.key)],
+                "color_bible_waiting": color_bible_waiting(settings_snapshot) if self.colorize_enabled() else {},
                 "progress": progress_rows,
                 "phase_progress": self.phase_progress(progress_rows),
                 "expected_outputs": {stage.key: self.expected_outputs(stage.key) for stage in (*self.active_stages(), output_stage())},
@@ -3045,7 +3063,7 @@ class PipelineApp:
             if str(values.get("source", "")) != previous_source:
                 values = dict(values)
                 values["section_start"] = "0"
-                values["section_end"] = source_duration_text(source) if source.exists() else ""
+                values["section_end"] = self.whole_film_end(source) if source.exists() else ""
                 if source.exists():
                     signature = source_signature(str(source))
                     if signature is not None and "colorize" not in values:
@@ -3061,6 +3079,8 @@ class PipelineApp:
                         if tone_default is not None:
                             values.setdefault("colorize", "true" if tone_default else "false")
                     global_defaults, stage_defaults = source_defaults_for(source)
+                    refused = permitted_settings(self.settings).get("global", {})
+                    global_defaults.update({key: value for key, value in refused.items() if key in global_defaults})
                     for key, value in global_defaults.items():
                         values.setdefault(key, value)
                     for stage_key, defaults in stage_defaults.items():
@@ -3072,6 +3092,14 @@ class PipelineApp:
                             f"Soundtrack {'on' if global_defaults.get('add_soundtrack') == 'true' else 'off'}",
                         ]
                         self.log.append(f"Applied source-based workflow defaults: {', '.join(labels)}.")
+        if stage == "global" and "section_end" in values and previous_source and str(values.get("source", previous_source)) == previous_source:
+            source = resolve_video_source(previous_source)
+            if self.covers_whole_film(source, values):
+                stored = self.settings["global"]
+                end = stored.get("section_end", "") if self.covers_whole_film(source, stored) else self.whole_film_end(source)
+                values = {**values, "section_start": "0", "section_end": end}
+            elif section_float(values["section_end"], 0.0) <= 0:
+                values = {**values, "section_end": source_duration_text(source)}
         if stage == "global" and "colorize" in values and str(values.get("source", "")) == previous_source:
             signature = source_signature(previous_source)
             if signature is not None:
@@ -3101,6 +3129,36 @@ class PipelineApp:
             self.settings.setdefault("references", {}).setdefault("manifest", manifest)
             self.settings.setdefault("colour", {}).setdefault("manifest", manifest)
         self.save()
+
+    @staticmethod
+    def covers_whole_film(source: Path, values: Mapping[str, str]) -> bool:
+        end = section_float(values.get("section_end", ""), 0.0)
+        duration = section_float(source_duration_text(source), 0.0)
+        return section_float(values.get("section_start", "0"), 0.0) <= 0 and (end <= 0 or 0 < duration <= end + 0.1)
+
+    def whole_film_end(self, source: Path) -> str:
+        """No end mark, so that the film itself is used and not a trimmed copy of all of it.
+
+        Earlier versions set the end mark to the length of the film. Work made that way is
+        stored under the trimmed copy, so such a film keeps its mark.
+        """
+        end = source_duration_text(source)
+        copy = source_section_output_for({**self.settings, "global": {"source": str(source), "section_end": end}})
+        shot_lists = [resolve(manifest_for_outpainted(str(video))) for video in (copy, source)]
+        return end if shot_lists[0].is_file() and not shot_lists[1].is_file() else ""
+
+    def use_permitted_methods(self) -> list[str]:
+        """Replace every selected method that the commercial model guard blocks."""
+        titles = {stage.key: stage.title for stage in STAGES}
+        refused = {stage for stage in titles if stage_issue(self.settings, stage)}
+        active = {stage.key for stage in self.active_stages()}
+        changes = permitted_settings(self.settings)
+        for stage in sorted(changes, key=lambda key: key == "global"):
+            self.update_settings(stage, changes[stage])
+        replaced = [titles[key] for key in titles if key in refused & active]
+        if replaced:
+            self.log.append(f"Switched to methods permitted for commercial use: {', '.join(replaced)}.")
+        return replaced
 
     def select_source_paths(self, selected: list[str], fps: str = "24") -> dict:
         if not selected:

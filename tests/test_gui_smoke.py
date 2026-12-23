@@ -323,9 +323,13 @@ class GuiSmokeTests(unittest.TestCase):
     def test_cleanup_output_name_matches_gui_and_producer(self) -> None:
         source = app.resolve_video_source("input/example.mp4")
         values = app.APP.settings["cleanup"]
-        args = cleanup_video.build_parser().parse_args(["--source", str(source)])
-
-        self.assertEqual(app.cleanup_output_for(str(source), values), app.rel(cleanup_video.default_output(source, args)))
+        for dearchive, flag in (("false", "--no-dearchive"), ("true", "--dearchive")):
+            with self.subTest(dearchive=dearchive):
+                args = cleanup_video.build_parser().parse_args(["--source", str(source), flag])
+                self.assertEqual(
+                    app.cleanup_output_for(str(source), {**values, "dearchive": dearchive}),
+                    app.rel(cleanup_video.default_output(source, args)),
+                )
 
     def test_cleanup_output_routes_to_outpaint_when_ready(self) -> None:
         app.APP.settings["global"].update(
@@ -617,7 +621,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(fields["ai_descratch_height"], ("ai_descratch_height", "AI DeScratch resolution", "select:540|720|1080|source", "720"))
         self.assertEqual(fields["ai_chunk_frames"], ("ai_chunk_frames", "AI DeScratch chunk frames", "select:25|33|41|49", "41"))
         self.assertEqual(fields["devignette"], ("devignette", "DeVignette", "checkbox", "false"))
-        self.assertEqual(fields["dearchive"], ("dearchive", "Dearchive (LTX 2.3 LoRA)", "checkbox", "true"))
+        self.assertEqual(fields["dearchive"], ("dearchive", "Dearchive (LTX 2.3 LoRA)", "checkbox", "false"))
         self.assertEqual(fields["dearchive_height"], ("dearchive_height", "Dearchive resolution", "select:540|720|1080|source", "720"))
         self.assertEqual(fields["repair_device"], ("repair_device", "DeVignette processor", "select:auto|cuda|cpu", "auto"))
         self.assertEqual(fields["source_fidelity"], ("source_fidelity", "Source Fidelity", "range:0|1|0.05", "1.0"))
@@ -3409,7 +3413,7 @@ class GuiSmokeTests(unittest.TestCase):
         )
 
     def test_outpaint_command_selects_ltx25_and_generation_fps(self) -> None:
-        app.APP.settings["global"].update({"source": "input/example.mp4", "section_start": "0", "section_end": ""})
+        app.APP.settings["global"].update({"source": "input/example.mp4", "section_start": "0", "section_end": "", "expand_outpaint": "true"})
         app.APP.settings["outpaint"].update({"outpaint_model": "ltx25", "generation_fps": "24"})
 
         command = app.APP.command_for("outpaint")
@@ -3419,7 +3423,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIn("outpaint25", Path(app.APP.expected_outputs("outpaint")[0]).name)
 
     def test_outpaint_command_selects_wan_vace_backend(self) -> None:
-        app.APP.settings["global"].update({"source": "input/example.mp4", "section_start": "0", "section_end": ""})
+        app.APP.settings["global"].update({"source": "input/example.mp4", "section_start": "0", "section_end": "", "expand_outpaint": "true"})
         app.APP.settings["outpaint"].update({"outpaint_model": "wanvace"})
 
         command = app.APP.command_for("outpaint")
@@ -4983,22 +4987,77 @@ class GuiSmokeTests(unittest.TestCase):
         chunks.assert_not_called()
         aspect.assert_not_called()
 
-    def test_opening_source_resets_trim_to_source_duration(self) -> None:
+    def test_the_whole_film_is_used_without_a_trimmed_copy(self) -> None:
+        film = app.APP.settings["global"]
         with tempfile.TemporaryDirectory() as tmp_text:
             source = Path(tmp_text) / "new-source.mp4"
             source.write_bytes(b"placeholder")
-            app.APP.settings["global"].update({"source": "input/old.mp4", "section_start": "10", "section_end": "20"})
+            old_list = Path(tmp_text) / "old_copy.csv"
+            film.update({"source": "input/old.mp4", "section_start": "10", "section_end": "20"})
+
+            def shot_list(video: str) -> str:
+                return str(old_list) if "source_sections" in video else str(Path(tmp_text) / "none.csv")
 
             with (
                 mock.patch.object(server, "video_metrics", return_value={"duration": 123.456}),
                 mock.patch.object(server, "ffprobe_basic_info", return_value={"resolution": "1920x1080"}),
+                mock.patch.object(server, "manifest_for_outpainted", side_effect=shot_list),
+            ):
+                app.APP.update_settings("global", {"source": str(source)})
+                self.assertEqual((film["section_start"], film["section_end"]), ("0", ""))
+                app.APP.update_settings("global", {"section_start": "0", "section_end": "60"})
+                self.assertEqual(film["section_end"], "60")
+                app.APP.update_settings("global", {"section_start": "5", "section_end": ""})
+                self.assertEqual((film["section_start"], film["section_end"]), ("5", "123.456"))
+                app.APP.update_settings("global", {"section_start": "0", "section_end": "123.42"})
+                self.assertEqual(film["section_end"], "")
+                # Work from an earlier version is stored under the trimmed copy of the whole film.
+                old_list.write_text("", encoding="utf-8")
+                film["source"] = "input/old.mp4"
+                app.APP.update_settings("global", {"source": str(source)})
+                self.assertEqual(film["section_end"], "123.456")
+                app.APP.update_settings("global", {"section_start": "0", "section_end": "123.44"})
+                self.assertEqual(film["section_end"], "123.456")
+
+    def test_a_silent_square_film_opens_with_stages_that_are_allowed_to_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_text:
+            source = Path(tmp_text) / "silent.mp4"
+            source.write_bytes(b"placeholder")
+            app.APP.settings["global"].update({"source": "input/old.mp4", "commercial_model_guard": "true"})
+            app.APP.settings["references"]["method"] = "ddcolor"
+            with (
+                mock.patch.object(server, "video_metrics", return_value={"duration": 60.0}),
+                mock.patch.object(server, "ffprobe_basic_info", return_value={"resolution": "640x480"}),
             ):
                 app.APP.update_settings("global", {"source": str(source)})
 
-        self.assertEqual(app.APP.settings["global"]["section_start"], "0")
-        self.assertEqual(app.APP.settings["global"]["section_end"], "123.456")
+        self.assertEqual([stage.key for stage in app.APP.active_stages()], ["shots", "references", "colour", "recomp", "upscale"])
+        self.assertEqual(app.APP.state("global")["blocked_stages"], [])
+
+    def test_one_step_replaces_every_blocked_method(self) -> None:
+        app.APP.settings["global"].update({"commercial_model_guard": "true", "expand_outpaint": "true", "cleanup": "true"})
+        app.APP.settings["references"]["method"] = "qwen21"
+        app.APP.settings["cleanup"].update({"dearchive": "true", "devignette": "true"})
+        self.assertEqual(app.APP.state("global")["blocked_stages"], ["Clean Up", "Outpainting", "Reference Generation"])
+
+        self.assertEqual(app.APP.use_permitted_methods(), ["Clean Up", "Outpainting", "Reference Generation"])
+
+        self.assertEqual(app.APP.state("global")["blocked_stages"], [])
+        self.assertEqual(app.APP.settings["references"]["method"], "ddcolor")
+        self.assertEqual(app.APP.settings["global"]["expand_outpaint"], "false")
+        # DeVignette needs no model, so Clean Up stays on for it.
+        self.assertEqual((app.APP.settings["global"]["cleanup"], app.APP.settings["cleanup"]["dearchive"]), ("true", "false"))
+
+    def test_progress_counts_what_is_there(self) -> None:
+        rows = [{"stage": "Shot Detection", "done": 1, "total": 1}, {"stage": "Reference Generation", "done": 1, "total": 8},
+                {"stage": "Recomposition", "done": 1, "total": 1, "changed": True}]
+        app.APP.settings["global"].update({"expand_outpaint": "false", "colorize": "true", "upscale": "false"})
+        stages = app.APP.phase_progress(rows)["stages"]
+        self.assertEqual([(item["percent"], item["label"]) for item in stages],
+                         [(100, "Ready"), (12, "1 of 8"), (0, "Waiting"), (0, "Changed since the last run")])
 
     def test_opening_squareish_sd_source_enables_outpaint_and_upscale_defaults(self) -> None:
+        app.APP.settings["global"]["commercial_model_guard"] = "false"
         with tempfile.TemporaryDirectory() as tmp_text:
             source = Path(tmp_text) / "new-source.mp4"
             source.write_bytes(b"placeholder")
@@ -5081,7 +5140,7 @@ class GuiSmokeTests(unittest.TestCase):
         app.APP.clear_overview()
 
         self.assertEqual(app.APP.settings["global"]["source"], "")
-        self.assertEqual(app.APP.settings["global"]["expand_outpaint"], "true")
+        self.assertEqual(app.APP.settings["global"]["expand_outpaint"], "false")
         self.assertEqual(app.APP.settings["global"]["colorize"], "true")
         self.assertEqual(app.APP.settings["global"]["upscale"], "false")
         self.assertEqual(app.APP.settings["global"]["add_soundtrack"], "false")
@@ -5091,7 +5150,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(app.APP.settings["outpaint"]["outpaint_all_black_regions"], "false")
         self.assertEqual(app.APP.settings["outpaint"]["prompt"], config.OUTPAINT_PROMPT)
         self.assertEqual(app.APP.settings["outpaint"]["edge_left"], "0")
-        self.assertEqual(app.APP.settings["references"]["method"], "qwen")
+        self.assertEqual(app.APP.settings["references"]["method"], "ddcolor")
         self.assertEqual(app.APP.settings["references"]["manifest"], "")
         self.assertEqual(app.APP.settings["references"]["prompt"], config.REFERENCE_PROMPT)
         self.assertEqual(app.APP.settings["references"]["prompt_suffix"], config.REFERENCE_PROMPT_SUFFIX)
@@ -9044,16 +9103,16 @@ class GuiSmokeTests(unittest.TestCase):
 
         self.assertEqual(progress["label"], "Colorizing segment 4/11")
 
-    def test_blank_project_defaults_outpainting_visible(self) -> None:
+    def test_blank_project_starts_without_outpainting(self) -> None:
         with mock.patch.object(app, "SETTINGS_FILE", Path("missing-settings.json")), mock.patch.object(app, "newest", return_value=None):
             settings = app.load_settings()
 
-        self.assertEqual(settings["global"]["expand_outpaint"], "true")
+        self.assertEqual(settings["global"]["expand_outpaint"], "false")
         self.assertEqual(settings["outpaint"]["target_height"], "source")
         self.assertEqual(settings["outpaint"]["seed_qwen_guides"], "false")
         self.assertNotIn("outpaint_lora", settings["outpaint"])
 
-    def test_blank_loaded_project_defaults_outpainting_visible(self) -> None:
+    def test_blank_loaded_project_keeps_its_outpainting_choice(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_text:
             path = Path(tmp_text) / "blank.arpp"
             payload = app.project_payload(app.APP.settings)
@@ -9062,7 +9121,7 @@ class GuiSmokeTests(unittest.TestCase):
 
             loaded = app.read_project_file(path)
 
-        self.assertEqual(loaded["global"]["expand_outpaint"], "true")
+        self.assertEqual(loaded["global"]["expand_outpaint"], "false")
 
     def test_section_preview_times_are_relative_to_trim_start(self) -> None:
         app.APP.settings["global"].update({"source": "input/example.mp4", "section_start": "12", "section_end": "24"})

@@ -338,8 +338,17 @@ def stage_issue(
     model_override: str | None = None,
 ) -> str:
     """Return an explanation when a stage is not cleared, or an empty string."""
-    if not enabled(settings):
+    reasons = _stage_reasons(settings, stage, model_override)
+    if not reasons:
         return ""
+    return f"Commercial model guard blocked {stage}: {'; '.join(reasons)}. See docs/commercial-model-guard.md."
+
+
+def _stage_reasons(
+    settings: Mapping[str, Mapping[str, str]], stage: str, model_override: str | None = None
+) -> list[str]:
+    if not enabled(settings):
+        return []
 
     values = settings.get(stage, {})
     reasons: list[str] = []
@@ -496,11 +505,60 @@ def stage_issue(
     elif stage not in {"denoise", "deflicker", "stabilize", "shots", "recomp", "output"}:
         reasons.append(f"unrecognized stage {stage!r} has not been reviewed")
 
-    if not reasons:
-        return ""
-    return f"Commercial model guard blocked {stage}: {'; '.join(reasons)}. See docs/commercial-model-guard.md."
+    return reasons
 
 
 def pipeline_issues(settings: Mapping[str, Mapping[str, str]], stages: Iterable[str]) -> list[str]:
     """Reject the queue before starting any stage if selected backends are unaudited."""
     return [reason for stage in stages if (reason := stage_issue(settings, stage))]
+
+
+# The settings that pick a model, each with the method to use when the chosen one is blocked.
+MODEL_SETTINGS = {
+    "enhancement": ("method", "unsharp"),
+    "dust": ("repair", "telea"),
+    "outpaint": ("outpaint_model", ""),
+    "references": ("method", "ddcolor"),
+    "colour": ("method", "osi_masked_lab"),
+    "upscale": ("method", "flashvsr"),
+}
+MODEL_SWITCHES = {"cleanup": ("dearchive", "ai_descratch"), "audio": ("create_music", "create_sfx")}
+STAGE_SWITCHES = {"outpaint": "expand_outpaint", "audio": "add_soundtrack", "cleanup": "cleanup"}
+
+
+def blocked_choices(settings: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, dict[str, str]]]:
+    """The choices the guard refuses now: {stage: {setting: {value: reason}}}."""
+    from .models import STAGES
+
+    blocked: dict[str, dict[str, dict[str, str]]] = {}
+    for stage in STAGES:
+        field, _permitted = MODEL_SETTINGS.get(stage.key, ("", ""))
+        switches = MODEL_SWITCHES.get(stage.key, ())
+        for key, _label, kind, _default in stage.fields:
+            values = kind.removeprefix("select:").split("|") if key == field else ["true"] if key in switches else []
+            for value in values:
+                only = {**dict.fromkeys(switches, "false"), key: value}
+                if reasons := _stage_reasons({**settings, stage.key: only}, stage.key):
+                    blocked.setdefault(stage.key, {}).setdefault(key, {})[value] = "; ".join(reasons)
+    return blocked
+
+
+def permitted_settings(settings: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, str]]:
+    """The changes that let the selected stages run: a permitted method, or the stage switched off."""
+    changes: dict[str, dict[str, str]] = {}
+    for stage, choices in blocked_choices(settings).items():
+        values = settings.get(stage, {})
+        for key, refused in choices.items():
+            if values.get(key) not in refused:
+                continue
+            permitted = "false" if stage in MODEL_SWITCHES else MODEL_SETTINGS[stage][1]
+            if permitted:
+                changes.setdefault(stage, {})[key] = permitted
+            else:
+                changes.setdefault("global", {})[STAGE_SWITCHES[stage]] = "false"
+        if stage in MODEL_SWITCHES and not any(
+            {**values, **changes.get(stage, {})}.get(key) == "true"
+            for key in (*MODEL_SWITCHES[stage], "devignette", "detect_defects")
+        ):
+            changes.setdefault("global", {})[STAGE_SWITCHES[stage]] = "false"
+    return changes

@@ -46,6 +46,8 @@ function drawShotStage({ key, heading, runLabel, outputLimit, afterRender }) {
   const expected = (state.expected_outputs && state.expected_outputs[key]) || [];
   const sp = stageProgress(key);
   const visibleFields = shotStageVisibleFields(st, s);
+  const fields = wanted => visibleFields.filter(f => isEssentialField(key, f) === wanted)
+    .map(f => fieldHtml(st, f, shotFieldOptions(key, f, s))).join('');
 
   document.getElementById('app').innerHTML = `
     <div class="shot-page">
@@ -53,26 +55,24 @@ function drawShotStage({ key, heading, runLabel, outputLimit, afterRender }) {
         <h2>${st.title}</h2>
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
-        ${(key === 'references' || key === 'colour') ? workflowConceptBannerHtml(key) : ''}
-        ${(key === 'references' || key === 'colour') ? activeColorBibleBannerHtml(key) : ''}
-        ${key === 'colour' ? osiMaskStatusHtml(s) : ''}
-        ${key === 'colour' ? colourQcSummaryHtml() : ''}
-        ${key === 'colour' ? colorizationMethodWarning(s) : ''}
-        ${key === 'shots' ? shotDetectionInputStatus(s) : ''}
-        ${visibleFields.map(f => fieldHtml(st, f, shotFieldOptions(key, f, s))).join('')}
+        ${stageActionsHtml(key, runLabel)}
+        ${fields(true)}
         ${key === 'references' ? renderDdcolorEnvStatusHtml(s) : ''}
         ${key === 'references' ? referenceGenerationOptionsHtml(s) : ''}
-        ${shotOutputList(expected, outputLimit)}
-        ${stageCheckboxes(s)}
-        <div class="actions">
-          <button class="primary" onclick="runStage('${key}')" ${state.running ? 'disabled' : ''}>${runLabel}</button>
-          <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
-        </div>
-        <div class="command" id="cmd"></div>
+        ${key === 'colour' ? colourQcSummaryHtml() : ''}
+        ${key === 'colour' && s.method !== 'osi_masked_lab' ? colorizationMethodWarning(s) : ''}
+        ${advancedHtml(`
+          ${key === 'shots' ? shotDetectionInputStatus(s) : ''}
+          ${(key === 'references' || key === 'colour') ? activeColorBibleBannerHtml(key) : ''}
+          ${key === 'colour' ? osiMaskStatusHtml(s) : ''}
+          ${fields(false)}
+          ${shotOutputList(expected, outputLimit)}
+          ${stageCheckboxes(s)}
+          <div class="command" id="cmd"></div>`)}
       </section>
       <section class="card">
         <h2>${heading}</h2>
-        ${shotCards(key)}
+        <div id="shotCards">${shotCards(key)}</div>
       </section>
     </div>
   `;
@@ -309,9 +309,8 @@ function shotStageVisibleFields(st, s = {}) {
 function referenceGenerationOptionsHtml(s) {
   const method = s.method || 'qwen';
   const runner = s.reference_runner || 'guided_only';
-  if (method === 'ddcolor' || (method === 'qwen' && runner === 'ddcolor_only')) {
-    return referenceSeedHtml(s);
-  }
+  // DDColor takes no seed and no prompt: the same still always gives the same colours.
+  if (method === 'ddcolor' || (method === 'qwen' && runner === 'ddcolor_only')) return '';
   return referenceModelOptionsHtml(s, method) + (method === 'openai' ? '' : referenceSeedHtml(s));
 }
 
@@ -791,13 +790,12 @@ function colourQcSummaryHtml() {
     else if (st === 'fail') failCount++;
   }
   const hasFailures = failCount + warnCount > 0;
+  if (!rows.some(row => row.colorized_video || row.qc_status) && !state.existing_outputs?.colour?.length) return '';
   return `
-    <div class="source-info" style="margin-bottom:8px;">
-      <div>
-        <span>Color Consistency QC</span>
-        <strong>${rows.length ? `${passCount} pass · ${warnCount} warn · ${failCount} fail` : 'No shots loaded'}</strong>
-      </div>
-      <div class="actions" style="margin:0;gap:6px;">
+    <div class="colour-check">
+      <strong>Colour check</strong>
+      <p>${passCount + warnCount + failCount ? `${passCount} pass · ${warnCount} warn · ${failCount} fail` : 'Not run yet'}</p>
+      <div class="actions">
         <button type="button" class="compact-btn" onclick="runColorQc()" ${state.running || !rows.length ? 'disabled' : ''}>Run Color QC</button>
         <button type="button" class="compact-btn warn" onclick="rerenderFailedShots()" ${state.running || !hasFailures ? 'disabled' : ''}>Re-Render Failed Shots</button>
       </div>
@@ -832,7 +830,60 @@ function shotCards(mode) {
     return '<p class="shot-empty">No shot manifest yet. Run Shot Detection first.</p>';
   }
 
-  return `<div class="shot-list">${rows.map(row => shotListEntry(mode, manifest, row)).join('')}</div>`;
+  const listed = shotAttentionOnly && mode !== 'shots' ? rows.filter(row => shotNeedsAttention(mode, row)) : rows;
+  const last = Math.max(0, Math.ceil(listed.length / SHOTS_PER_PAGE) - 1);
+  shotPage = Math.min(shotPage, last);
+  const page = listed.slice(shotPage * SHOTS_PER_PAGE, (shotPage + 1) * SHOTS_PER_PAGE);
+  return `
+    ${shotPagerHtml(mode, rows, listed, last)}
+    <div class="shot-list">${page.map(row => shotListEntry(mode, manifest, row)).join('')}</div>
+    ${last ? shotPagerHtml(mode, rows, listed, last, false) : ''}
+  `;
+}
+
+// A feature film has a thousand shots; one page of them stays quick to draw and to scroll.
+const SHOTS_PER_PAGE = 30;
+let shotPage = 0;
+let shotAttentionOnly = false;
+
+function shotNeedsAttention(mode, row) {
+  if (String(row.enabled || 'true').toLowerCase() === 'false') return false;
+  const missing = !row.color_reference || !row.color_reference_mtime;
+  return missing || (mode === 'colour' && ['warn', 'fail'].includes(String(row.qc_status || '').toLowerCase()));
+}
+
+function shotPagerHtml(mode, rows, listed, last, withTools = true) {
+  const attention = mode === 'shots' ? 0 : rows.filter(row => shotNeedsAttention(mode, row)).length;
+  if (rows.length <= SHOTS_PER_PAGE && !attention && !shotAttentionOnly) return '';
+  const first = shotPage * SHOTS_PER_PAGE;
+  return `
+    <div class="shot-pager">
+      ${last ? `
+        <button type="button" onclick="showShotPage(${shotPage - 1})" ${shotPage ? '' : 'disabled'}>Previous</button>
+        <span>${first + 1} to ${Math.min(listed.length, first + SHOTS_PER_PAGE)} of ${listed.length}</span>
+        <button type="button" onclick="showShotPage(${shotPage + 1})" ${shotPage < last ? '' : 'disabled'}>Next</button>` : ''}
+      ${withTools && last ? `<label>Go to shot <input type="number" min="1" max="${rows.length}" onchange="goToShot(Number(this.value))"></label>` : ''}
+      ${withTools && mode !== 'shots' && (attention || shotAttentionOnly) ? `<label><input type="checkbox" ${shotAttentionOnly ? 'checked' : ''} onchange="shotAttentionOnly=this.checked;showShotPage(0)">Only shots that need attention (${attention})</label>` : ''}
+      ${listed.length ? '' : '<span>None.</span>'}
+    </div>
+  `;
+}
+
+function showShotPage(page) {
+  shotPage = Math.max(0, page);
+  const list = document.getElementById('shotCards');
+  if (!list) return;
+  list.innerHTML = shotCards(active);
+  list.closest('section').scrollIntoView({ block: 'start' });
+  if (active === 'shots') paintAllShotThumbs((state.shot_views || {}).shots_manifest || '');
+  if (active === 'references') wireReferenceTimeControls();
+}
+
+function goToShot(number) {
+  if (!Number.isInteger(number) || number < 1) return;
+  shotAttentionOnly = false;
+  showShotPage(Math.floor((number - 1) / SHOTS_PER_PAGE));
+  document.querySelector(`[data-shot-card-index="${number - 1}"]`)?.scrollIntoView({ block: 'center' });
 }
 
 function shotListEntry(mode, manifest, row) {
@@ -919,7 +970,7 @@ function shotTransitionControl(mode, manifest, row) {
         >
         Fading transition
       </label>
-      <label class="compact-field">
+      <label class="compact-field" ${checked ? '' : 'hidden'}>
         Crossfade seconds
         <input
           id="crossfade_${row.index}"
@@ -994,7 +1045,7 @@ function colourSegmentCard(context) {
   ].filter(Boolean);
   const colourVideo = candidateVideos.find(path => outputExists('colour', path)) || '';
   const method = settings('colour').method || 'osi_masked_lab';
-  const status = enabled ? (colorReady ? `Ready for ${colorizationLabel(method)}` : 'Missing color reference') : 'Disabled in manifest';
+  const status = !enabled ? 'Switched off' : colorReady ? '' : 'No coloured still yet';
   const hasMasks = Boolean(row.has_masks);
   const qcStatus = String(row.qc_status || '').trim().toLowerCase();
   const qcBadge = qcStatus
@@ -1002,7 +1053,7 @@ function colourSegmentCard(context) {
     : '';
   const maskBadge = hasMasks
     ? `<span class="approval-badge approved">Masks ready</span>`
-    : `<span class="approval-badge pending">Unmasked</span>`;
+    : '<span class="shot-time">No Color Bible object</span>';
   const colourCfg = settings('colour');
   const segmenter = colourCfg.segmenter || 'sam21';
   const segLabel = segmenterShortLabel(segmenter);
@@ -1012,25 +1063,24 @@ function colourSegmentCard(context) {
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;">
           ${maskBadge}
           ${qcBadge}
-          <button type="button" class="compact-btn" onclick="trackShotMasksSam2(${idx}, '${esc(row.shot_id || '')}')" ${state.running || !segPolicy.allowed ? 'disabled' : ''} title="${esc(segPolicy.allowed ? `Track ${segLabel} masks for this shot` : segPolicy.reason)}">Track Shot Masks (${esc(segLabel)})</button>
+          <button type="button" class="compact-btn expert-only" onclick="trackShotMasksSam2(${idx}, '${esc(row.shot_id || '')}')" ${state.running || !segPolicy.allowed ? 'disabled' : ''} title="${esc(segPolicy.allowed ? `Track ${segLabel} masks for this shot` : segPolicy.reason)}">Track Shot Masks (${esc(segLabel)})</button>
         </div>
       `
     : (qcBadge ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;">${qcBadge}</div>` : '');
 
   return `
     <article class="shot-card" data-shot-card-mode="colour" data-shot-card-index="${idx}">
-      ${shotSummary(context, `<p class="shot-empty">${status}</p>`)}
+      ${shotSummary(context, `${status ? `<p class="shot-empty">${status}</p>` : ''}`)}
       <div>
         <label>Color reference</label>
         ${colorReady ? `<img src="${colorUrl}" alt="">` : missingImage('Image not present')}
       </div>
       <div>
         <label>Colorized shot video</label>
-        ${colourVideo ? `<video src="${mediaClip(colourVideo, start, end, 'colour_' + idx)}" controls preload="metadata"></video>` : missingImage('Video not present')}
+        ${colourVideo ? `<video src="${mediaClip(colourVideo, start, end, 'colour_' + idx)}" controls preload="metadata"></video>` : missingImage('Not coloured yet')}
       </div>
       <div>
-        <label>Segment &amp; Masks</label>
-        <p class="shot-time">${esc(colorizationLabel(method))} uses this reference for the selected shot range.</p>
+        <label>Colour check and masks</label>
         ${maskActionHtml}
       </div>
       ${method === 'ltx' ? ltxShotControlsHtml(context.manifest, row) : ''}
@@ -1144,7 +1194,7 @@ function referenceCard(context) {
       ${shotSummary(context, `<p class="shot-empty">${items.length} reference frame${items.length === 1 ? '' : 's'}</p>`)}
       <div class="reference-shot-workspace">
         ${reviewSection}
-        <div class="reference-use-note">
+        <div class="reference-use-note expert-only">
           <strong>Reference frames</strong>
           <span>OSI Masked LAB uses all shot reference keyframes bidirectionally (local, commercial-safe). CMNET2 and OpenAI Cloud also use every reference frame; ColorMNet and Deep Exemplar use Reference 1 only.</span>
         </div>
@@ -1162,6 +1212,7 @@ function referenceCard(context) {
 }
 
 function referenceAnchorCard(manifest, row, idx, item) {
+  const takesPrompt = (settings('references').method || 'qwen') !== 'ddcolor';
   const referenceIndex = Number(item.reference_index || 0);
   const sourceReady = item.source_reference && item.source_reference_mtime;
   const colorReady = item.color_reference && item.color_reference_mtime;
@@ -1205,8 +1256,8 @@ function referenceAnchorCard(manifest, row, idx, item) {
         data-fps="${fps}"
         oninput="this.dataset.referenceTimeDirty='true';updateReferenceAnchorPreview('${esc(manifest)}',${idx},${referenceIndex},this.value,'${image}','${label}',${fps})"
       >
-      <label>Prompt</label>
-      <textarea data-reference-prompt="${idx}_${referenceIndex}" onblur="saveShotPrompt('${esc(manifest)}',${idx},this.value,${referenceIndex})" placeholder="Optional extra direction for this reference frame">${esc(item.prompt || '')}</textarea>
+      <label ${takesPrompt ? '' : 'hidden'}>Prompt</label>
+      <textarea ${takesPrompt ? '' : 'hidden'} data-reference-prompt="${idx}_${referenceIndex}" onblur="saveShotPrompt('${esc(manifest)}',${idx},this.value,${referenceIndex})" placeholder="Optional extra direction for this reference frame">${esc(item.prompt || '')}</textarea>
       <div class="shot-tools">
         <button type="button" onclick="useReferenceAnchorFrame('${esc(manifest)}',${idx},${referenceIndex},document.getElementById('${slider}').value,${fps})">Use Frame</button>
         <button type="button" onclick="chooseCustomReference('${esc(manifest)}',${idx},${referenceIndex})">Use Custom Image</button>

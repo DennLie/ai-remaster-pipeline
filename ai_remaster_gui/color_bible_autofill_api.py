@@ -49,6 +49,19 @@ def state(app: Any) -> dict[str, Any]:
     }
 
 
+def waiting(settings: dict[str, dict[str, str]]) -> dict[str, Any]:
+    """What the Color Bible still wants from the user, for the "next step" line of every page."""
+    try:
+        content = autofill.load(autofill.workspace(settings))
+    except ValueError:
+        return {"searched": False, "open": 0, "masks": 0}
+    return {
+        "searched": bool(content.updated_at),
+        "open": sum(item.status == "open" for item in content.proposals),
+        "masks": sum(not item.error for item in content.jobs),
+    }
+
+
 def _start(app: Any, label: str, *arguments: str) -> str:
     ok, message = app.start_background_command(label, [sys.executable, "-u", "scripts/color_bible_autofill.py", *arguments])
     if not ok:

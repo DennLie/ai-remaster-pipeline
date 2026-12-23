@@ -43,7 +43,8 @@ function sourceInfoHtml(info) {
     `)
     .join('');
 
-  return items ? `<div class="source-metadata"><h3>Source clip info</h3><p>Metadata of the selected source clip.</p><dl>${items}</dl></div>` : '';
+  const short = ['resolution', 'duration', 'frame_rate', 'audio'].map(key => info[key]).filter(Boolean).map(esc).join(' · ');
+  return items ? `<details class="source-metadata"><summary>${short || 'Source clip info'}</summary><dl>${items}</dl></details>` : '';
 }
 
 // Help text shown under stage fields. Keys are "<stage>.<field>" with a bare
@@ -385,15 +386,17 @@ function fieldHtml(st, field, opts = {}) {
   const title = tooltipTitle(tooltip);
   const disabledAttr = opts.disabled ? ' disabled' : '';
   const placeholderAttr = opts.placeholder ? ` placeholder="${esc(opts.placeholder)}"` : '';
-  const inlineNote = opts.note ? `<small class="field-inline-note">${esc(opts.note)}</small>` : '';
-  const wrap = body => (opts.disabled || opts.note)
+  const blocked = state.blocked_choices?.[st.key]?.[key] || {};
+  const note = opts.note || (blocked[value] ? `Not permitted for commercial use: ${blocked[value]}.` : '');
+  const inlineNote = note ? `<small class="field-inline-note">${esc(note)}</small>` : '';
+  const wrap = body => (opts.disabled || note)
     ? `<div class="field-group${opts.disabled ? ' field-disabled' : ''}">${body}</div>`
     : body;
 
   if (st.key === 'outpaint' && key === 'target_height') {
     return outpaintHeightFieldHtml(label, kind, value, tooltip) + fieldHelpHtml(help);
   }
-  if (kind.startsWith('select:')) return wrap(selectFieldHtml(key, label, kind, value, tooltip, opts) + inlineNote + fieldHelpHtml(help));
+  if (kind.startsWith('select:')) return wrap(selectFieldHtml(key, label, kind, value, tooltip, { ...opts, blocked }) + inlineNote + fieldHelpHtml(help));
   if (kind.startsWith('range:')) return wrap(rangeFieldHtml(key, label, kind, value, tooltip) + inlineNote + fieldHelpHtml(help));
   if (kind === 'checkbox') return wrap(checkboxFieldHtml(key, label, value, help, tooltip) + inlineNote);
 
@@ -484,7 +487,10 @@ async function selectOutpaintHeightMode(mode) {
 function selectFieldHtml(key, label, kind, value, tooltip = '', opts = {}) {
   const isSelected = option => value === option || (option === 'farneback_3f' && (value === 'temporal' || value === ''));
   const options = kind.slice(7).split('|')
-    .map(option => `<option value="${esc(option)}" ${isSelected(option) ? 'selected' : ''}>${esc(selectOptionLabel(key, option))}</option>`)
+    .map(option => {
+      const reason = opts.blocked?.[option];
+      return `<option value="${esc(option)}" ${isSelected(option) ? 'selected' : ''}${reason ? ` disabled title="${esc(reason)}"` : ''}>${esc(selectOptionLabel(key, option))}${reason ? ' (not for commercial use)' : ''}</option>`;
+    })
     .join('');
   const title = tooltipTitle(tooltip);
   const disabledAttr = opts.disabled ? ' disabled' : '';
@@ -908,15 +914,14 @@ function drawStage(st) {
         <h2>${st.title}</h2>
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
-        ${st.fields.map(f => fieldHtml(st, f)).join('')}
+        ${stageActionsHtml(st.key, `Run ${st.title}`)}
+        ${st.fields.filter(f => isEssentialField(st.key, f)).map(f => fieldHtml(st, f)).join('')}
         ${st.key === 'audio' ? audioStemLinksHtml() : ''}
-        ${shotOutputList(expected, null)}
-        ${stageCheckboxes(s)}
-        <div class="actions">
-          <button class="primary" onclick="runStage('${st.key}')" ${state.running ? 'disabled' : ''}>Run ${st.title}</button>
-          <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
-        </div>
-        <div class="command" id="cmd"></div>
+        ${advancedHtml(`
+          ${st.fields.filter(f => !isEssentialField(st.key, f)).map(f => fieldHtml(st, f)).join('')}
+          ${shotOutputList(expected, null)}
+          ${stageCheckboxes(s)}
+          <div class="command" id="cmd"></div>`)}
       </section>
       <section class="card files">
         <h3>Intermediate Files</h3>
@@ -1208,6 +1213,43 @@ function formatBytes(bytes) {
     index += 1;
   }
   return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
+}
+
+// Settings and tools that most films never need. The choice holds for all pages.
+const ESSENTIAL_FIELDS = {
+  shots: ['threshold'],
+  references: ['method', 'prompt'],
+  colour: ['method', 'osi_anchor_strength'],
+  recomp: ['saturation', 'temperature', 'color_opacity'],
+  upscale: ['method', 'auto_target_size', 'target_width', 'target_height', 'blend_strength'],
+  audio: ['create_music', 'create_sfx'],
+};
+
+function advancedShown() {
+  try { return localStorage.getItem('arp-advanced') === 'true'; } catch { return false; }
+}
+
+function showAdvanced(on) {
+  try { localStorage.setItem('arp-advanced', String(on)); } catch { /* private window: holds until reload */ }
+  document.body.classList.toggle('show-advanced', on);
+}
+
+function advancedHtml(body) {
+  return `<details class="stage-advanced" ${advancedShown() ? 'open' : ''} ontoggle="showAdvanced(this.open)"><summary>Advanced settings</summary>${body}</details>`;
+}
+
+function isEssentialField(stageKey, field) {
+  return !ESSENTIAL_FIELDS[stageKey] || ESSENTIAL_FIELDS[stageKey].includes(field[0]);
+}
+
+function stageActionsHtml(key, label, extra = '') {
+  return `
+    <div class="actions">
+      <button class="primary" onclick="runStage('${key}')" ${state.running ? 'disabled' : ''}>${label}</button>
+      ${extra}
+      <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
+    </div>
+  `;
 }
 
 function stageCheckboxes(s) {

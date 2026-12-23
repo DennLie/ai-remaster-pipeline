@@ -164,8 +164,6 @@ def load_project_payload(data: dict) -> dict[str, dict[str, str]]:
     for stage, values in settings.items():
         if stage in loaded and isinstance(values, dict):
             loaded[stage].update({str(key): str(value) for key, value in values.items()})
-    if not loaded.get("global", {}).get("source"):
-        loaded.setdefault("global", {})["expand_outpaint"] = "true"
     loaded.setdefault("global", {}).setdefault("upscale", "false")
     return normalize_settings(loaded, include_newest_source=False)
 

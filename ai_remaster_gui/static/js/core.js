@@ -65,6 +65,7 @@ async function _refreshInner(force = false) {
   const stopButton=document.querySelector('.header-actions .warn');
   if(stopButton) stopButton.disabled=!state.running && !state.queue_running;
   syncWorkflowOrderControls();
+  drawNextStep();
   const navSignature=JSON.stringify([state.stages.map(item=>item.key),state.settings.global.pipeline_order,state.settings.global.video_order,state.settings.global.preprocessing_order,Boolean(state.running || state.queue_running)]);
   if(navSignature!==pipelineNavSignature) { pipelineNavSignature=navSignature;drawTabs(); }
   pruneSelected();
@@ -286,7 +287,11 @@ function updateOverviewDynamicStatus() {
   if (filmstripEl) filmstripEl.innerHTML = overviewFilmstripInner();
 
   const infoEl = document.getElementById('overviewSourceInfo');
-  if (infoEl) infoEl.innerHTML = sourceInfoHtml(state.source_info || {});
+  if (infoEl) {
+    const open = infoEl.querySelector('details')?.open;
+    infoEl.innerHTML = sourceInfoHtml(state.source_info || {});
+    if (open) infoEl.querySelector('details').open = true;
+  }
   updateOverviewSectionControlsFromState();
 
   const progressEl = document.getElementById('overviewPipelineProgress');
@@ -331,6 +336,8 @@ function updateOverviewSectionControlsFromState() {
   const endLabel = document.getElementById('sectionEndLabel');
   if (startLabel) startLabel.textContent = formatSeconds(start.value);
   if (endLabel) endLabel.textContent = endValue ? formatSeconds(end.value) : 'End';
+  const use = document.getElementById('sectionUse');
+  if (use) use.textContent = sectionUseText(startValue, endValue, duration);
 }
 
 function hasMediaOnPage() {
@@ -478,6 +485,7 @@ function drawTabs() {
   const names = { global: 'Overview', cache: 'Cached Files', color_bible: 'Color Bible', settings: 'Settings', detail: 'Detail Enhancement (legacy)' };
   const tabs = availableTabs().map(tabButton).join('');
   document.getElementById('tabs').innerHTML = tabs;
+  drawNextStep();
 
   function tabButton(tab) {
     const label = names[tab] || stage(tab).title;
@@ -489,7 +497,7 @@ function drawTabs() {
       <button type="button" class="tab ${isActive ? 'active' : ''}" onclick="selectTab('${tab}')"${isActive ? ' aria-current="page"' : ''}>
         ${label}
       </button>
-      ${movable ? `<details class="pipeline-tab-menu" ontoggle="positionPipelineMenu(this)"><summary aria-label="Reorder ${esc(label)}" title="Change processing order"><svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="10" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="10" cy="14" r="1"/></svg></summary><div>
+      ${movable ? `<details class="pipeline-tab-menu expert-only" ontoggle="positionPipelineMenu(this)"><summary aria-label="Reorder ${esc(label)}" title="Change processing order"><svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="10" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="10" cy="14" r="1"/></svg></summary><div>
         <button type="button" onclick="movePipelineStage('${tab}',-1)" ${busy || index===0 ? 'disabled' : ''}>Move earlier</button>
         <button type="button" onclick="movePipelineStage('${tab}',1)" ${busy || index===order.length-1 ? 'disabled' : ''}>Move later</button>
       </div></details>` : ''}</span>

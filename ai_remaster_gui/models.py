@@ -115,7 +115,7 @@ STAGES = (
             ("ai_chunk_frames", "AI DeScratch chunk frames", "select:25|33|41|49", "41"),
             ("save_scratch_mask", "Save scratch-mask preview", "checkbox", "true"),
             ("devignette", "DeVignette", "checkbox", "false"),
-            ("dearchive", "Dearchive (LTX 2.3 LoRA)", "checkbox", "true"),
+            ("dearchive", "Dearchive (LTX 2.3 LoRA)", "checkbox", "false"),
             ("dearchive_height", "Dearchive resolution", "select:540|720|1080|source", "720"),
             ("repair_device", "DeVignette processor", "select:auto|cuda|cpu", "auto"),
             ("chunk_seconds", "Dearchive chunk length", "range:2|20|0.01", "4.04"),
@@ -234,7 +234,7 @@ STAGES = (
         ("intermediate/outpainted_references", "intermediate/outpainted_references_color", "manifests/references"),
         (
             ("compute", "Qwen compute", "select:local|runpod", "local"),
-            ("method", "Method", "select:ddcolor|qwen|qwen21|openai", "qwen"),
+            ("method", "Method", "select:ddcolor|qwen|qwen21|openai", "ddcolor"),
             ("manifest", "Manifest", "file", ""),
             ("prompt", "Prompt", "text", REFERENCE_PROMPT),
             ("prompt_suffix", "Prompt suffix", "text", REFERENCE_PROMPT_SUFFIX),

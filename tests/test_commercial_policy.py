@@ -64,7 +64,7 @@ class CommercialModelPolicyTests(unittest.TestCase):
 
     def test_cleanup_blocks_both_restricted_models(self):
         self.guard()
-        self.settings["cleanup"]["ai_descratch"] = "true"
+        self.settings["cleanup"].update(ai_descratch="true", dearchive="true")
         reason = stage_issue(self.settings, "cleanup")
         self.assertIn("ProPainter", reason)
         self.assertIn("Dearchive", reason)
@@ -174,7 +174,10 @@ class CommercialModelPolicyTests(unittest.TestCase):
 
     def test_whole_pipeline_preflight(self):
         self.guard()
-        # Default commercial-safe pipeline allows colour (osi_masked_lab) while blocking un-audited cleanup/references
+        self.assertEqual(pipeline_issues(self.settings, ["cleanup", "stabilize", "references", "colour", "upscale"]), [])
+
+        self.settings["cleanup"]["dearchive"] = "true"
+        self.settings["references"]["method"] = "qwen"
         problems = pipeline_issues(self.settings, ["cleanup", "stabilize", "references", "colour"])
         self.assertEqual(len(problems), 2)
         self.assertIn("cleanup", problems[0])

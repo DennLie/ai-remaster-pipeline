@@ -13,18 +13,16 @@ function drawRecomp() {
         <h2>${st.title}</h2>
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
-        ${recompLayerSummary(s)}
-        ${recompPathFields(st)}
-        <h3>Blend Parameters</h3>
-        ${referenceLuminanceStatusHtml()}
-        ${recompControlFields(st)}
-        ${shotOutputList(expected, null)}
-        ${stageCheckboxes(s)}
-        <div class="actions">
-          <button class="primary" onclick="runStage('recomp')" ${state.running ? 'disabled' : ''}>Run Recomposition</button>
-          <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
-        </div>
-        <div class="command" id="cmd"></div>
+        ${stageActionsHtml('recomp', 'Run Recomposition')}
+        ${recompControlFields(st, true)}
+        ${advancedHtml(`
+          ${recompLayerSummary(s)}
+          ${recompPathFields(st)}
+          ${referenceLuminanceStatusHtml()}
+          ${recompControlFields(st, false)}
+          ${shotOutputList(expected, null)}
+          ${stageCheckboxes(s)}
+          <div class="command" id="cmd"></div>`)}
       </section>
       <section class="card editor-viewer">
         <h2>Live Composite Preview</h2>
@@ -75,7 +73,7 @@ function recompPathFields(st) {
     .join('');
 }
 
-function recompControlFields(st) {
+function recompControlFields(st, essential) {
   const hasOutpainted = !!settings('recomp').outpainted_video;
   const controls = [
     ...(hasOutpainted ? ['feather_pixels', 'native_source_resolution'] : []),
@@ -86,7 +84,7 @@ function recompControlFields(st) {
     'reference_luminance_match',
     'reference_luminance_strength',
     'encoder',
-  ];
+  ].filter(key => isEssentialField('recomp', [key]) === essential);
   return `
     <div class="editor-controls">
       ${controls.map(key => `<div>${fieldHtml(st, st.fields.find(f => f[0] === key))}</div>`).join('')}
@@ -131,13 +129,13 @@ function recompTimelineHtml() {
 
 function drawOutput() {
   const expected = (state.expected_outputs && state.expected_outputs.output) || [];
-  const path = expected[0] || settings('recomp').output || '';
+  const path = ((state.existing_outputs && state.existing_outputs.output) || [])[0] || '';
   const selected = state.output_selection || {};
 
   document.getElementById('app').innerHTML = `
     <section class="card editor-viewer">
       <h2>Output</h2>
-      ${path ? outputVideoHtml(path, selected) : '<p class="shot-empty">Run a selected workflow step to create an output movie.</p>'}
+      ${path ? outputVideoHtml(path, selected) : `<p>The film is not finished yet. The line at the top shows the next step.</p>${expected[0] ? `<p class="shot-empty">It will be saved as ${esc(expected[0])}</p>` : ''}`}
     </section>
   `;
 }
@@ -164,16 +162,14 @@ function drawUpscale() {
         <h2>${st.title}</h2>
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
-        ${upscaleInputSummary(s)}
-        ${upscaleMainFields(st)}
-        ${shotOutputList(expected, null)}
-        ${stageCheckboxes(s)}
-        <div class="actions">
-          <button type="button" onclick="generateUpscalePreview()" ${state.running ? 'disabled' : ''}>Generate Preview</button>
-          <button class="primary" onclick="runStage('upscale')" ${state.running ? 'disabled' : ''}>Run Upscaling</button>
-          <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
-        </div>
-        <div class="command" id="cmd"></div>
+        ${stageActionsHtml('upscale', 'Run Upscaling', `<button type="button" onclick="generateUpscalePreview()" ${state.running ? 'disabled' : ''}>Generate Preview</button>`)}
+        ${upscaleMainFields(st, true)}
+        ${advancedHtml(`
+          ${upscaleInputSummary(s)}
+          ${upscaleMainFields(st, false)}
+          ${shotOutputList(expected, null)}
+          ${stageCheckboxes(s)}
+          <div class="command" id="cmd"></div>`)}
       </section>
       <section class="card editor-viewer">
         <h2>${esc(preview.title || 'Upscale Preview')}</h2>
@@ -205,7 +201,7 @@ function drawUpscale() {
   showCommand('upscale');
 }
 
-function upscaleMainFields(st) {
+function upscaleMainFields(st, essential) {
   const method = settings('upscale').method || 'flashvsr';
   const fieldKeys = ['method'];
   let backend = method;
@@ -223,6 +219,7 @@ function upscaleMainFields(st) {
   if (backend === 'flashvsr') fieldKeys.push('auto_target_size');
   fieldKeys.push('target_width', 'target_height', 'chunk_seconds', 'overlap_frames', 'preview_seconds');
   return fieldKeys
+    .filter(key => isEssentialField('upscale', [key]) === essential)
     .map(key => fieldHtml(st, st.fields.find(f => f[0] === key)))
     .join('');
 }

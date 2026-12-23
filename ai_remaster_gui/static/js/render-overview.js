@@ -40,7 +40,8 @@ function drawGlobal() {
       ${overviewSectionPicker(global, source, state.source_playback || source)}
       <div class="overview-workflow-layout workflow-tiles">
       <div class="workflow-paired-head">
-        <div><h2>Processing stages</h2><p>Top to bottom. Off stages are skipped. Arrows reorder the first three stages only.</p></div>
+        <div><h2>Processing stages</h2><p>Choose what this film needs. ARP works from top to bottom.</p>
+          <label class="show-advanced-switch"><input type="checkbox" ${advancedShown() ? 'checked' : ''} onchange="showAdvanced(this.checked)">Show advanced settings</label></div>
         <section class="overview-run-panel" aria-labelledby="overviewRunTitle">
           <h2 id="overviewRunTitle">Whole remaster</h2>
           ${overviewActions()}
@@ -48,7 +49,7 @@ function drawGlobal() {
       </div>
       ${workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint, colorize, upscale, soundtrack, sourceTone)}
       <div id="overviewProgressTable">${overviewProgressTable()}</div>
-      <p class="overview-rerun-note">Safe to rerun: completed work is reused when its effective inputs are unchanged. Changed settings, source files, masks, prompts, guides, or upstream outputs invalidate only the affected phase and its downstream results. A phase with Force enabled always reruns.</p>
+      <p class="overview-rerun-note expert-only">Safe to rerun: completed work is reused when its effective inputs are unchanged. Changed settings, source files, masks, prompts, guides, or upstream outputs invalidate only the affected phase and its downstream results. A phase with Force enabled always reruns.</p>
       <div class="inline-warning">
         <label for="globalCommercialModelGuard">
           <input id="globalCommercialModelGuard" type="checkbox" ${commercialGuard ? 'checked' : ''}>
@@ -92,7 +93,7 @@ function drawGlobal() {
 function workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint, colorize, upscale, soundtrack, sourceTone) {
   return `
     <div class="workflow-list workflow-tiles">
-      <p>Reorder phases using arrows or tab handles. Shot Detection, References and Recomposition have their own tab handles. This changes actual inputs; unmatched video/artifact bindings block processing rather than substituting old results.</p>
+      <p class="expert-only">Reorder phases using arrows or tab handles. Shot Detection, References and Recomposition have their own tab handles. This changes actual inputs; unmatched video/artifact bindings block processing rather than substituting old results.</p>
       ${state.pipeline_plan?.problems?.length ? `<p class="inline-warning" role="alert">${esc(state.pipeline_plan.problems.join(' · '))}</p>` : ''}
       <ol class="workflow-sequence-list" data-preprocessing-stages>
       ${workflowOptionHtml({
@@ -187,13 +188,14 @@ function workflowOptionHtml(item) {
     globalCleanup:'Vignetting, scratches and damage.',
     globalStabilize:'Correct unwanted frame motion.',
     globalDetail:'Existing post-stabilization stage.',
+    globalDust:'Repair dust, blotches and scratches.',
     globalExpandOutpaint:'Extend the picture framing.',
     globalColorize:'References and colour propagation.',
     globalSoundtrack:'Generate music or sound effects.',
     globalUpscale:'Increase delivery resolution.',
   };
   return `
-    <li class="workflow-stage-tile${orderKey ? ' is-preprocessing' : ''}">
+    <li class="workflow-stage-tile${orderKey ? ' is-preprocessing' : ''}${item.id==='globalDetail' && !item.checked ? ' expert-only' : ''}">
     <div class="workflow-paired-row">
     <div class="workflow-stage-control">
     <label class="workflow-option ${item.checked ? 'is-on' : ''}" for="${item.id}" title="${esc(item.body)}">
@@ -213,25 +215,25 @@ function workflowOptionHtml(item) {
 }
 
 function workflowStageProgressHtml(id,enabled) {
-  if(!enabled) return '<div class="workflow-status-entry"><strong>Off · skipped</strong><p>Not in the current queue.</p></div>';
+  if(!enabled) return '';
   const keys=OVERVIEW_WORKFLOW_STAGE_KEYS[id] || [];
   const stages=((state.phase_progress && state.phase_progress.stages) || []).filter(item=>keys.includes(item.key));
   if(!stages.length) return '<div class="workflow-status-entry"><strong>Selected</strong><p>No status reported yet.</p></div>';
   return stages.map(sp=>{
     const row=(state.progress || []).find(item=>item.stage===sp.stage);
-    const status=row ? row.status : sp.label;
+    const status=sp.label || (row && row.status);
     return `<div class="workflow-status-entry">
       ${stages.length>1 ? `<h3>${esc(sp.stage)}</h3>` : ''}
       <strong>${esc(status || 'Selected')}</strong>
-      ${progressHtml(sp.percent,sp.label)}
-      <p>Latest output: ${esc((row && row.latest) || '—')}</p>
+      ${sp.percent>0 && sp.percent<100 ? progressHtml(sp.percent,sp.label) : ''}
+      <p class="expert-only">Latest output: ${esc((row && row.latest) || '—')}</p>
     </div>`;
   }).join('');
 }
 
 function workflowOrderControlsHtml(key,title) {
   const order=pipelineOrder(),index=order.indexOf(key),busy=state.running || state.queue_running || pipelineOrderPending;
-  return `<div class="workflow-order-buttons" role="group" aria-label="Processing order for ${esc(title)}">
+  return `<div class="workflow-order-buttons expert-only" role="group" aria-label="Processing order for ${esc(title)}">
     ${[-1,1].map(direction=>`<button type="button" data-workflow-order-key="${key}" data-workflow-order-direction="${direction}" onclick="movePipelineStage('${key}',${direction})" ${busy || index+direction<0 || index+direction>=order.length ? 'disabled' : ''} aria-label="Move ${esc(title)} ${direction<0 ? 'earlier' : 'later'}" title="Move ${esc(title)} ${direction<0 ? 'earlier' : 'later'} in processing order">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${direction<0 ? 'm6 10 6-6 6 6M12 4v16' : 'm6 14 6 6 6-6M12 4v16'}"/></svg>
     </button>`).join('')}
@@ -262,11 +264,11 @@ function overviewSourcePicker(source, global) {
       <input id="globalSource" value="${esc(source)}">
       <button type="button" onclick="browseGlobalSource()">Browse…</button>
     </div>
-    <div class="source-sequence-controls">
+    <div class="source-sequence-controls" ${sequence.count ? '' : 'hidden'}>
       <label for="globalSequenceFps">Image sequence FPS</label>
       <input id="globalSequenceFps" type="number" min="1" max="240" step="0.001" value="${esc(sequenceFps)}" ${sequence.count ? 'onchange="saveSourceSequenceFps()"' : ''}>
-      <span>Select one video, or multiple PNG, BMP, JPG, DPX, TIFF, or WebP images.</span>
     </div>
+    <small class="field-help">One video, or several PNG, BMP, JPG, DPX, TIFF or WebP images. A single scene works as well as a whole film.</small>
     ${sequenceSummary}
   `;
 }
@@ -318,9 +320,23 @@ function overviewSectionPicker(global, source, playbackSource) {
       <div class="shot-tools">
         <button type="button" onclick="markSourceSection('start')">Mark Start</button>
         <button type="button" onclick="markSourceSection('end')">Mark End</button>
+        <button type="button" onclick="useWholeFilm()">Use the whole film</button>
+        <span id="sectionUse">${esc(sectionUseText(start, end, duration))}</span>
       </div>
     </div>
   `;
+}
+
+function sectionUseText(start, end, duration) {
+  if (!duration) return '';
+  const length = Math.min(end || duration, duration) - start;
+  return length > duration - 0.1 ? 'The whole film is used.' : `Only this part is used: ${formatSeconds(length)} of ${formatSeconds(duration)}.`;
+}
+
+async function useWholeFilm() {
+  document.getElementById('sectionStart').value = '0';
+  document.getElementById('sectionEnd').value = document.getElementById('sectionEnd').max;
+  await saveGlobalSection();
 }
 
 function bindOverviewSectionControls() {
@@ -351,15 +367,15 @@ function overviewProgressTable() {
     return `
       <article class="overview-progress-stage">
         <header><h3>${esc(progressRow.stage)}</h3><span>Status: ${esc(progressRow.status)}</span></header>
-        ${progressHtml(sp.percent, sp.label)}
-        <p>Latest output: ${esc(progressRow.latest || '—')}</p>
+        ${sp.percent > 0 && sp.percent < 100 ? progressHtml(sp.percent, sp.label) : ''}
+        <p class="expert-only">Latest output: ${esc(progressRow.latest || '—')}</p>
       </article>
     `;
   }).join('');
 
   return rows ? `
     <div class="overview-stage-progress-list">
-      <h3>Pipeline work without a stage switch</h3>
+      <h3>Always included</h3>
       ${rows}
     </div>
   ` : '';

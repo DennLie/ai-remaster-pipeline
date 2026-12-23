@@ -1853,11 +1853,13 @@ async function saveGlobalPipelineOptions() {
 }
 
 async function saveGlobalSection() {
+  const end = document.getElementById('sectionEnd');
   await postJson('/api/settings', {
     stage: 'global',
     values: {
       section_start: document.getElementById('sectionStart')?.value || '0',
-      section_end: document.getElementById('sectionEnd')?.value || '',
+      // The page knows the length only in whole seconds; empty means up to the very end.
+      section_end: end && Number(end.value) < Number(end.max) ? end.value : '',
     },
   });
   state = await api(stateUrl());

@@ -163,7 +163,7 @@ def base_settings() -> dict[str, dict[str, str]]:
         "stabilize": "false",
         "dust": "false",
         "detail": "false",
-        "expand_outpaint": "true",
+        "expand_outpaint": "false",
         "colorize": "true",
         "upscale": "false",
         "add_soundtrack": "false",
@@ -206,7 +206,7 @@ def migrate_deflicker_settings(stored: dict) -> dict:
             target.setdefault(new, cleanup.pop(old))
     # An old deflicker-only project must not turn into an empty Clean Up job.
     if enabled and was_cleanup and not any(str(cleanup.get(key, default)).lower() == "true" for key, default in
-                                          (("dearchive", "true"), ("ai_descratch", "false"), ("devignette", "false"), ("detect_defects", "false"))):
+                                          (("dearchive", "false"), ("ai_descratch", "false"), ("devignette", "false"), ("detect_defects", "false"))):
         global_values["cleanup"] = "false"
     return stored
 
@@ -233,8 +233,6 @@ def normalize_settings(defaults: dict[str, dict[str, str]], include_newest_sourc
     source = newest_fn(ROOT / "input", VIDEO_EXTS) if include_newest_source else None
     if source and not defaults["global"].get("source"):
         defaults["global"]["source"] = rel(source)
-    if not defaults["global"].get("source"):
-        defaults["global"]["expand_outpaint"] = "true"
     # 4.0 was the old implicit Clean Up default. It requested 96 frames at 24 fps even though
     # Dearchive's native window is 97; migrate that untouched default to the precise duration.
     if defaults["cleanup"].get("chunk_seconds", "") in {"4", "4.0"}:

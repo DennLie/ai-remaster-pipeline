@@ -38,14 +38,14 @@
 .workflow-sequence-list > li { margin:0 0 6px; padding-left:6px; }
 .workflow-sequence-list > li::marker { color:var(--text); font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
 .workflow-stage-tile { position:relative; }
-.workflow-tiles .is-preprocessing .workflow-option { padding-right:56px; }
-.workflow-order-buttons { position:absolute; right:10px; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:4px; }
+.show-advanced .workflow-tiles .is-preprocessing .workflow-option { padding-right:92px; }
+.workflow-order-buttons { position:absolute; right:10px; top:50%; transform:translateY(-50%); display:flex; gap:4px; }
 .workflow-order-buttons button { display:grid; place-items:center; width:34px; height:34px; padding:6px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:4px; }
 .workflow-order-buttons button:hover:not(:disabled) { background:var(--panel); border-color:var(--muted); }
 .workflow-order-buttons button:disabled { opacity:.3; cursor:default; }
 .workflow-order-buttons button:focus-visible { outline:2px solid var(--review-accent); outline-offset:2px; }
 .workflow-order-buttons svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-@media(pointer:coarse) { .workflow-order-buttons button { width:44px; height:44px; } .workflow-tiles .is-preprocessing .workflow-option { padding-right:66px; } }
+@media(pointer:coarse) { .workflow-order-buttons button { width:44px; height:44px; } .show-advanced .workflow-tiles .is-preprocessing .workflow-option { padding-right:112px; } }
 .workflow-tiles .workflow-option { position:relative; display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:4px 10px; align-items:center; min-height:80px; height:100%; margin:0; padding:10px; border:1px solid var(--line); border-radius:5px; background:var(--bg); color:var(--text); cursor:pointer; }
 @media(pointer:coarse) { .workflow-tiles .workflow-option { min-height:112px; } }
 .workflow-tiles .workflow-option:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 22%,var(--bg)); }
@@ -68,11 +68,17 @@
 .overview-workflow-layout .workflow-list { max-width:none; margin:0; }
 .overview-workflow-layout .workflow-stage-tile { padding:6px 0 6px 6px; margin:0; border-bottom:1px solid var(--line); }
 .workflow-stage-control { position:relative; min-width:0; }
-.overview-workflow-layout .workflow-option { min-height:96px; height:100%; border:0; border-radius:0; }
-.workflow-stage-progress { min-width:0; padding:8px 0; display:flex; flex-direction:column; justify-content:center; gap:8px; }
-.workflow-status-entry { min-width:0; }
+.overview-workflow-layout .workflow-option { grid-template-columns:32px minmax(0,1fr) 24px; min-height:44px; height:auto; padding:6px 10px; border:0; border-radius:4px; }
+.overview-workflow-layout .workflow-thumb { grid-row:1; }
+.overview-workflow-layout .workflow-option strong { grid-column:2; grid-row:1; }
+.overview-workflow-layout .workflow-stage-state { grid-column:3; grid-row:1; }
+.overview-workflow-layout .workflow-option .workflow-summary { grid-column:2; grid-row:2; }
+.workflow-stage-progress { min-width:0; padding:4px 0; display:flex; flex-direction:column; justify-content:center; gap:4px; }
+.workflow-status-entry { min-width:0; display:grid; grid-template-columns:180px minmax(0,1fr); gap:0 12px; align-items:baseline; }
+.workflow-status-entry > :is(.phase-progress,p) { grid-column:1/-1; }
+.workflow-status-entry > strong:first-child { grid-column:1/-1; }
 .workflow-status-entry > strong { font-size:14px; }
-.workflow-status-entry h3 { margin:0 0 4px; font-size:15px; font-weight:600; }
+.workflow-status-entry h3 { margin:0; font-size:15px; font-weight:600; }
 .workflow-status-entry .phase-progress { margin:4px 0; }
 .workflow-status-entry .phase-progress > div { font-size:13px; }
 .workflow-status-entry progress { height:10px; accent-color:var(--accent); }
@@ -81,7 +87,7 @@
 .overview-workflow-layout #overviewProgressTable { margin:16px 0 0 36px; }
 .overview-stage-progress-list > h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
 @media(max-width:850px) { .workflow-paired-head,.workflow-paired-row { grid-template-columns:1fr; gap:8px; } .workflow-stage-progress { padding:8px 10px 12px; } }
-@media(pointer:coarse) { .overview-workflow-layout .workflow-option { min-height:112px; } }
+@media(pointer:coarse) { .overview-workflow-layout .workflow-option { min-height:56px; } }
 .overview-run-panel h2 { font-size:20px; line-height:1.2; font-weight:600; margin:0 0 12px; }
 .overview-run-panel .actions { margin:0 0 10px; }
 .overview-run-panel > p { color:var(--muted); font-size:14px; line-height:1.4; margin:0 0 12px; max-width:70ch; }
@@ -1582,6 +1588,22 @@ button:focus-visible {
 .lab-table td:first-child { text-align: left; font-family: system-ui, sans-serif; background: color-mix(in srgb, var(--panel) 50%, var(--bg)); }
 
 /* --- Color Bible: find, decide, make masks --- */
+body:not(.show-advanced) .expert-only { display:none !important; }
+.stage-advanced { margin-top:16px; border-top:1px solid var(--line); }
+.stage-advanced > summary { padding:12px 0; cursor:pointer; font-size:15px; font-weight:600; }
+.show-advanced-switch,.inline-warning > label { display:flex; align-items:center; gap:8px; margin-top:8px; }
+:is(.show-advanced-switch,.inline-warning > label,.shot-pager label) input[type=checkbox] { width:auto; margin:0; flex:none; }
+.colour-check { margin-top:16px; } .colour-check p { margin:4px 0; } .colour-check .actions { flex-wrap:wrap; margin:0; }
+.shot-pager { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 12px; font-variant-numeric:tabular-nums; }
+.shot-pager label { display:flex; align-items:center; gap:8px; margin:0; }
+.shot-pager input[type=number] { width:88px; }
+.next-step { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; grid-column:1/-1; min-height:40px; padding:4px 0; border-top:1px solid var(--line); font-size:15px; }
+.next-step:empty { display:none; }
+.next-step.is-warning strong { color:var(--warn); }
+.next-step .next-step-text { min-width:0; max-width:90ch; }
+.next-step strong { margin-right:6px; font-weight:600; }
+.next-step small { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.next-step progress { width:180px; height:8px; }
 .cb-auto { padding:16px; }
 .cb-auto h1 { margin:0 0 4px; font-size:22px; font-weight:600; }
 .cb-auto h2 { margin:0 0 4px; font-size:18px; font-weight:600; }

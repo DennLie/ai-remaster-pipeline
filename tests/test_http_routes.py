@@ -57,7 +57,7 @@ EXPECTED_GET_ROUTES = {
 }
 
 EXPECTED_POST_ROUTES = {
-    "/api/settings", "/api/run", "/api/upscale-preview", "/api/stop", "/api/quit",
+    "/api/settings", "/api/run", "/api/use-permitted-methods", "/api/upscale-preview", "/api/stop", "/api/quit",
     "/api/shot-scrub", "/api/shot-prompt", "/api/shot-enabled", "/api/shot-merge",
     "/api/shot-split", "/api/shot-boundary", "/api/shot-fade", "/api/shot-upscale-strength", "/api/shot-ltx-strength", "/api/reference-ltx-strength", "/api/shot-cq-luma-only", "/api/shot-cq-skip", "/api/shot-cq-guides", "/api/shot-cq-anchor", "/api/reference-regenerate",
     "/api/reference-add", "/api/reference-remove", "/api/reference-delete", "/api/reference-custom", "/api/reference-mask-sam",

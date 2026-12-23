@@ -27,6 +27,7 @@ function scheduleNextRefresh() {
   }, 4000);
 }
 
+showAdvanced(advancedShown());
 refresh().finally(() => {
   if (!quitting) scheduleNextRefresh();
 });
