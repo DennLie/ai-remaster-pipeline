@@ -181,6 +181,16 @@ def dissolve_score(samples, i, window):
     return 0.0 if before == i or after == i else transition_score(samples[before], samples[after])
 
 
+def hard_cut_flags(scores, threshold, peak_margin):
+    """Mark samples whose change from the previous frame alone is large enough to be a cut."""
+    flags = [False] * len(scores)
+    for i in range(1, len(scores)):
+        neighbours = max(scores[i - 1] if i > 1 else 0.0, scores[i + 1] if i + 1 < len(scores) else 0.0)
+        is_peak = scores[i] >= threshold and scores[i] - neighbours >= max(0.0, peak_margin)
+        flags[i] = is_peak or scores[i] >= threshold * 1.8
+    return flags
+
+
 def refine_boundary(samples, start, end):
     if end <= start:
         return samples[end].frame
@@ -201,6 +211,7 @@ def detect_shots(samples, info, args):
     else:
         threshold = args.shot_threshold
     dissolve_scores = [dissolve_score(samples, i, dissolve_window) for i in range(len(samples))]
+    hard_cuts = hard_cut_flags(scores, threshold, args.peak_margin)
     boundaries = [0]
     last = 0
     anchor = samples[0]
@@ -211,10 +222,6 @@ def detect_shots(samples, info, args):
         prev_fade = is_fade(prev, args)
         cur_fade = is_fade(cur, args)
         adjacent = scores[i]
-        prev_score = scores[i - 1] if i > 1 else 0.0
-        next_score = scores[i + 1] if i + 1 < len(scores) else 0.0
-        local_peak = adjacent >= prev_score and adjacent >= next_score
-        peak_margin = adjacent - max(prev_score, next_score)
         if cur_fade and not prev_fade and fade_start is None:
             fade_start = i
         if fade_start is not None and prev_fade and not cur_fade:
@@ -230,7 +237,7 @@ def detect_shots(samples, info, args):
         previous_dissolve = dissolve_scores[i - 1] if i > 1 else 0.0
         next_dissolve = dissolve_scores[i + 1] if i + 1 < len(dissolve_scores) else 0.0
         dissolve_peak = dissolve >= previous_dissolve and dissolve >= next_dissolve
-        hard = (local_peak and adjacent >= threshold and peak_margin >= args.peak_margin) or adjacent >= threshold * 1.8
+        hard = hard_cuts[i]
         gradual = (
             args.anchor_threshold > 0
             and cur.frame - last >= int(round(args.anchor_min_seconds * info.fps))
@@ -243,6 +250,10 @@ def detect_shots(samples, info, args):
             and dissolve >= args.dissolve_threshold
             and cur.frame - last >= dissolve_gap
             and not near(boundaries, cur.frame, dissolve_gap)
+            # The dissolve score compares frames a whole window apart, so a hard cut raises it
+            # long before the cut itself. Accepting that rise would end the shot early and then
+            # suppress the real cut as too close to the boundary just added.
+            and not any(hard_cuts[max(1, i - dissolve_window):i + dissolve_window + 1])
         )
         if far and (hard or gradual or cross):
             if hard:
