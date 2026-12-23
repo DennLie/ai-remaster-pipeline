@@ -44,6 +44,9 @@ class PictureLengthTests(unittest.TestCase):
         for rate in ('24', '24000/1001', '18'):
             path = clip(self.folder / f'{rate[:2]}.mkv', 48, 5, rate=rate)
             self.assertEqual((video_info(path)['frames'], probe_video(path)['frames']), (48, 48))
+            # Working files keep the name of the finished film, but are Matroska inside.
+            renamed = path.rename(path.with_suffix('.mp4'))
+            self.assertEqual((video_info(renamed)['frames'], probe_video(renamed)['frames']), (48, 48))
 
     def test_sound_never_changes_the_length_of_an_upscale(self):
         picture = clip(self.folder / 'picture.mkv')

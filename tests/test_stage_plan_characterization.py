@@ -97,6 +97,8 @@ def build_settings(item):
     else:
         glob["pipeline_order"] = ",".join(item["order"])
     settings["upscale"]["auto_target"] = "false"
+    # The golden reference is about order and inputs. A better default repair must not change it.
+    settings["dust"].update(preset="balanced", detector="farneback_3f", repair="telea")
     return settings
 
 

@@ -139,9 +139,10 @@ def signature_matches(path: Path, signature: dict[str, Any]) -> bool:
 
 def picture_frames(path: Path, fps: float, estimate: int) -> int:
     """Frame count of the picture. Matroska stores none, so OpenCV multiplies the longest track, often the sound."""
-    if path.suffix.lower() not in {".mkv", ".webm"}:
-        return estimate
     try:
+        with path.open("rb") as file:       # working files are Matroska inside, whatever their name says
+            if file.read(4) != b"\x1a\x45\xdf\xa3":
+                return estimate
         probe = subprocess.run(
             [ffprobe_for(find_ffmpeg()), "-v", "error", "-select_streams", "v:0", "-show_entries",
              "stream=start_time:stream_tags=DURATION", "-of", "json", str(path)], capture_output=True, text=True, check=True)
