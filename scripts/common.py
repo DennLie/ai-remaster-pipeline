@@ -16,6 +16,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+if os.name == "nt":  # The package lets OpenCV open paths with an umlaut, which it cannot on Windows.
+    if str(ROOT) not in sys.path:
+        sys.path.append(str(ROOT))
+    import ai_remaster_gui  # noqa: F401
+
 _FFMPEG_DIR = ROOT / ".cache" / "tools" / "ffmpeg"
 if _FFMPEG_DIR.is_dir() and str(_FFMPEG_DIR) not in os.environ.get("PATH", ""):
     os.environ["PATH"] = str(_FFMPEG_DIR) + os.pathsep + os.environ.get("PATH", "")
