@@ -32,6 +32,7 @@ from ai_remaster_gui.color_bible_db import (
     resolve_color_bible_db,
 )
 from ai_remaster_gui.color_bible_service import ColorBibleService
+from ai_remaster_gui.color_bible_targets import resolve_shot_targets
 from ai_remaster_gui.color_qc import QCResult, evaluate_shot_qc
 from ai_remaster_gui.manifests import read_manifest_details, write_manifest_details
 from ai_remaster_gui.rle_masks import ShotMaskArchive
@@ -291,6 +292,32 @@ def resolve_mask_archive(
     return None
 
 
+def shot_masks_and_references(
+    service: ColorBibleService | None, film_id: str, shot_index: int, mask_path: Path | None,
+) -> tuple[ShotMaskArchive | None, dict[str | int, dict[str, Any]]]:
+    """Masks of a shot and, by mask object, the colour statistics it was rendered towards."""
+    if mask_path is None:
+        return None, {}
+    try:
+        archive = ShotMaskArchive.load_npz(mask_path)
+    except Exception as exc:
+        print(f"[WARN] Could not read the masks {mask_path}: {exc}", file=sys.stderr)
+        return None, {}
+    if service is None:
+        return archive, {}
+    targets = resolve_shot_targets(service, film_id, shot_index, archive.objects)
+    return archive, {obj_id: target.stats for obj_id, target in targets.by_object.items()}
+
+
+def lead_in_frames(rows: list[dict[str, str]], row_index: int | None, video: Path) -> int:
+    """Frames a shot is rendered before its cut because the previous shot fades into it."""
+    if not row_index:
+        return 0
+    from colorize_video import transition_seconds, video_info
+
+    return int(round(transition_seconds(rows[row_index - 1]) * float(video_info(video)["fps"]))) // 2
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for Color Consistency QC."""
     parser = build_parser()
@@ -302,28 +329,12 @@ def main(argv: list[str] | None = None) -> int:
     if not film_id:
         film_id = "default_film"
 
-    # Load reference stats from Color Bible database if provided
-    ref_map: dict[str | int, dict[str, Any]] = {}
     db_path = resolve_color_bible_db(args.color_bible_db)
     service: ColorBibleService | None = None
 
     try:
         if args.color_bible_db or args.record_db:
             service = ColorBibleService(db_path=db_path)
-            try:
-                records = service.list_references(film_id=film_id)
-                for rec in records:
-                    try:
-                        stats = json.loads(rec.lab_stats_json)
-                        ref_map[rec.entity_id] = stats
-                        ref_map[rec.entity_type] = stats
-                        ref_map[f"{rec.entity_type}:{rec.entity_id}"] = stats
-                        if rec.variant_id:
-                            ref_map[f"{rec.entity_id}:{rec.variant_id}"] = stats
-                    except Exception:
-                        pass
-            except Exception as exc:
-                print(f"[WARN] Failed to load references from Color Bible: {exc}", file=sys.stderr)
 
         # Gather shots to evaluate
         shots_to_evaluate: list[dict[str, Any]] = []
@@ -424,7 +435,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 eval_input: Any = frames_path
                 eval_stride = args.stride
+                mask_frames: list[int] | None = None
                 row_data = shot_info.get("row") or {}
+                archive, ref_map = shot_masks_and_references(service, film_id, shot_index, mask_path)
                 if (
                     args.colorized_video is not None
                     and Path(frames_path).resolve() == Path(args.colorized_video).resolve()
@@ -440,12 +453,18 @@ def main(argv: list[str] | None = None) -> int:
                     if extracted is not None:
                         eval_input = extracted
                         eval_stride = 1
+                        # Masks of a shot that fades in also cover the frames before its cut.
+                        shot_length = int(row_data["end_frame"]) - int(row_data["start_frame"])
+                        lead = lead_in_frames(manifest_rows, shot_info["row_index"], args.colorized_video) if archive else 0
+                        lead = lead if archive and archive.frame_count > shot_length else 0
+                        mask_frames = [lead + position * max(1, args.stride) for position in range(len(extracted))]
                 qc_res = evaluate_shot_qc(
                     shot_id=shot_id,
                     frames=eval_input,
-                    mask_archive=mask_path,
+                    mask_archive=archive,
                     ref_lab_stats_map=ref_map,
                     stride=eval_stride,
+                    mask_frames=mask_frames,
                 )
 
             results.append(qc_res)

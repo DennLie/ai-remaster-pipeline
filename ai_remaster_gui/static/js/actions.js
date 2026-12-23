@@ -2277,7 +2277,8 @@ async function openColorBibleForShot(filmId, shotIndex) {
 
 const keyframeSegState = {
   lastMaskPath: '',
-  lastShotIndex: 0,
+  lastShotIndex: null,
+  entity: null,
   lastSegmenter: 'birefnet',
 };
 
@@ -2316,6 +2317,8 @@ async function cbSegmentKeyframeStill() {
     return;
   }
   keyframeSegState.lastMaskPath = res.mask_path || '';
+  keyframeSegState.lastShotIndex = shotIndexOfStill(imagePath);
+  keyframeSegState.entity = typeof cbSelectedMaskEntity === 'function' ? cbSelectedMaskEntity() : null;
   keyframeSegState.lastSegmenter = res.segmenter || segmenter;
   const maskInput = document.getElementById('cbRefMaskUri');
   if (maskInput && res.mask_path) maskInput.value = res.mask_path;
@@ -2351,8 +2354,19 @@ async function segmentSelectedShotKeyframe() {
   }
   keyframeSegState.lastMaskPath = res.mask_path || '';
   keyframeSegState.lastShotIndex = shotIndex;
+  keyframeSegState.entity = typeof cbSelectedMaskEntity === 'function' ? cbSelectedMaskEntity() : null;
   keyframeSegState.lastSegmenter = res.segmenter || segmenter;
   draw(false);
+}
+
+// The shot a still belongs to, or null when it is not one of this film's reference stills.
+function shotIndexOfStill(imagePath) {
+  const clean = value => String(value || '').replace(/\\/g, '/');
+  const wanted = clean(imagePath);
+  const rows = (state && state.shot_views && state.shot_views.colour) || [];
+  const row = rows.find(item => [item.color_reference, item.source_reference]
+    .some(path => path && (wanted === clean(path) || wanted.endsWith(`/${clean(path)}`))));
+  return row ? Number(row.index) : null;
 }
 
 function useKeyframeMaskInColorBible() {
@@ -2368,8 +2382,16 @@ async function sendKeyframeMaskToVideoTracker() {
     if (statusEl) statusEl.textContent = 'Segment a keyframe still first to create a seed mask.';
     return;
   }
+  const shotIndex = keyframeSegState.lastShotIndex;
+  if (shotIndex === null) {
+    const statusEl = document.getElementById('cbKeyframeSegStatus');
+    if (statusEl) statusEl.textContent = 'This still is not a reference still of a shot in this film, so there is no shot to track it through.';
+    return;
+  }
+  const rows = (state && state.shot_views && state.shot_views.colour) || [];
+  const row = rows.find(item => Number(item.index) === shotIndex);
   if (typeof selectTab === 'function') await selectTab('colour');
-  return await trackSelectedOsiShotMasks();
+  return await trackShotMasksSam2(shotIndex, (row && row.shot_id) ? String(row.shot_id) : '');
 }
 
 async function trackSelectedOsiShotMasks() {
@@ -2399,7 +2421,11 @@ async function trackShotMasksSam2(shotIndex, shotId) {
       segmenter,
     };
     if (textPrompts) payload.text_prompts = textPrompts;
-    if (keyframeSegState.lastMaskPath) payload.seed_mask_path = keyframeSegState.lastMaskPath;
+    // A mask drawn on one shot's still means nothing in another shot.
+    if (keyframeSegState.lastMaskPath && keyframeSegState.lastShotIndex === Number(shotIndex)) {
+      payload.seed_mask_path = keyframeSegState.lastMaskPath;
+      Object.assign(payload, keyframeSegState.entity || {});
+    }
     const res = await postJson('/api/sam2-track-shot', payload);
     if (!res.ok) {
       const msg = res.error || `${segLabel} mask tracking failed to start.`;

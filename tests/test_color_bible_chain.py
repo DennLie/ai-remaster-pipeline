@@ -1,0 +1,332 @@
+"""From a Color Bible entry to the coloured shot: every link that used to break silently."""
+
+from __future__ import annotations
+
+import csv
+import io
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import colorize_video  # noqa: E402
+import qc_color_consistency  # noqa: E402
+
+from ai_remaster_gui import project_io, shot_masks, state  # noqa: E402
+from ai_remaster_gui.color_bible_context import resolve_color_bible_context  # noqa: E402
+from ai_remaster_gui.color_bible_service import ColorBibleService  # noqa: E402
+from ai_remaster_gui.color_bible_targets import resolve_shot_targets  # noqa: E402
+from ai_remaster_gui.http_handler import Handler  # noqa: E402
+from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive  # noqa: E402
+
+WIDTH, HEIGHT, SHOT = 64, 48, 6
+BOX = (slice(12, 36), slice(16, 48))
+
+
+def box_mask() -> np.ndarray:
+    mask = np.zeros((HEIGHT, WIDTH), dtype=np.uint8)
+    mask[BOX] = 255
+    return mask
+
+
+def archive(count: int = SHOT, **metadata: str) -> ShotMaskArchive:
+    result = ShotMaskArchive("shot", count, HEIGHT, WIDTH, [MaskObjectMetadata(1, metadata.pop("name", "jacket"), "object", **metadata)])
+    for frame in range(count):
+        result.set_mask(frame, 1, box_mask())
+    return result
+
+
+class Film(unittest.TestCase):
+    """A grey film of three shots with grey references, one jacket and a Color Bible."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="arp-chain-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.db = self.dir / "bible.db"
+        self.masks = self.dir / "masks"
+        self.masks.mkdir()
+        self.video = self.dir / "film.avi"
+        writer = cv2.VideoWriter(str(self.video), cv2.VideoWriter_fourcc(*"FFV1"), 24, (WIDTH, HEIGHT))
+        for shot in range(3):
+            frame = np.full((HEIGHT, WIDTH, 3), 90 + 30 * shot, dtype=np.uint8)
+            frame[BOX] = 110 + 20 * shot
+            for _ in range(SHOT):
+                writer.write(frame)
+            cv2.imwrite(str(self.dir / f"ref{shot}.png"), frame)
+        writer.release()
+        self.write_manifest()
+        self.service = ColorBibleService(db_path=self.db)
+        self.addCleanup(self.service.close)
+        self.service.create_film("film", "Film", source_video=str(self.video))
+        self.jacket = self.service.create_object("film", "other", "Red Jacket")
+
+    def write_manifest(self, **columns: list[str]) -> None:
+        self.manifest = self.dir / "shots.csv"
+        rows = [
+            {
+                "enabled": "true", "start_frame": str(shot * SHOT), "end_frame": str((shot + 1) * SHOT),
+                "selected_frame": str(shot * SHOT + 2), "source_reference": str(self.dir / f"ref{shot}.png"),
+                "color_reference": str(self.dir / f"ref{shot}.png"), **{key: values[shot] for key, values in columns.items()},
+            }
+            for shot in range(3)
+        ]
+        with self.manifest.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(f"# source_video={self.video}\n")
+            table = csv.DictWriter(handle, list(rows[0]))
+            table.writeheader()
+            table.writerows(rows)
+
+    def set_colour(self, rgb: tuple[int, int, int]) -> None:
+        still = np.full((HEIGHT, WIDTH, 3), 90, dtype=np.uint8)
+        still[BOX] = rgb
+        Image.fromarray(still).save(self.dir / "jacket.png")
+        Image.fromarray(box_mask()).save(self.dir / "jacket_mask.png")
+        self.service.register_reference_image(
+            "film", "object", self.jacket.object_id, keyframe_path=self.dir / "jacket.png",
+            mask_uri=self.dir / "jacket_mask.png", auto_approve=True, approved_by="test",
+        )
+
+    def render(self, shots: int = 3) -> tuple[str, np.ndarray]:
+        output = self.dir / "out.mkv"
+        argv = [
+            "colorize_video.py", "--manifest", str(self.manifest), "--method", "osi_masked_lab", "--output", str(output),
+            "--masks-dir", str(self.masks), "--color-bible-db", str(self.db), "--film-id", "film",
+            "--anchor-strength", "1", "--compliance-output-dir", "",
+        ]
+        log = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(colorize_video, "ROOT", self.dir), redirect_stdout(log):
+            self.assertEqual(colorize_video.main(), 0)
+        capture = cv2.VideoCapture(str(output))
+        frames = []
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            frames.append(frame[..., ::-1])
+        self.assertEqual(len(frames), shots * SHOT)
+        return log.getvalue(), np.stack(frames)
+
+    @staticmethod
+    def redness(frames: np.ndarray, shot: int) -> float:
+        area = frames[shot * SHOT + 2][BOX].astype(int)
+        return float((area[..., 0] - area[..., 1]).mean())
+
+
+class ColouringTests(Film):
+    def test_new_masks_and_new_colours_reach_a_film_that_was_rendered_before(self) -> None:
+        _, before = self.render()
+        self.assertLess(abs(self.redness(before, 1)), 6)
+        self.assertIn("Reuse colorized video", self.render()[0])
+
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
+        self.set_colour((190, 60, 60))
+        archive(name="red_jacket").save_npz(self.masks / "film_1.masks.npz")
+        _, red = self.render()
+        self.assertGreater(self.redness(red, 1), 40)
+        self.assertLess(abs(self.redness(red, 0)), 6)
+
+        self.set_colour((60, 150, 60))
+        _, green = self.render()
+        self.assertLess(self.redness(green, 1), -30)
+        self.assertIn("Reuse colorized video", self.render()[0])
+
+    def test_quality_check_verdicts_in_the_shot_list_do_not_cause_a_new_render(self) -> None:
+        self.render()
+        self.write_manifest(qc_status=["pass", "warn", "fail"], qc_delta_e=["1", "5", "20"])
+        self.assertIn("Reuse colorized video", self.render()[0])
+
+    def test_a_disabled_shot_does_not_move_masks_and_entries_to_the_next_one(self) -> None:
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(2, 2)])
+        self.set_colour((190, 60, 60))
+        archive(name="Red Jacket").save_npz(self.masks / "film_2.masks.npz")
+        self.write_manifest(enabled=["true", "false", "true"])
+        rows = colorize_video.read_manifest(self.manifest)[1]
+        self.assertEqual(colorize_video.manifest_shot_numbers(self.manifest, rows), [0, 2])
+        _, frames = self.render(shots=2)
+        self.assertLess(abs(self.redness(frames, 0)), 6)
+        self.assertGreater(self.redness(frames, 1), 40)
+
+    def test_masks_of_a_shot_that_changed_length_are_reported_and_left_out(self) -> None:
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
+        self.set_colour((190, 60, 60))
+        archive(count=SHOT + 3, name="Red Jacket").save_npz(self.masks / "film_1.masks.npz")
+        log, frames = self.render()
+        self.assertIn("shot 2 has 6 frames, but its masks were made for 9", log)
+        self.assertLess(abs(self.redness(frames, 1)), 6)
+
+    def test_masks_without_an_entry_are_named_in_the_log(self) -> None:
+        archive(name="hat").save_npz(self.masks / "film_1.masks.npz")
+        self.assertIn("Color Bible, shot 2: mask 'hat' belongs to no Color Bible entry", self.render()[0])
+
+
+class TargetTests(Film):
+    def link(self, **metadata: str):
+        return resolve_shot_targets(self.service, "film", 1, archive(**metadata).objects)
+
+    def test_only_approved_assignments_and_references_count(self) -> None:
+        self.set_colour((190, 60, 60))
+        for status in ("draft", "pending_review", "rejected"):
+            self.service.assign_entity_ranges("film", "object", self.jacket.object_id, [(1, 1)], approval_status=status)
+            self.assertEqual(self.link(name="Red Jacket").by_object, {}, status)
+        self.service.assign_entity_ranges("film", "object", self.jacket.object_id, [(1, 1)], approval_status="approved")
+        self.assertGreater(self.link(name="Red Jacket").by_object[1].chroma[0], 30)
+
+    def test_links_by_id_and_by_name_in_any_spelling(self) -> None:
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
+        self.set_colour((190, 60, 60))
+        self.assertIn(1, self.link(name="anything", entity_id=self.jacket.object_id).by_object)
+        self.assertIn(1, self.link(name=" red_jacket ").by_object)
+        other = self.link(name="Red Jacket", entity_id="someone_else")
+        self.assertEqual((other.by_object, other.unlinked_masks, other.entries_without_mask), ({}, ["Red Jacket"], ["Red Jacket"]))
+
+    def test_typed_palette_is_used_until_a_reference_is_approved(self) -> None:
+        hat = self.service.create_object("film", "prop", "Hat", palette=["#2040C0"])
+        self.service.assign_palette_ranges("film", "object", hat.object_id, [(1, 1)])
+        self.assertLess(self.link(name="hat").by_object[1].chroma[1], -30)
+
+    def test_costume_beats_character_and_falls_back_to_it(self) -> None:
+        eve = self.service.create_character("film", "Eve")
+        costumes = [self.service.create_appearance_variant(eve.character_id, name) for name in ("coat", "dress")]
+        still = self.dir / "colour.png"
+
+        def colour(rgb: tuple[int, int, int], variant_id: str | None) -> None:
+            Image.new("RGB", (8, 8), rgb).save(still)
+            self.service.register_reference_image(
+                "film", "character", eve.character_id, keyframe_path=still, variant_id=variant_id, auto_approve=True, approved_by="t",
+            )
+
+        for costume in costumes:
+            self.service.assign_entity_variant("film", "character", eve.character_id, 1, variant_id=costume.variant_id)
+        colour((190, 60, 60), None)
+        masks = [
+            MaskObjectMetadata(index, "Eve", "character", eve.character_id, costume.variant_id)
+            for index, costume in enumerate(costumes, start=1)
+        ]
+        general = resolve_shot_targets(self.service, "film", 1, masks).anchors()
+        self.assertEqual(general[1], general[2])
+        colour((60, 60, 190), costumes[1].variant_id)
+        chosen = resolve_shot_targets(self.service, "film", 1, masks).anchors()
+        self.assertGreater(chosen[1][1], 0)
+        self.assertLess(chosen[2][1], -30)
+
+    def test_quality_check_judges_against_the_newest_colour(self) -> None:
+        self.service.assign_palette_ranges("film", "object", self.jacket.object_id, [(1, 1)])
+        self.set_colour((60, 150, 60))
+        self.set_colour((190, 60, 60))
+        path = self.masks / "film_1.masks.npz"
+        archive(name="red jacket").save_npz(path)
+        _, references = qc_color_consistency.shot_masks_and_references(self.service, "film", 1, path)
+        self.assertGreater(references[1]["a"][2], 30)
+
+    def test_deleting_an_entry_removes_its_colours(self) -> None:
+        self.set_colour((190, 60, 60))
+        self.service.delete_object(self.jacket.object_id)
+        self.assertEqual(self.service.list_references("film"), [])
+
+
+class DatabaseTests(Film):
+    def test_opening_a_project_keeps_other_films_and_newer_entries(self) -> None:
+        name = "manifests/color_bible.db"
+        target = self.dir / name
+        target.parent.mkdir()
+        with ColorBibleService(db_path=target) as service:
+            service.create_film("old", "Old")
+            coat = service.create_object("old", "other", "Coat")
+            bundle = self.dir / "project.arpp"
+            with zipfile.ZipFile(bundle, "w") as packed:
+                packed.writestr(name, project_io.color_bible_snapshot(target))
+            service.create_film("new", "New")
+            service.create_object("old", "other", "Hat")
+            service.delete_object(coat.object_id)
+        with mock.patch.object(project_io, "ROOT", self.dir), zipfile.ZipFile(bundle) as packed, redirect_stdout(io.StringIO()):
+            project_io.extract_project_assets(packed)
+        with ColorBibleService(db_path=target) as service:
+            self.assertEqual({film.film_id for film in service.list_films()}, {"old", "new"})
+            self.assertEqual({item.name for item in service.list_objects("old")}, {"Coat", "Hat"})
+        self.assertEqual([path.name for path in target.parent.iterdir()], ["color_bible.db"])
+
+    def test_the_only_film_is_not_used_for_another_source(self) -> None:
+        def film_for(source: str) -> str:
+            return resolve_color_bible_context({"global": {"color_bible_db": str(self.db), "source": source}}, self.dir)["film_id"]
+
+        self.assertEqual(film_for(str(self.video)), "film")
+        self.assertEqual(film_for("input/another.mkv"), "")
+
+
+class _Post(Handler):
+    def __init__(self, path: str, body: dict) -> None:
+        self.path, self.body, self.answer = path, body, {}
+        self.headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+
+    def read_json(self) -> dict:
+        return self.body
+
+    def send_json(self, value: dict, status: int = 200) -> None:
+        self.answer = value
+
+
+class TrackingTests(Film):
+    def test_tracking_gets_only_the_shot_and_keeps_objects_apart(self) -> None:
+        app = mock.MagicMock(log=[], settings={"global": {"source": str(self.video)}, "colour": {}})
+        app.state.return_value = {}
+        seen: list[tuple[int, dict]] = []
+
+        def tracker(**call) -> Path:
+            capture = cv2.VideoCapture(str(call["frames"]))
+            count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+            prompt = call["prompts"][1]
+            seen.append((count, prompt))
+            archive(count, name=prompt["name"], entity_id=prompt["entity_id"]).save_npz(call["output_npz_path"])
+            return Path(call["output_npz_path"])
+
+        seed = self.dir / "seed.png"
+        Image.fromarray(box_mask()).save(seed)
+        target = self.masks / "film_1.masks.npz"
+        with (
+            mock.patch.object(state, "APP", app), mock.patch("ai_remaster_gui.paths.ROOT", self.dir),
+            mock.patch("ai_remaster_gui.shot_masks.ROOT", self.dir),
+            mock.patch("ai_remaster_gui.http_handler.served_source_paths", return_value=[self.video, seed]),
+            mock.patch("ai_remaster_gui.http_handler.resolve_served", return_value=seed),
+            mock.patch("ai_remaster_gui.paths.served_roots", return_value=[self.dir]),
+            mock.patch("ai_remaster_gui.sam2_tracker.verify_sam2_installation"),
+            mock.patch("ai_remaster_gui.sam2_tracker.run_shot_tracking_pipeline", side_effect=tracker),
+        ):
+            for entity_id, name in (("obj_a", "Jacket"), ("obj_b", "Hat"), ("obj_a", "Jacket")):
+                handler = _Post("/api/sam2-track-shot", {
+                    "shot_index": 1, "manifest": str(self.manifest), "seed_mask_path": str(seed), "output_npz_path": str(target),
+                    "entity_id": entity_id, "entity_type": "object", "entity_name": name,
+                })
+                handler.do_POST()
+                self.assertTrue(handler.answer.get("ok"), handler.answer)
+        self.assertEqual([count for count, _ in seen], [SHOT] * 3)
+        self.assertEqual(seen[0][1]["frame_idx"], 2)
+        saved = ShotMaskArchive.load_npz(target)
+        self.assertEqual({(item.name, item.entity_id) for item in saved.objects}, {("Jacket", "obj_a"), ("Hat", "obj_b")})
+        self.assertEqual(saved.stored_mask_count(), 2 * SHOT)
+        self.assertEqual(list((self.dir / ".cache" / "shot_clips").iterdir()), [])
+
+    def test_shot_frames_include_the_fade_into_the_shot(self) -> None:
+        self.write_manifest(fade_to_next=["true", "false", "false"], crossfade_seconds=["0.1667", "", ""])
+        spans = shot_masks.shot_spans(self.manifest)
+        self.assertEqual((spans[1].start, spans[1].count, spans[1].local_frame(None)), (4, 8, 4))
+        with mock.patch("ai_remaster_gui.shot_masks.ROOT", self.dir), shot_masks.shot_clip(spans[1]) as clip:
+            probe = subprocess.run(
+                [colorize_video.find_ffmpeg(None), "-i", str(clip), "-map", "0:v", "-f", "null", "-"], capture_output=True, text=True, check=True,
+            )
+        self.assertIn("frame=    8", probe.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -53,6 +53,53 @@ def get_connection(db_path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+def merge_database(incoming: bytes, target: Path | str) -> int:
+    """Add the entries of a saved Color Bible that ``target`` does not have; return how many.
+
+    One database serves every project on this computer. Replacing it with the copy inside a
+    project file would drop the other films and everything entered since that project was saved,
+    so an entry that exists on both sides stays as it is here.
+    """
+    target_path = Path(target)
+    scratch = target_path.with_name(f".{target_path.name}.incoming-{os.getpid()}")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    scratch.write_bytes(incoming)
+    try:
+        source = get_connection(scratch)
+        try:
+            apply_migrations(source)
+            tables = [
+                str(row["name"]) for row in source.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'schema_migrations';"
+                )
+            ]
+            content = {table: [dict(row) for row in source.execute(f'SELECT * FROM "{table}";')] for table in tables}
+        finally:
+            source.close()
+        conn = get_connection(target_path)
+        try:
+            apply_migrations(conn)
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            before = conn.total_changes
+            with conn:
+                for table, rows in content.items():
+                    known = {str(row["name"]) for row in conn.execute(f'PRAGMA table_info("{table}");')}
+                    for row in rows:
+                        columns = [column for column in row if column in known]
+                        if columns:
+                            names = ", ".join(f'"{column}"' for column in columns)
+                            conn.execute(
+                                f'INSERT OR IGNORE INTO "{table}" ({names}) VALUES ({", ".join("?" * len(columns))});',
+                                [row[column] for column in columns],
+                            )
+            return conn.total_changes - before
+        finally:
+            conn.close()
+    finally:
+        for leftover in (scratch, *(scratch.with_name(scratch.name + suffix) for suffix in ("-wal", "-shm"))):
+            leftover.unlink(missing_ok=True)
+
+
 # --- Schema Migrations ---
 
 MIGRATION_1_SQL = """
@@ -1061,12 +1108,21 @@ class SQLiteColorBibleRepository:
     def delete_character(self, character_id: str) -> bool:
         char = self.get_character(character_id)
         if char is not None:
-            self.delete_assignments_for_entity(char.film_id, "character", character_id)
+            self._delete_entity_links(char.film_id, "character", character_id)
         with self._conn:
             cur = self._conn.execute(
                 "DELETE FROM characters WHERE character_id = ?;", (character_id,)
             )
         return cur.rowcount > 0
+
+    def _delete_entity_links(self, film_id: str, entity_type: str, entity_id: str) -> None:
+        """Remove what only made sense together with the entry: its shot ranges and colour references."""
+        self.delete_assignments_for_entity(film_id, entity_type, entity_id)
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM color_references WHERE film_id = ? AND entity_type = ? AND entity_id = ?;",
+                (film_id, entity_type, entity_id),
+            )
 
     # --- Appearance Variants ---
 
@@ -1174,7 +1230,7 @@ class SQLiteColorBibleRepository:
     def delete_object(self, object_id: str) -> bool:
         obj = self.get_object(object_id)
         if obj is not None:
-            self.delete_assignments_for_entity(obj.film_id, "object", object_id)
+            self._delete_entity_links(obj.film_id, "object", object_id)
         with self._conn:
             cur = self._conn.execute(
                 "DELETE FROM objects WHERE object_id = ?;", (object_id,)
@@ -1225,7 +1281,7 @@ class SQLiteColorBibleRepository:
     def delete_location(self, location_id: str) -> bool:
         loc = self.get_location(location_id)
         if loc is not None:
-            self.delete_assignments_for_entity(loc.film_id, "location", location_id)
+            self._delete_entity_links(loc.film_id, "location", location_id)
         with self._conn:
             cur = self._conn.execute(
                 "DELETE FROM locations WHERE location_id = ?;", (location_id,)

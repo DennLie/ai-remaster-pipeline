@@ -71,7 +71,9 @@ def _auto_detect_film_id_from_db(db_path: Path, source_text: str) -> tuple[str, 
                 if cand_path.name.casefold() == source_name or cand_path.stem.casefold() == source_stem:
                     return str(row_film_id).strip(), "auto_source"
 
-    if len(rows) == 1 and rows[0][0]:
+    # The only film in the database is a guess. Do not make it for a film that names another
+    # source: that film's colours would be painted into this one.
+    if len(rows) == 1 and rows[0][0] and not (clean_source and str(rows[0][1] or "").strip()):
         return str(rows[0][0]).strip(), "auto_single"
     return "", ""
 

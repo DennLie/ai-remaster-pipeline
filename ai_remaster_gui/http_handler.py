@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import subprocess
@@ -1368,7 +1369,9 @@ class Handler(BaseHTTPRequestHandler):
                     evaluate_component,
                 )
                 from .paths import ROOT, is_within, resolve, served_roots
+                from .rle_masks import ShotMaskArchive
                 from .sam2_tracker import run_shot_tracking_pipeline, verify_sam2_installation
+                from .shot_masks import add_to_archive, shot_clip, shot_spans
                 from .video_segmenters import DEFAULT_SEGMENTER_REGISTRY
 
                 settings = getattr(state.APP, "settings", {}) if state.APP else {}
@@ -1412,6 +1415,7 @@ class Handler(BaseHTTPRequestHandler):
 
                 allowed_roots = served_roots(served_source_paths())
                 resolved_frames = frames
+                span = None
                 if (resolved_frames is None or resolved_frames == "") and shot_index is not None:
                     manifest_str = str(data.get("manifest") or settings.get("colour", {}).get("manifest") or "").strip()
                     if manifest_str:
@@ -1422,6 +1426,9 @@ class Handler(BaseHTTPRequestHandler):
                             resolved_vid = resolve(src_vid_str)
                             if any(is_within(resolved_vid, r) for r in allowed_roots):
                                 resolved_frames = resolved_vid
+                                span = shot_spans(man_path, resolved_vid).get(int(shot_index))
+                                if span is None:
+                                    raise ValueError(f"Shot {int(shot_index) + 1} is not in the shot list or is switched off.")
 
                 if isinstance(frames, str) and frames.strip():
                     frame_path = resolve(frames.strip())
@@ -1469,27 +1476,46 @@ class Handler(BaseHTTPRequestHandler):
                     seed_arr = load_seed_mask_for_tracker(resolved_seed)
                     prompts = dict(prompts)
                     if 1 not in prompts and "1" not in prompts:
+                        seed_frame = data.get("seed_frame_idx")
+                        if seed_frame is None:
+                            # The still was taken at the shot's selected frame, not at its start.
+                            seed_frame = span.local_frame(None) if span else 0
                         prompts[1] = {
-                            "frame_idx": int(data.get("seed_frame_idx", 0)),
+                            "frame_idx": int(seed_frame),
                             "mask": seed_arr,
-                            "name": resolved_seed.stem,
-                            "entity_type": "object",
+                            "name": str(data.get("entity_name") or "").strip() or resolved_seed.stem,
+                            "entity_type": str(data.get("entity_type") or "object"),
+                            "entity_id": str(data.get("entity_id") or ""),
+                            "variant_id": str(data.get("variant_id") or ""),
                         }
 
                 alpha_thresh = float(data.get("alpha_threshold", 0.5))
-                produced_path = run_shot_tracking_pipeline(
-                    shot_id=shot_id,
-                    frames=resolved_frames,
-                    prompts=prompts,
-                    output_npz_path=out_path,
-                    checkpoint_path=resolved_ckpt,
-                    segmenter=spec.name,
-                    text_prompts=text_prompts,
-                    alpha_threshold=alpha_thresh,
-                    settings=settings,
-                    compliance_output_dir=ROOT / "output",
-                )
-                return {"output_npz_path": str(produced_path)}
+
+
+                def track(clip, target: Path) -> Path:
+                    return run_shot_tracking_pipeline(
+                        shot_id=shot_id,
+                        frames=clip,
+                        prompts=prompts,
+                        output_npz_path=target,
+                        checkpoint_path=resolved_ckpt,
+                        segmenter=spec.name,
+                        text_prompts=text_prompts,
+                        alpha_threshold=alpha_thresh,
+                        settings=settings,
+                        compliance_output_dir=ROOT / "output",
+                    )
+
+                if span is None:
+                    return {"output_npz_path": str(track(resolved_frames, out_path))}
+                tracked = out_path.with_name(f".{out_path.name}.tracked.masks.npz")
+                try:
+                    with shot_clip(span) as clip:
+                        track(clip, tracked)
+                    merged = add_to_archive(out_path, ShotMaskArchive.load_npz(tracked))
+                finally:
+                    tracked.unlink(missing_ok=True)
+                return {"output_npz_path": str(out_path), "objects": [item.name for item in merged.objects]}
 
             self._send_result("SAM2 track shot", sam2_track_shot_action)
         elif parsed.path == "/api/segment-keyframe":
@@ -1527,7 +1553,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Invalid output_mask_path or path traversal detected.")
                 else:
                     clean_stem = Path(resolved_img.stem).name
-                    out_mask = ROOT / "intermediate" / "keyframe_masks" / f"{clean_stem}_{spec.name}.png"
+                    # Each object asked for in a still gets its own file, or the second would replace the first.
+                    query = json.dumps([data.get(key) for key in ("text_prompt", "target_classes", "points", "boxes")], sort_keys=True)
+                    suffix = "" if query == "[null, null, null, null]" else f"_{hashlib.sha256(query.encode()).hexdigest()[:8]}"
+                    out_mask = ROOT / "intermediate" / "keyframe_masks" / f"{clean_stem}_{spec.name}{suffix}.png"
                     if not is_within(out_mask, ROOT):
                         raise ValueError("Invalid output mask path.")
 

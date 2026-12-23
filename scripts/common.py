@@ -92,7 +92,11 @@ def _comparable(value: Any) -> Any:
             if isinstance(item, str) and isinstance(fingerprint, dict) and fingerprint.get("sha256"):
                 continue
             if key == "row" and isinstance(item, dict):
-                item = {column: cell for column, cell in item.items() if column not in SHOT_LIST_UPSCALE_COLUMNS}
+                # Color QC writes its verdict into the shot list; a verdict does not change a picture.
+                item = {
+                    column: cell for column, cell in item.items()
+                    if column not in SHOT_LIST_UPSCALE_COLUMNS and not str(column).startswith("qc_")
+                }
             comparable[key] = _comparable(item)
         return comparable
     if isinstance(value, list):

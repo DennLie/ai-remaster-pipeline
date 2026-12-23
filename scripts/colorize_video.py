@@ -118,6 +118,24 @@ def read_manifest(path: Path) -> tuple[str | None, list[dict[str, str]]]:
     return source_video, rows
 
 
+def manifest_shot_numbers(manifest: Path, rows: list[dict[str, str]]) -> list[int]:
+    """Position of each row in the full shot list.
+
+    Disabled shots are not rendered but keep their number, so the masks, assignments and
+    "only these shots" of all later shots still point at the right picture.
+    """
+    if manifest.is_file():
+        with manifest.open("r", encoding="utf-8-sig", newline="") as handle:
+            listed = list(csv.DictReader(line for line in handle if not line.startswith("#")))
+        numbers = [
+            index for index, row in enumerate(listed)
+            if (row.get("enabled") or "true").strip().lower() not in {"false", "0", "no", "off"}
+        ]
+        if len(numbers) >= len(rows):
+            return numbers[: len(rows)]
+    return list(range(len(rows)))
+
+
 def parse_time(text: str) -> float:
     text = text.strip()
     if not text:
@@ -550,6 +568,7 @@ def segment_signature(
     *,
     mask_fingerprint: dict[str, Any] | None = None,
     color_bible_version: str | None = None,
+    color_bible_targets: list[list[Any]] | None = None,
 ) -> dict[str, Any]:
     if isinstance(references, Path):
         references = [{"path": references, "selected_frame": optional_int(row.get("selected_frame"))}]
@@ -583,6 +602,8 @@ def segment_signature(
         sig["mask_fingerprint"] = mask_fingerprint
     if color_bible_version is not None:
         sig["color_bible_version"] = color_bible_version
+    if color_bible_targets:
+        sig["color_bible_targets"] = color_bible_targets
     if row.get("color_bible_anchors"):
         sig["color_bible_anchors"] = row.get("color_bible_anchors")
     return sig
@@ -1133,6 +1154,22 @@ def run_cmnet2_colorization(
     return 0
 
 
+def shot_color_targets(service: Any, film_id: str, shot_number: int, mask_path: Path | None) -> Any:
+    """Approved Color Bible colours of a shot linked to its masks, or None without a Color Bible."""
+    if service is None or not film_id:
+        return None
+    from ai_remaster_gui.color_bible_targets import resolve_shot_targets
+    from ai_remaster_gui.rle_masks import ShotMaskArchive
+
+    objects: list[Any] = []
+    if mask_path is not None:
+        try:
+            objects = list(ShotMaskArchive.load_npz(mask_path).objects)
+        except Exception as exc:
+            print(f"Warning: could not read the mask archive {mask_path}: {exc}", flush=True)
+    return resolve_shot_targets(service, film_id, shot_number, objects)
+
+
 def find_shot_mask_archive(masks_dir: Path, row: dict[str, str], index: int, film_id: str = "") -> Path | None:
     # 1. Direct row specification
     for key in ("masks", "mask_archive", "shot_mask", "shot_masks"):
@@ -1338,39 +1375,6 @@ def run_osi_masked_lab_colorization(
     if output is None:
         output = resolve_path(args.output) if args.output else default_output(manifest, source_from_manifest, args.method)
 
-    if sig is None:
-        sig = signature(args, manifest, source_video, rows)
-
-    if not args.force and resumable_output(output, sig, width=target_width, height=target_height):
-        print(f"Reuse colorized video: {output}", flush=True)
-        return 0
-
-    if args.dry_run:
-        counts = [len(row_references(row)) for row in rows]
-        print(
-            f"Would colorize {len(rows)} shot segment(s) with OSI Masked LAB: {source_video} -> {output}; "
-            f"references per shot: {counts}.",
-            flush=True,
-        )
-        return 0
-
-    if ffmpeg is None:
-        ffmpeg = find_ffmpeg(args.ffmpeg)
-
-    processing_video = prepare_processing_video(
-        ffmpeg, source_video, target_width, target_height, source_width, source_height
-    )
-    info = video_info(processing_video)
-    width = int(info["width"])
-    height = int(info["height"])
-    fps = float(info["fps"])
-    total_frames = int(info["frames"])
-
-    # 3. Divide processing video into shots
-    plan, transitions = shot_plan(rows, total_frames, fps)
-    cache_dir = ROOT / ".cache" / "colorized_chunks" / "osi_masked_lab" / safe_stem(source_video.name)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-
     masks_dir = resolve_path(args.masks_dir) if getattr(args, "masks_dir", None) else ROOT / "intermediate" / "shot_masks"
 
     film_id = getattr(args, "film_id", None)
@@ -1408,6 +1412,59 @@ def run_osi_masked_lab_colorization(
                 print(f"Warning: could not initialize ColorBibleService: {exc}", flush=True)
                 service = None
 
+    cb_snapshot_hash: str | None = None
+    if service is not None and film_id:
+        try:
+            cb_snapshot_hash = service.get_snapshot_hash(film_id)
+        except Exception:
+            cb_snapshot_hash = None
+
+    shot_numbers = manifest_shot_numbers(manifest, rows)
+    mask_paths = [find_shot_mask_archive(masks_dir, row, number, film_id=film_id or "") for row, number in zip(rows, shot_numbers)]
+    shot_targets = [
+        shot_color_targets(service, film_id or "", number, mask_path) for number, mask_path in zip(shot_numbers, mask_paths)
+    ]
+
+    if sig is None:
+        sig = signature(args, manifest, source_video, rows)
+    # The finished film depends on masks and Color Bible colours too, or approving a new colour
+    # would keep returning the old picture. Films without either keep their signature.
+    if any(mask_paths):
+        sig = {**sig, "shot_masks": [
+            {"mask_fingerprint": file_fingerprint(path) if path else None, "targets": targets.signature() if targets else []}
+            for path, targets in zip(mask_paths, shot_targets)
+        ]}
+
+    if not args.force and resumable_output(output, sig, width=target_width, height=target_height):
+        print(f"Reuse colorized video: {output}", flush=True)
+        return 0
+
+    if args.dry_run:
+        counts = [len(row_references(row)) for row in rows]
+        print(
+            f"Would colorize {len(rows)} shot segment(s) with OSI Masked LAB: {source_video} -> {output}; "
+            f"references per shot: {counts}.",
+            flush=True,
+        )
+        return 0
+
+    if ffmpeg is None:
+        ffmpeg = find_ffmpeg(args.ffmpeg)
+
+    processing_video = prepare_processing_video(
+        ffmpeg, source_video, target_width, target_height, source_width, source_height
+    )
+    info = video_info(processing_video)
+    width = int(info["width"])
+    height = int(info["height"])
+    fps = float(info["fps"])
+    total_frames = int(info["frames"])
+
+    # 3. Divide processing video into shots
+    plan, transitions = shot_plan(rows, total_frames, fps)
+    cache_dir = ROOT / ".cache" / "colorized_chunks" / "osi_masked_lab" / safe_stem(source_video.name)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
     only_shots: set[int] = set()
     raw_only_shots = str(getattr(args, "only_shots", "") or "").strip()
     if raw_only_shots:
@@ -1416,13 +1473,6 @@ def run_osi_masked_lab_colorization(
             if tok.isdigit():
                 only_shots.add(int(tok))
 
-    cb_snapshot_hash: str | None = None
-    if service is not None and film_id:
-        try:
-            cb_snapshot_hash = service.get_snapshot_hash(film_id)
-        except Exception:
-            cb_snapshot_hash = None
-
     chunks: list[Path] = []
     for index, row in enumerate(rows):
         item = plan[index]
@@ -1430,7 +1480,8 @@ def run_osi_masked_lab_colorization(
         end_frame = item["end"]
         frame_count = max(1, end_frame - start_frame)
         references = row_references(row)
-        mask_path = find_shot_mask_archive(masks_dir, row, index, film_id=film_id or "")
+        number = shot_numbers[index]
+        mask_path, targets = mask_paths[index], shot_targets[index]
 
         chunk = cache_dir / f"segment_{index:04d}_{start_frame:06d}_{end_frame:06d}.mkv"
         chunk_sig = segment_signature(
@@ -1447,14 +1498,15 @@ def run_osi_masked_lab_colorization(
             fps,
             mask_fingerprint=file_fingerprint(mask_path) if mask_path is not None and mask_path.is_file() else None,
             color_bible_version=cb_snapshot_hash,
+            color_bible_targets=targets.signature() if targets else None,
         )
 
-        if only_shots and index not in only_shots and chunk.is_file():
+        if only_shots and number not in only_shots and chunk.is_file():
             print(f"Reuse untouched segment {index + 1}/{len(rows)}: {chunk}", flush=True)
             chunks.append(chunk)
             continue
 
-        force_this_shot = bool(args.force) or (bool(only_shots) and index in only_shots)
+        force_this_shot = bool(args.force) or (bool(only_shots) and number in only_shots)
         if not force_this_shot and segment_resumable(chunk, chunk_sig, width, height, frame_count):
             print(f"Reuse colorized segment {index + 1}/{len(rows)}: {chunk}", flush=True)
             chunks.append(chunk)
@@ -1497,6 +1549,13 @@ def run_osi_masked_lab_colorization(
             except Exception as exc:
                 print(f"Warning: could not load mask archive {mask_path}: {exc}", flush=True)
                 mask_archive = None
+        if mask_archive is not None and mask_archive.frame_count != frame_count:
+            print(
+                f"Warning: shot {number + 1} has {frame_count} frames, but its masks were made for "
+                f"{mask_archive.frame_count}. The shot was changed since; track its masks again. Colouring without them.",
+                flush=True,
+            )
+            mask_archive = None
 
         # Resolve color bible anchors if provided in row
         anchors = None
@@ -1506,88 +1565,11 @@ def run_osi_masked_lab_colorization(
             except Exception:
                 anchors = None
 
-        if anchors is None and film_id and color_bible_db_path.is_file():
-            if service is None:
-                try:
-                    from ai_remaster_gui.color_bible_service import ColorBibleService
-                    service = ColorBibleService(db_path=color_bible_db_path)
-                except Exception:
-                    try:
-                        from color_bible_service import ColorBibleService  # type: ignore[no-redef]
-                        service = ColorBibleService(db_path=color_bible_db_path)
-                    except Exception as exc:
-                        print(f"Warning: could not initialize ColorBibleService: {exc}", flush=True)
-                        service = None
-
-            if service is not None:
-                try:
-                    assignments = service.get_shot_palette_assignments(film_id, index)
-                    anchors_dict: dict[Any, Any] = {}
-                    for asgn_item in assignments:
-                        refs = asgn_item.get("color_references") or []
-                        target_chroma = None
-                        for ref in refs:
-                            lab_stats = ref.get("lab_stats")
-                            if not lab_stats and ref.get("lab_stats_json"):
-                                try:
-                                    lab_stats = json.loads(ref["lab_stats_json"])
-                                except Exception:
-                                    lab_stats = None
-                            if isinstance(lab_stats, dict):
-                                med_a, med_b = None, None
-                                if "a" in lab_stats and "b" in lab_stats:
-                                    a_val, b_val = lab_stats["a"], lab_stats["b"]
-                                    if isinstance(a_val, (list, tuple)) and isinstance(b_val, (list, tuple)):
-                                        if len(a_val) > 0 and len(b_val) > 0:
-                                            med_a = float(a_val[len(a_val) // 2])
-                                            med_b = float(b_val[len(b_val) // 2])
-                                    else:
-                                        try:
-                                            med_a = float(a_val)
-                                            med_b = float(b_val)
-                                        except (ValueError, TypeError):
-                                            pass
-                                elif "median_a" in lab_stats and "median_b" in lab_stats:
-                                    try:
-                                        med_a = float(lab_stats["median_a"])
-                                        med_b = float(lab_stats["median_b"])
-                                    except (ValueError, TypeError):
-                                        pass
-                                elif "p50_a" in lab_stats and "p50_b" in lab_stats:
-                                    try:
-                                        med_a = float(lab_stats["p50_a"])
-                                        med_b = float(lab_stats["p50_b"])
-                                    except (ValueError, TypeError):
-                                        pass
-
-                                if med_a is not None and med_b is not None:
-                                    target_chroma = (med_a, med_b)
-                                    break
-                        if target_chroma is not None:
-                            entity_id = asgn_item.get("entity_id")
-                            variant_id = asgn_item.get("variant_id")
-                            name = (asgn_item.get("entity") or {}).get("name")
-                            obj_id = asgn_item.get("obj_id") or (asgn_item.get("assignment") or {}).get("obj_id") or (asgn_item.get("entity") or {}).get("obj_id")
-                            if entity_id:
-                                anchors_dict[entity_id] = target_chroma
-                            if variant_id:
-                                anchors_dict[variant_id] = target_chroma
-                            if name:
-                                anchors_dict[name] = target_chroma
-                            if obj_id is not None:
-                                anchors_dict[obj_id] = target_chroma
-                                anchors_dict[str(obj_id)] = target_chroma
-                            if mask_archive is not None:
-                                for m_obj in mask_archive.objects:
-                                    if (entity_id and m_obj.entity_id == entity_id) or \
-                                       (variant_id and m_obj.variant_id == variant_id) or \
-                                       (name and m_obj.name == name):
-                                        anchors_dict[m_obj.obj_id] = target_chroma
-                                        anchors_dict[str(m_obj.obj_id)] = target_chroma
-                    if anchors_dict:
-                        anchors = anchors_dict
-                except Exception as exc:
-                    print(f"Warning: could not query ColorBible assignments for shot {index}: {exc}", flush=True)
+        if anchors is None and mask_archive is not None and targets is not None:
+            anchors = targets.anchors() or None
+        if targets is not None:
+            for message in targets.warnings():
+                print(f"Color Bible, shot {number + 1}: {message}", flush=True)
 
         print(
             f"Colorize segment {index + 1}/{len(rows)} with osi_masked_lab: frames {start_frame}-{end_frame} "

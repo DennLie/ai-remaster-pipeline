@@ -658,6 +658,7 @@ def evaluate_shot_qc(
     ref_lab_stats_map: dict[str | int, dict[str, Any]] | None = None,
     stride: int = 1,
     thresholds: dict[str, float] | None = None,
+    mask_frames: Sequence[int] | None = None,
 ) -> QCResult:
     """Perform comprehensive shot-level Color QC evaluation.
 
@@ -679,6 +680,9 @@ def evaluate_shot_qc(
         Temporal sampling stride (default 1).
     thresholds : dict[str, float], optional
         Threshold overrides for metric boundaries.
+    mask_frames : Sequence[int], optional
+        Mask archive frame for each entry of ``frames``, when they do not start together
+        or ``frames`` was already thinned out. Default: the same numbering.
 
     Returns
     -------
@@ -744,9 +748,10 @@ def evaluate_shot_qc(
         for obj in archive.objects:
             accumulated_pixels: list[np.ndarray] = []
             for sample_i, orig_t in enumerate(sampled_indices):
-                if orig_t >= archive.frame_count:
+                mask_t = mask_frames[orig_t] if mask_frames is not None else orig_t
+                if not 0 <= mask_t < archive.frame_count:
                     continue
-                mask_2d = archive.get_mask_at_size(orig_t, obj.obj_id, *sampled_lab[sample_i].shape[:2])
+                mask_2d = archive.get_mask_at_size(mask_t, obj.obj_id, *sampled_lab[sample_i].shape[:2])
                 if mask_2d is None or np.count_nonzero(mask_2d) == 0:
                     continue
 

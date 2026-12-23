@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import zipfile
 import zlib
 from datetime import datetime, timezone
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from .config import IMAGE_EXTS, ROOT, VIDEO_EXTS
 from . import state
+from .color_bible_db import merge_database
 from .dust_mask_edits import (
     compute_file_sha256,
     normalize_source_ref,
@@ -89,7 +91,24 @@ def write_project_file(path: Path, settings: dict[str, dict[str, str]]) -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(PROJECT_JSON_NAME, json.dumps(payload, indent=2) + "\n")
         for asset in project_asset_paths(settings):
-            archive.write(asset, asset.relative_to(ROOT).as_posix())
+            name = asset.relative_to(ROOT).as_posix()
+            if is_color_bible_name(name):
+                archive.writestr(name, color_bible_snapshot(asset))
+            else:
+                archive.write(asset, name)
+
+def is_color_bible_name(name: str) -> bool:
+    return Path(name).suffix.lower() in {".db", ".sqlite", ".sqlite3"}
+
+def color_bible_snapshot(path: Path) -> bytes:
+    """The database as one file, including changes SQLite still keeps in its -wal file."""
+    conn = sqlite3.connect(str(path))
+    try:
+        return conn.serialize()
+    except sqlite3.Error:
+        return path.read_bytes()
+    finally:
+        conn.close()
 
 def read_project_file(path: Path) -> dict[str, dict[str, str]]:
     if zipfile.is_zipfile(path):
@@ -487,10 +506,15 @@ def extract_project_assets(archive: zipfile.ZipFile) -> None:
         try:
             if asset_already_on_disk(info, target):
                 continue
+            if is_color_bible_name(name) and target.is_file():
+                added = merge_database(archive.read(info), target)
+                if added:
+                    print(f"Color Bible: added {added} entries from the project file, kept all existing ones.", flush=True)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(info) as source, target.open("wb") as dest:
                 dest.write(source.read())
-        except OSError as exc:
+        except (OSError, sqlite3.Error) as exc:
             print(f"Warning: could not restore project asset {name}: {exc}", flush=True)
 
 def project_default_path(settings: dict[str, dict[str, str]]) -> Path:

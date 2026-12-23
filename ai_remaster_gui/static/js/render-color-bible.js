@@ -1062,6 +1062,27 @@ function getSelectedEntityLabel(data) {
   return 'Selected Entity';
 }
 
+// Who a new mask belongs to, in the form the tracking request takes. The colouriser finds an
+// object's target colour through these IDs, so without them its mask would have no effect.
+function cbSelectedMaskEntity() {
+  const data = cbState.data || {};
+  if (!cbState.selectedEntityId) return null;
+  const lists = {
+    character: [data.characters, 'character_id', 'name'],
+    object: [data.objects, 'object_id', 'name'],
+    location: [data.locations, 'location_id', 'set_name'],
+  };
+  const [items, key, label] = lists[cbState.activeTab] || [];
+  const entity = (items || []).find(item => item[key] === cbState.selectedEntityId);
+  if (!entity) return null;
+  return {
+    entity_type: cbState.activeTab,
+    entity_id: cbState.selectedEntityId,
+    variant_id: (cbState.activeTab === 'character' && cbState.selectedVariantId) || '',
+    entity_name: entity[label] || '',
+  };
+}
+
 function getEntityNameFromAssignment(data, asgn) {
   if (asgn.entity_type === 'character') {
     const char = (data.characters || []).find(c => c.character_id === asgn.entity_id);
