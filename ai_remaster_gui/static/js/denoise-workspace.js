@@ -274,7 +274,7 @@ function denoiseWorkspaceRefresh() {
   }
   if (expected) {
     const html = shotOutputList(state.expected_outputs?.[stageKey] || [],null);
-    if (expected.innerHTML !== html) expected.innerHTML = html;
+    if (expected.drawn !== html) { expected.innerHTML = html; expected.drawn = html; }
   }
   document.querySelectorAll('.denoise-settings-sidebar .actions > button').forEach(button => {
     if (button.getAttribute('onclick') === `runStage('${stageKey}')`) button.disabled = Boolean(state.running || state.processing_input?.problem);

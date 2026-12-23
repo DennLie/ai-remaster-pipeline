@@ -120,6 +120,8 @@ ComfyUI runs in that separate console window, where its startup, progress, and a
 
 Set `AI_REMASTER_NO_COMFY_AUTOSTART=1` if you want to manage ComfyUI yourself.
 
+The page is shown in German or English, following the language of the browser. **System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
+
 ### RunPod cloud compute
 
 Every processing page has a **Compute** selector. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.

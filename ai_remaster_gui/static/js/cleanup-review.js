@@ -305,7 +305,7 @@ function setupCleanupReview(sliderId, player, before, after, slider) {
     const rejected = results.find(x => x.status === 'rejected');
     if (rejected) {
       before.pause(); after.pause();
-      mode.textContent = 'Wiedergabe fehlgeschlagen: ' + String(rejected.reason?.message || rejected.reason);
+      mode.textContent = 'Playback failed: ' + String(rejected.reason?.message || rejected.reason);
     }
     updateButtons();
   }

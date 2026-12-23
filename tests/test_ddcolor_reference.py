@@ -161,7 +161,7 @@ class DDColorReferenceTests(unittest.TestCase):
         """Verify 'The original pixels win': luminance L in Lab space is preserved within integer conversion tolerance."""
         # 1. Midtone grayscale image test (where sRGB gamut clipping does not occur)
         h, w = 48, 48
-        gray_midtones = np.random.randint(60, 200, size=(h, w), dtype=np.uint8)
+        gray_midtones = np.random.default_rng(7).integers(60, 200, size=(h, w), dtype=np.uint8)
         out_mid_rgb = colorize_frame(gray_midtones, model_path="fake.pth", dry_run=True, seed=42)
         self.assertEqual(out_mid_rgb.shape, (h, w, 3))
         self.assertEqual(out_mid_rgb.dtype, np.uint8)
@@ -214,7 +214,7 @@ class DDColorReferenceTests(unittest.TestCase):
 
     def test_dry_run_determinism_and_seed_variation(self):
         h, w = 32, 32
-        gray_midtones = np.random.randint(60, 200, size=(h, w), dtype=np.uint8)
+        gray_midtones = np.random.default_rng(7).integers(60, 200, size=(h, w), dtype=np.uint8)
 
         # Same seed produces bit-identical RGB output
         out1 = colorize_frame(gray_midtones, model_path="fake.pth", dry_run=True, seed=999)

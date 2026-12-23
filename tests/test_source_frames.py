@@ -144,6 +144,7 @@ class ChosenOnceTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.app = app.PipelineApp()
+        self.app.settings = default_settings()  # not what other tests have saved
         self.app.settings["global"]["source"] = str(self.film)
 
     def test_a_new_film_is_repaired_from_the_start(self) -> None:

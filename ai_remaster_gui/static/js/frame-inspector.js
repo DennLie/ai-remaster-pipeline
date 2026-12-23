@@ -29,7 +29,7 @@ function frameInspectorHtml(stage) {
       <div class="fi-exact-heading"><strong>Still comparison</strong><span>All three views show the same frame. The videos can still be played.</span></div>
       <div class="fi-diff-controls">
         <label>Pixeldifferenz <select data-fi-diff-mode onchange="cleanupSetDifferenceMode(this.value)">
-          <option value="direction" ${cleanupDifferenceMode === 'direction' ? 'selected' : ''}>Falschfarben: heller / dunkler</option>
+          <option value="direction" ${cleanupDifferenceMode === 'direction' ? 'selected' : ''}>False color: brighter / darker</option>
           <option value="rgb" ${cleanupDifferenceMode === 'rgb' ? 'selected' : ''}>RGB: change of each colour channel</option>
         </select></label>
         <label>Kontrast <select data-fi-diff-contrast onchange="cleanupSetDifferenceContrast(this.value)">
@@ -130,12 +130,12 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
     if (busy) { pendingFrame = requested; return; }
     const requestId = ++epoch;
     busy = true;
-    status.textContent = `Lade Frame ${requested+1} ...`;
+    status.textContent = `Loading frame ${requested+1} ...`;
     try {
       const response = await fetch('/api/frame-inspector?stage=' + encodeURIComponent(stage) + '&frame=' + requested);
       if (!response.ok) throw new Error('Serverfehler ' + response.status);
       const data = await response.json();
-      if (!data.ok) throw new Error(data.error || 'Frame-Zugriff fehlgeschlagen.');
+      if (!data.ok) throw new Error(data.error || 'The frame could not be read.');
       if (requestId !== epoch) return;
       if (data.frames < 1 || !data.fps) throw new Error('Invalid frame information.');
       const urls = [data.before, data.after].map(p => '/media?path=' + encodeURIComponent(p));
@@ -146,7 +146,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
         afterImage = document.createElement('img');
         beforeImage.className = 'fi-photo fi-photo-before';
         afterImage.className = 'fi-photo fi-photo-after';
-        beforeImage.alt = 'Originalframe'; afterImage.alt = 'Bearbeiteter Frame';
+        beforeImage.alt = 'Originalframe'; afterImage.alt = 'Processed frame';
         if (stage === 'cleanup') {
           for (const image of [beforeImage,afterImage]) {
             image.tabIndex = 0;
@@ -347,7 +347,7 @@ function setupCleanupSourceInspector() {
   function select(frame) {
     const requested = Math.max(0, Math.min(count ? count - 1 : 0, Math.round(Number(frame) || 0)));
     const current = ++serial;
-    status.textContent = `Lade Originalframe ${requested+1} ...`;
+    status.textContent = `Loading the original frame ${requested+1} ...`;
     void (async () => {
       try {
         const response = await fetch('/api/frame-inspector?stage=cleanup_source&frame=' + requested);

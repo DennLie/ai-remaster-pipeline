@@ -571,7 +571,7 @@ function denoiseMatrixUpdateUi() {
       `${reports.filter(row=>row.status==='fallback').length}/${reports.length} scenes: unstabilized safety fallback`);
     const html=!variant ? '<p>Render this variant to inspect its scene report.</p>' : !reports ? '<p>Scene report unavailable for this cached result. No tracking success is inferred; explicitly rerender to record it.</p>' :
       `<p>${reports.filter(row=>row.status==='fallback').length}/${reports.length} scenes used the unstabilized safety fallback. Applied stabilization is not proof of improved restoration.</p><ol>${reports.map(row=>`<li>Frames ${row.start+1}–${row.end}: ${row.status==='fallback' ? 'Unstabilized safety fallback' : 'Stabilization applied'}${row.reason ? ' · '+esc(row.reason) : ''}${!row.tracking_report_available ? ' · Tracking report unavailable' : ''}</li>`).join('')}</ol>`;
-    if(scenes.innerHTML!==html) scenes.innerHTML=html;
+    if(scenes.drawn!==html) { scenes.innerHTML=html; scenes.drawn=html; }
   }
 }
 
