@@ -38,16 +38,16 @@ reporting enabled. Existing outputs are not audited.
 | DDColor (reference generation) | Allowed (OSI) | Apache-2.0 upstream code and checkpoints, OSI-compliant |
 | DeVignette only | Not blocked | No generative model; toolchain still needs review |
 | ProPainter / AI DeScratch | Blocked | NTU S-Lab License 1.0, non-commercial |
-| LTX Dearchive | Blocked | Commercial constraints and LoRA clearance |
-| LTX outpainting (2.3/2.5) | Blocked | Full model/LoRA bundle not unrestricted |
+| LTX Dearchive | Blocked until confirmed | Revenue limit and LoRA clearance, see below |
+| LTX outpainting (2.3/2.5) | Blocked until confirmed | Revenue limit and LoRA clearance, see below |
 | MiniMax H3 | Blocked | Territorial and model-use restrictions |
 | Wan VACE 2.1 | Pending audit, blocked | Base weights may be Apache-2.0; exact GGUF, LoRA and nodes require verification |
 | Qwen-Image-2.1 | Blocked | Research-only |
-| Qwen-Image-Edit-2511 | Pending audit, blocked | Check exact quantized weights, Lightning LoRA, VAE and node chain |
+| Qwen-Image-Edit-2511 | Blocked until confirmed (`qwen_2511_audited`) | Check exact quantized weights, Lightning LoRA, VAE and node chain |
 | OpenAI image/colour | Blocked | API governed by separate service terms |
 | ColorMNet / CMNET2 / both | Blocked | ColorMNet CC BY-NC-SA; `both` invokes ColorMNet |
 | Deep Exemplar | Pending audit, blocked | MIT code does not automatically license every checkpoint/dependency |
-| LTX Colorizer | Blocked | Full bundle not unrestricted |
+| LTX Colorizer | Blocked until confirmed | Revenue limit and LoRA clearance, see below |
 | OSI Masked LAB (video colorization) | Allowed (OSI) | Apache-2.0 / OpenCV DIS Optical Flow + native He et al. Guided Filter + SAM 2.1 Apache-2.0 masks, 100% OSI commercial-cleared |
 | Shot mask segmenters (`sam21`, `samurai`, `edgetam`, `cutie`, `grounded_sam2`, `rf_detr_seg`) | Allowed (OSI) | Apache-2.0 / MIT video segmentation and matting backends writing compressed `.masks.npz` |
 | VideoMaMa (`videomama`) | Blocked | Code is CC BY-NC 4.0; checkpoints under the Stability AI Community License |
@@ -57,8 +57,12 @@ reporting enabled. Existing outputs are not audited.
 | Keyframe still segmenters (`sam3_image`, `sam31_image`) | Blocked | Meta SAM License — non-commercial / benchmark-only unless guard override is explicitly active |
 | Stable Audio Open / MMAudio | Pending audit, blocked | Weight and dependency terms need review |
 | FlashVSR / SeedVR2 upscale | Allowed (OSI) | Apache-2.0 weights; only the model files listed in the registry. The guard checks the selected model name, not the file content on disk |
-| LTX upscale | Blocked | Revenue limit and LoRA clearance |
+| LTX upscale | Blocked until confirmed | Revenue limit and LoRA clearance, see below |
 | Stabilization / shot detection / recomposition | Not blocked | No AI checkpoint selected; other obligations remain |
+
+The LTX backends open when Settings confirm company revenue below USD 10 million
+(`company_revenue_under_10m_usd`), the IC-LoRA audit (`ic_lora_audited`) and the Gemma encoder audit
+(`gemma_encoder_audited`). These are the user's own statements; the guard does not verify them.
 
 DDColor is cleared under Apache-2.0 as an OSI-compliant reference still colorizer.
 OSI Masked LAB is cleared under Apache-2.0 as an OSI-compliant video colorizer.

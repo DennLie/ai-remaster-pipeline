@@ -42,14 +42,15 @@ See [DART setup and restrictions](docs/user-guide.md#dust--scratches-experimenta
 | Stabilization | Removes gate weave, one shot at a time | FFmpeg vid.stab | No auto-zoom, so framing never pulses. |
 | Outpainting | Extends 4:3 to 16:9, 21:9, 9:16 and so on | LTX 2.3 + Oumoumad LoRA (default), LTX 2.5, Wan VACE, MiniMax H3 | Slowest stage. Paint guide frames to steer it. Keep 20 s chunks. |
 | Shot Detection | Splits the film into shots | OpenCV cut and dissolve detector | Merge, split and nudge cuts. Mark fades. |
-| Reference Generation | Colours one or more stills per shot | Qwen Image Edit 2511, Qwen-Image-2.1, OpenAI | Add extra references to long shots. Each reference has its own prompt and seed. |
-| Colorization | Colours the video from the references | LTX Colorizer, CMNET2, ColorMNet, Deep Exemplar, OpenAI | LTX Colorizer can change shade as well as hue. Strength is set per shot and per reference. |
+| Reference Generation | Colours one or more stills per shot | DDColor, Qwen Image Edit 2511, Qwen-Image-2.1, OpenAI | Add extra references to long shots. Each reference has its own prompt and seed. |
+| Colorization | Colours the video from the references | OSI Masked LAB (default), LTX Colorizer, CMNET2, ColorMNet, Deep Exemplar, OpenAI | LTX Colorizer can change shade as well as hue. Strength is set per shot and per reference. |
 | Recomposition | Layers original, outpainted and colour together | FFmpeg / NumPy | Keeps the source centre intact and takes colour from the colour layer. |
 | Create Audio Track | Adds music and sound effects | Stable Audio Open, MMAudio | Optional. Audio is copy-muxed. |
 | Upscaling | Upscales to delivery resolution | FlashVSR, SeedVR2, LTX 2.5 Pixel Spatial, LTX 2.5 CQ Enhancer | Preview faces first. Per-shot AI strength blends with Lanczos. |
 
 - **Compute:** any stage can run on a **RunPod** cloud worker instead of the local GPU (API key in Settings).
-- **Licences:** ProPainter and Qwen-Image-2.1 are non-commercial. MiniMax H3 is region-restricted.
+- **Color Bible:** fixes the colours of characters, props and locations so they match across shots.
+- **Licences:** the **Commercial model guard** is on by default and blocks every model that is not cleared for commercial use. See [the commercial route](docs/user-guide.md#commercial-route).
 
 ## Why it works this way
 

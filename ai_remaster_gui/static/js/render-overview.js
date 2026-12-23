@@ -52,10 +52,10 @@ function drawGlobal() {
       <div class="inline-warning">
         <label for="globalCommercialModelGuard">
           <input id="globalCommercialModelGuard" type="checkbox" ${commercialGuard ? 'checked' : ''}>
-          <strong>Commercial model guard (strict, opt-in)</strong>
+          <strong>Commercial model guard (on by default)</strong>
         </label>
         Blocks non-commercial and unaudited AI model bundles before they run. This does not certify the footage, other software or output files.
-        See <a href="https://github.com/DennLie/ai-remaster-pipeline/blob/feature/commercial-safe-foundation/docs/commercial-model-guard.md" target="_blank" rel="noopener">licensing notes</a>.
+        See <a href="https://github.com/DennLie/ai-remaster-pipeline/blob/main/docs/commercial-model-guard.md" target="_blank" rel="noopener">licensing notes</a>.
       </div>
       ${noProcessing ? '<div class="inline-warning"><strong>No processing stages selected.</strong> Choose at least one workflow step, otherwise Run Whole Remaster has nothing to do.</div>' : ''}
       </div>

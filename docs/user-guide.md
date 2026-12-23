@@ -156,6 +156,23 @@ Every stage writes predictable intermediate files under `intermediate/`, manifes
 
 **Pipeline order:** Overview arrows and tab handles can now move all fourteen phases, including Outpainting, Shots, References, Colorization, Recomposition, Audio and Upscaling. The first complete reorder starts from your existing ordering and saves it per project. Shots/References/Recomposition have individual tab handles even though Overview groups some workflow choices. Missing predecessors or unmatched video/artifact bindings block processing rather than substituting old results or silently sorting phases back. Existing files are retained on reorder; explicit later rendering follows the backend's normal regeneration policy. See [pipeline order](video-pipeline-order.md) for valid examples, migration and validation limits.
 
+### Commercial route
+
+The **Commercial model guard** on Overview is on by default. It refuses to start a stage whose model is not cleared. These choices pass it:
+
+| Stage | Choose | Notes |
+|---|---|---|
+| Clean Up | DeVignette | AI DeScratch is non-commercial. Dearchive is an LTX model, see below. |
+| Stabilization, Shot Detection, Recomposition | any setting | No AI model involved. |
+| Outpainting | LTX, after the confirmations below | Blocked until then. Wan VACE and MiniMax H3 stay blocked. |
+| Reference Generation | **Method: DDColor** | The preset method, Qwen 2511, is blocked until you tick **Qwen Image Edit 2511 audited** in Settings. |
+| Colorization | **Method: OSI Masked LAB** (preset) | Segmenter **SAM 2.1** (preset) is cleared. |
+| Upscaling | FlashVSR or SeedVR2 | Only the model files listed in the audit. |
+
+**LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings: **Company revenue < $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. The LTX licence also requires output to be labelled as machine generated.
+
+The guard checks which model is selected, not the content of the file on disk, and it is no legal clearance of your film. Details: [Commercial model guard](commercial-model-guard.md) and [model licence audit](model-license-audit.md).
+
 ## Tabs
 
 ### Overview
@@ -339,7 +356,20 @@ Pick the primary reference frame inside each shot, regenerate individual Qwen/Op
 
 ![Reference Generation tab](../assets/screenshots/walkthrough/arp-walkthrough-reference-generation.jpg)
 
+### Color Bible
+
+DDColor colours each still on its own, so the same jacket can come out grey in one shot and brown in the next. The Color Bible stores one colour per character, prop or location and pulls the object towards it in every assigned shot.
+
+1. On **Color Bible**, create the character, object or location.
+2. Register an approved colour still for it, with a mask that covers only that object. The mask must show the same picture as the still; another resolution is fine. A missing, empty or differently shaped mask is refused.
+3. Assign the shot ranges in which it appears.
+4. On **Colorization**, use **OSI Masked LAB** and create the shot masks. Without a mask for the object in a shot, its colour is not corrected there.
+
+**Anchor chroma strength** sets how far the colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely. In a one-minute test with hand-made masks, the colour difference of a jacket between two shots fell from 9.7 to 2.6 at 0.75 and to 0.5 at 1. Masks from SAM 2.1 have not been measured yet.
+
 ### Colorization
+
+**OSI Masked LAB** is the preset and the only method the commercial guard allows without further confirmations. It carries the colours of the reference stills through the shot along the motion and leaves the brightness of the source unchanged. Colour gets less reliable the further a frame is from its reference, so add references where a pan or movement brings in new content.
 
 Review each shot's colour references alongside the corresponding colourized video segment. **LTX Colorizer** (LTX 2.3 Colorization IC-LoRA, Q4_K_M GGUF, fits 24 GB) uses every reference of a shot as a guide frame, plus optical-flow-warped colour-only guides every 32 frames so colour does not fade between references. Unlike the Lab-based models it can change a shade as well as a hue, so a near-white object can become dark red. Each shot can be rendered as one chunk (**LTX max chunk length**, default 15 s), and LoRA strength can be set per shot and guide strength per reference; only shots whose settings changed are rendered again. **CMNET2** preloads every reference frame for a shot into permanent memory and is the local multi-reference option. **OpenAI Cloud** also receives every reference. ColorMNet and Deep Exemplar deliberately use Reference 1 only.
 

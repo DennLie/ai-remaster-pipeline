@@ -168,14 +168,15 @@ the table keep the state described in [commercial-model-guard.md](commercial-mod
    notices and permitted uses. Default guard state stays *blocked* before
    an explicit, tested allowlist change.
 
-## Next engineering work (not part of this PR)
+## Next engineering work
 
-Prioritise (A) a reproducible **Qwen 2511** pinned bundle audit,
-(B) a **Wan 2.1 VACE without the optional unverified distillation LoRA**
-path if image quality and performance permit, and (C) **DDColor** image
-reference generation. Keep ProPainter, ColorMNet, Qwen-Image-2.1 and LTX
-restricted in strict mode. Evaluate a separately implemented
-temporal defect detector until DART's adapted RTN provenance is resolved.
+Done: the file evidence for **Qwen 2511** and **DDColor** reference generation, and the
+clearance of **FlashVSR** and **SeedVR2**. Open: a **Wan 2.1 VACE** path without the optional
+distillation LoRA whose repository declares no licence, if quality and speed permit.
+Keep ProPainter, ColorMNet and Qwen-Image-2.1 restricted in strict mode; LTX needs the
+confirmations described in the [commercial model guard](commercial-model-guard.md).
+Evaluate a separately implemented temporal defect detector until DART's adapted RTN
+provenance is resolved.
 
 **Not assessed in this pass:** exact FFmpeg binaries, local installed ComfyUI
 nodes, runtime weights for MMAudio and Deep Exemplar, or downstream film
