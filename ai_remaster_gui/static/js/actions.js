@@ -2140,13 +2140,13 @@ async function runAll() {
     const existing = await api('/api/existing-shot-list');
     if (existing.path) {
       const choice = await choiceDialog({
-        title: 'Skip Shot Detection?',
+        title: 'Keep the shot list?',
         message: 'This project already has a shot list.\n\n'
-          + 'Yes: keep the current shot list and reference images untouched, and go straight on to Colorization with the new outpainted clip.\n\n'
-          + 'No: re-detect shots if the outpainted clip changed, and redo Reference Generation for any shots that change.',
+          + 'Keep: the shots and their colour stills stay as they are, and the run goes on with Colorization.\n\n'
+          + 'Search again: for a film whose length or cuts have changed. Shots that change get new stills.',
         choices: [
-          { label: 'Yes', value: 'yes' },
-          { label: 'No', value: 'no', className: 'primary', default: true },
+          { label: 'Keep', value: 'yes' },
+          { label: 'Search again', value: 'no', className: 'primary', default: true },
           { label: 'Cancel', value: null },
         ],
       });
