@@ -123,7 +123,7 @@ class ShotListTests(unittest.TestCase):
             for video in (exchanged, film):
                 rows = self.detect(video)
                 self.assertEqual([row["prompt"] for row in rows], ["a red coat"] * 2)
-                self.assertIn(video.as_posix(), manifest.read_text(encoding="utf-8").splitlines()[0])
+                self.assertEqual(Path(manifest.read_text(encoding="utf-8").splitlines()[0].partition("=")[2]), video.resolve())
         self.assertFalse(shots.same_film(film, self.dir / "elsewhere" / "film.avi"))
 
     def test_further_stills_of_a_shot_are_refreshed_and_not_swept_away(self) -> None:
