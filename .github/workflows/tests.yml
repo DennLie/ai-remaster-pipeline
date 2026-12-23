@@ -46,6 +46,11 @@ jobs:
       - name: Compile Python modules
         run: python -m compileall -q ai_remaster_gui scripts wrappers tests
       - name: Run Python tests
+        env:
+          # The Windows runner's default is an 8.3 short path (RUNNER~1), which never equals
+          # the resolved paths the tests compare against.
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: python -m pytest tests -q --timeout=300 -p no:cacheprovider -rs
 
   browser:
