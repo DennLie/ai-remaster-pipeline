@@ -72,6 +72,18 @@ class SourceFramesTests(unittest.TestCase):
         found = {name: source_frames.look(make(self.folder, name), FFMPEG, FFPROBE) for name in CLIPS}
         self.assertEqual(found, wanted)
 
+    def test_a_fine_pattern_is_not_taken_for_halves(self) -> None:
+        # Whole pictures that look combed: only a real order of halves can be put together, and 24 a second is never television.
+        for rate, combed, joined, wanted in (
+            ("24/1", (0, 80, 141, 0, 221), (0, 80, 141, 0, 221), "as_is"), ("25/1", (0, 80, 141, 0, 221), (0, 80, 141, 0, 221), "as_is"),
+            ("25/1", (0, 80, 141, 0, 221), (0, 5, 216, 0, 221), "pair@bff@25"), ("25/1", (200, 0, 21, 0, 221), (190, 10, 21, 0, 221), "whole@tff@25"),
+        ):
+            with (
+                self.subTest(rate=rate, combed=combed), mock.patch.object(source_frames, "_basics", return_value=(240, [Fraction(rate)], 9.0)),
+                mock.patch.object(source_frames, "_halves", side_effect=[combed, joined]), mock.patch.object(source_frames, "_times", return_value=[]),
+            ):
+                self.assertEqual(source_frames._look(self.folder / "film.mkv", "", ""), wanted)
+
     def test_an_unreadable_file_is_left_alone(self) -> None:
         broken = self.folder / "broken.mkv"
         broken.write_bytes(b"no film")

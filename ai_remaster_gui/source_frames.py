@@ -76,8 +76,10 @@ def _look(source: Path, ffmpeg: str, ffprobe: str) -> str:
                 return [sum(column) for column in zip(*samples)]
 
             top, bottom, whole, repeated, pictures = count() if height <= LINES else (0,) * 5
-            # Real halves have one order throughout. Fine patterns that only look like combs show both.
-            halves = top + bottom >= 10 and top + bottom > 0.1 * (top + bottom + whole) and max(top, bottom) > 0.9 * (top + bottom)
+            # Real halves have one order throughout. Fine patterns that only look like combs often show both.
+            # Television runs at 25 or 30 pictures a second: at 24, combs are always a pattern.
+            combed = top + bottom if rate > 24.5 else 0
+            halves = combed >= 10 and combed > 0.1 * (combed + whole) and max(top, bottom) > 0.9 * combed
             first = "tff" if top >= bottom else "bff"
             left = count(f"setfield={first},fieldmatch=order={first},") if halves else [0] * 5
             times = list(pool.map(lambda start: _times(source, ffprobe, start, seconds + 2), starts))
@@ -86,7 +88,12 @@ def _look(source: Path, ffmpeg: str, ffprobe: str) -> str:
     if halves:
         if repeated > 0.2 * pictures and abs(float(rate) - 29.97) < 0.1:
             return f"film@{first}@24000/1001"
-        return f"{'pair' if left[0] + left[1] < 0.5 * left[4] else 'whole'}@{first}@{_known(rate)}"
+        still = left[0] + left[1]
+        if still < 0.5 * min(combed, left[4]):
+            return f"pair@{first}@{_known(rate)}"
+        if combed > 0.5 * (combed + whole):
+            return f"whole@{first}@{_known(rate)}"
+        # Other halves change nothing and most pictures are whole: the combs are a pattern in the picture.
     steps = [step for sample in times for step in sample]
     return f"even@{pace}" if (pace := _uneven_pace(steps, rates)) else AS_IS
 
