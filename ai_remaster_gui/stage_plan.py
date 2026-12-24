@@ -149,7 +149,7 @@ def enabled(settings, key):
         return yes('colorize')
     if key == 'recomp':
         return yes('expand_outpaint') or yes('colorize')
-    if key == 'scenes':  # is in the order only while some scene differs from the film
+    if key in ('scenes', 'film'):  # in the order only while some scene differs from the film, or a film file is wanted
         return True
     return yes({'outpaint': 'expand_outpaint', 'audio': 'add_soundtrack'}.get(key, key))
 

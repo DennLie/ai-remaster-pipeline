@@ -37,7 +37,7 @@ PATH_FLAGS = {
     "--custom-mask", "--frame-masks",
     "--source-video", "--output-manifest", "--workflow", "--qwen-workflow",
     "--qwen-masked-workflow", "--chunk-manifest", "--comfy-dir", "--comfy-output-root",
-    "--cmnet2-dir",
+    "--cmnet2-dir", "--subtitles",
 }
 
 

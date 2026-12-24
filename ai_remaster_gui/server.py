@@ -87,6 +87,7 @@ from . import enhancement as enhancement_stage
 from . import stabilization as stabilization_stage
 from . import dust as dust_stage
 from . import stage_plan
+from . import film_output
 from . import scene_settings
 from . import scenes_api
 from .dust_mask_edits import (
@@ -314,6 +315,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
 from reference_sets import reference_items  # noqa: E402
+import film_format  # noqa: E402
 import frame_masks  # noqa: E402
 import reference_luminance as reference_luma  # noqa: E402
 import chunk_plan  # noqa: E402
@@ -734,7 +736,8 @@ class PipelineApp:
     def active_stages(self) -> tuple[Stage, ...]:
         by_key = {stage.key: stage for stage in STAGES}
         if stage_plan.pipeline_configured(self.settings):
-            return tuple(by_key[key] for key in scene_settings.in_order(self.settings, stage_plan.ordered_stages(self.settings,())) if stage_plan.enabled(self.settings,key))
+            keys = [key for key in scene_settings.in_order(self.settings, stage_plan.ordered_stages(self.settings, ())) if stage_plan.enabled(self.settings, key)]
+            return tuple(by_key[key] for key in film_output.with_film_step(self.settings, keys))
         stages: list[Stage] = []
         stages.extend(by_key[key] for key in stage_plan.ordered_video_stages(self.settings, preprocessing_order(self.settings))
                       if is_true(self.settings.get('global', {}), key))
@@ -752,7 +755,33 @@ class PipelineApp:
             stages.append(by_key["audio"])
         if self.upscale_enabled():
             stages.append(by_key["upscale"])
-        return tuple(stages)
+        return tuple(by_key[key] for key in film_output.with_film_step(self.settings, [stage.key for stage in stages]))
+
+    def film_writer(self) -> str:
+        """The step that writes the finished film, and so lays its subtitles in; "" if the film ends as a working file."""
+        return film_output.writer(stage.key for stage in self.active_stages())
+
+    def film_file(self) -> str:
+        """What the film step saves, "" while no such step is needed."""
+        if stage_plan.pipeline_configured(self.settings):
+            return self.pipeline_plan()['nodes'].get(film_output.KEY, {}).get('output', '')
+        if self.film_writer() != film_output.KEY:
+            return ""
+        return film_output.output_for(self.film_source(), film_output.chosen(self.settings))
+
+    def film_source(self) -> str:
+        if stage_plan.pipeline_configured(self.settings):
+            return self.pipeline_plan()['nodes'].get(film_output.KEY, {}).get('input', '')
+        return outpaint_source_for_settings(self.settings)      # the restored film with its single scenes
+
+    def recomposition_output(self, source_text: str) -> str:
+        return recomposition_output_for(source_text, film_output.chosen(self.settings))
+
+    def soundtrack_output(self, source_text: str, values: dict[str, str] | None = None) -> str:
+        return soundtrack_output_for(source_text, self.settings.get("audio", {}) if values is None else values, film_output.chosen(self.settings))
+
+    def upscale_output(self, source_text: str, values: dict[str, str] | None = None) -> str:
+        return upscale_output_for(source_text, self.settings.get("upscale", {}) if values is None else values, film_output.chosen(self.settings))
 
     def soundtrack_source_for(self) -> str:
         """The video the soundtrack phase attaches sound to: the recomposed render when
@@ -761,7 +790,7 @@ class PipelineApp:
             return self.pipeline_plan()['nodes'].get('audio',{}).get('input','')
         if self.outpaint_enabled() or self.colorize_enabled():
             recomp = self.settings.get("recomp", {})
-            return recomp.get("output") or recomposition_output_for(self.recomposition_base_input(), recomp.get("encoder", "h264"))
+            return recomp.get("output") or self.recomposition_output(self.recomposition_base_input())
         return self.detailed_source_for_downstream()
 
     def denoise_output(self) -> str:
@@ -2570,6 +2599,10 @@ class PipelineApp:
                     percent = int(80 * int(match[1]) / int(match[2]))
                 elif match := re.match(r"(Putting the scenes into the film)(?:: (\d+)%)?$", line):
                     percent, label = 80 + int(match[2] or 0) * 19 // 100, match[1]
+        elif self.running_stage_key == film_output.KEY:
+            label = "Writing the finished film"
+            for done in re.findall(r"^Writing the finished film: (\d+)%", log_text, re.MULTILINE):
+                percent = min(99, int(done))
         elif self.running_stage_key == "deflicker":
             label = "Preparing Light Deflicker"
             for line in log_text.splitlines():
@@ -2942,6 +2975,7 @@ class PipelineApp:
                 "upscale_preview": self.upscale_preview_state(),
                 "upscale_auto_target": self.upscale_auto_target_state() if view == "upscale" else "",
                 "output_selection": self.output_selection_state(),
+                "finished_film": self.finished_film_state() if view == "output" else {},
                 "source_previews": source_media["previews"],
                 "source_info": source_media["info"],
                 "source_sequence": sequence_state(settings_snapshot),
@@ -3201,6 +3235,13 @@ class PipelineApp:
                     self.source_tone_default_keys.discard(source_analysis_key(signature))
         if stage == "global" and source_frames.SETTING in values and previous_source and self.process and self.process.poll() is None:
             raise ValueError("Wait until the running step is finished, or stop it, before changing the film.")
+        if stage == "output" and film_output.SETTING in values:
+            wanted = {**self.settings, "output": {**self.settings.get("output", {}), **values}}
+            # The next steps of a run look for the film under the name it has in this format.
+            if self.process and self.process.poll() is None or self.queue_running:
+                raise ValueError("Wait until the running step is finished, or stop it, before changing the film.")
+            if problem := film_output.problem(wanted):
+                raise ValueError(problem)
         self.settings.setdefault(stage, {}).update({key: str(value) for key, value in values.items()})
         if stage == "global" and ({"source", "section_start", "section_end"} & set(values) or source_frames.repair_of(self.settings) != previous_repair):
             self.log.append(f"Loading source material: {self.settings['global'].get('source')}")
@@ -3208,7 +3249,7 @@ class PipelineApp:
             self.hydrate_stage_inputs("global")
         elif stage == "global" and ({"preprocessing_order", "denoise", "deflicker", "enhancement", "cleanup", "stabilize", "dust", "detail", "colorize", "expand_outpaint", "upscale"} & set(values)):
             self.hydrate_stage_inputs("global")
-        elif stage in {"denoise", "deflicker", 'enhancement', 'stabilize', 'dust'}:
+        elif stage in {"denoise", "deflicker", 'enhancement', 'stabilize', 'dust', 'output'}:
             self.hydrate_stage_inputs(stage)
         elif stage == "colour" and "method" in values:
             if values.get("method") in {"osi_masked_lab", "deepexemplar", "colormnet", "cmnet2", "ltx", "openai"}:
@@ -3793,9 +3834,7 @@ class PipelineApp:
         if source:
             if upstream_text or not any_inaccessible:
                 self.settings.setdefault("recomp", {})["source"] = upstream_text
-        output = recomposition_output_for(
-            self.recomposition_base_input(), self.settings.get("recomp", {}).get("encoder", "h264")
-        )
+        output = self.recomposition_output(self.recomposition_base_input())
         if output:
             self.settings.setdefault("recomp", {})["output"] = output
         elif not any_inaccessible:
@@ -3803,7 +3842,7 @@ class PipelineApp:
         soundtrack_source = self.soundtrack_source_for()
         if soundtrack_source:
             self.settings.setdefault("audio", {})["input_video"] = soundtrack_source
-            soundtrack_output = soundtrack_output_for(soundtrack_source, self.settings.get("audio", {}))
+            soundtrack_output = self.soundtrack_output(soundtrack_source)
             if soundtrack_output:
                 self.settings.setdefault("audio", {})["output"] = soundtrack_output
         elif not self.soundtrack_enabled() and not any_inaccessible:
@@ -3813,7 +3852,7 @@ class PipelineApp:
             self.settings.setdefault("upscale", {})["input_video"] = upscale_input
             # The output name is keyed on the target size, so fill an automatic size first.
             self.apply_auto_upscale_target(upscale_input)
-            upscale_output = upscale_output_for(upscale_input, self.settings.get("upscale", {}))
+            upscale_output = self.upscale_output(upscale_input)
             if upscale_output:
                 self.settings.setdefault("upscale", {})["output"] = upscale_output
         selected = self.output_selection_state().get("path", "")
@@ -3833,6 +3872,9 @@ class PipelineApp:
             if stage_key=='colour':return colorized_outputs_for_manifest(manifest,self.settings.get('colour',{}).get('method','osi_masked_lab'))
             return [row['output']] if row['output'] else []
         values = self.settings.get(stage_key, {})
+        if stage_key == film_output.KEY:
+            output = self.film_file()
+            return [output] if output else []
         if stage_key == scene_settings.KEY:
             output = scene_settings.output_for(self.restored_film()) if scene_settings.changed(self.settings) else ''
             return [output] if output else []
@@ -3883,17 +3925,15 @@ class PipelineApp:
         if stage_key == "colour":
             return colorized_outputs_for_manifest(values.get("manifest", ""), values.get("method", "osi_masked_lab"))
         if stage_key == "recomp":
-            output = recomposition_output_for(
-                values.get("outpainted_video", "") or values.get("source", ""), values.get("encoder", "h264")
-            )
+            output = self.recomposition_output(values.get("outpainted_video", "") or values.get("source", ""))
             return [output] if output else []
         if stage_key == "audio":
             source = self.soundtrack_source_for()
-            output = soundtrack_output_for(source, values) if source else ""
+            output = self.soundtrack_output(source, values) if source else ""
             return [output] if output else []
         if stage_key == "upscale":
             source = self.upscale_input_for() or values.get("input_video")
-            output = upscale_output_for(source, values) or values.get("output")
+            output = self.upscale_output(source, values) or values.get("output")
             return [output] if output else []
         if stage_key == "output":
             output = self.output_selection_state().get("path", "")
@@ -3986,7 +4026,21 @@ class PipelineApp:
             "recomp": self._recomp_command,
             "audio": self._audio_command,
             "upscale": self._upscale_stage_command,
+            film_output.KEY: self._film_command,
         }
+
+    def _film_command(self, config: dict[str, str], values: dict[str, str]) -> list[str]:
+        source, output = self.film_source(), self.film_file()
+        if not source or not output:
+            return []
+        return [sys.executable, "-u", str(SCRIPTS / "film_file.py"), "--input", source, "--output", output, *self._film_arguments(film_output.KEY)]
+
+    def _film_arguments(self, stage_key: str) -> list[str]:
+        """Format and subtitles for a step that writes a finished film. Without either, its command stays what it always was."""
+        chosen = film_output.chosen(self.settings)
+        arguments = ["--film-format", chosen] if chosen and stage_key != "recomp" else []
+        subtitles = film_output.subtitles_for(self.settings) if stage_key == self.film_writer() else ""
+        return [*arguments, "--subtitles", subtitles] if subtitles else arguments
 
     def local_command_for(self, stage_key: str, run_flags: bool = True) -> list[str]:
         """The stage's own script command, before any RunPod wrapping.
@@ -4438,7 +4492,7 @@ class PipelineApp:
         cmd = [sys.executable, "-u", str(SCRIPTS / "final_composite.py")]
         add = cmd.extend
         outpainted = values.get("outpainted_video", "")
-        output = recomposition_output_for(outpainted or values.get("source", ""), values.get("encoder", "h264"))
+        output = self.recomposition_output(outpainted or values.get("source", ""))
         values["output"] = output
         if outpainted:
             add(["--outpainted", outpainted])
@@ -4452,7 +4506,8 @@ class PipelineApp:
             add(["--color-luminance", values.get("color_luminance", "0") or "0"])
         if outpainted:
             add(["--feather-pixels", values.get("feather_pixels", "80")])
-        add(["--saturation", values.get("saturation", "82"), "--temperature", values.get("temperature", "6500"), "--color-opacity", values.get("color_opacity", "100"), "--encoder", values.get("encoder", "h264")])
+        add(["--saturation", values.get("saturation", "82"), "--temperature", values.get("temperature", "6500"), "--color-opacity", values.get("color_opacity", "100"), "--encoder", film_output.chosen(self.settings) or "h264"])
+        add(self._film_arguments("recomp"))
         outpaint_values = self.settings.get("outpaint", {})
         crop, _black = _outpaint_crop_black(outpaint_values)
         if stage_plan.pipeline_configured(self.settings) and not outpainted:crop=[0,0,0,0]
@@ -4486,8 +4541,8 @@ class PipelineApp:
         cmd = [sys.executable, "-u", str(SCRIPTS / "create_audio_track.py")]
         add = cmd.extend
         source = self.soundtrack_source_for() if stage_plan.pipeline_configured(self.settings) else self.soundtrack_source_for() or values.get("input_video", "")
-        output = soundtrack_output_for(source, values)
-        add(["--input", source, "--output", output])
+        output = self.soundtrack_output(source, values)
+        add(["--input", source, "--output", output, *self._film_arguments("audio")])
         add(["--comfy-dir", comfy_dir_for(config)])
         add(["--comfy-url", comfy_url_for(config)])
         add(["--comfy-output-root", comfy_output_root_for(config)])
@@ -4518,10 +4573,10 @@ class PipelineApp:
 
     def _upscale_stage_command(self, config: dict[str, str], values: dict[str, str]) -> list[str]:
         source = self.upscale_input_for() if stage_plan.pipeline_configured(self.settings) else self.upscale_input_for() or values.get("input_video")
-        output = upscale_output_for(source, values) or values.get("output")
+        output = self.upscale_output(source, values) or values.get("output")
         if not source or not output:
             return []
-        return self.upscale_command(values, source, output)
+        return [*self.upscale_command(values, source, output), *self._film_arguments("upscale")]
 
     def _auto_free_vram_enabled(self) -> bool:
         return is_true(self.settings.get("global", {}), "auto_free_vram", "true")
@@ -4741,10 +4796,14 @@ class PipelineApp:
             and not self.settings.get("references", {}).get("openai_api_key", "").strip()
         ):
             return False, "Add your OpenAI API key in Settings before running OpenAI Cloud Colorization."
+        if stage_key in film_output.WRITERS and (problem := film_output.problem(self.settings)):
+            return False, problem
         try:
             self.ensure_pipeline_source()
         except Exception as exc:
             return False, f"Could not prepare selected source section: {exc}"
+        if stage_key == self.film_writer():
+            self.collect_subtitles()
         if stage_key == "upscale":
             source_text = self.upscale_input_for()
             if not source_text or not resolve(source_text).exists():
@@ -5066,12 +5125,12 @@ class PipelineApp:
         if stage_plan.pipeline_configured(self.settings):return self.processing_input('upscale')
         if self.soundtrack_enabled():
             soundtrack_source = self.soundtrack_source_for()
-            soundtrack_output = soundtrack_output_for(soundtrack_source, self.settings.get("audio", {})) if soundtrack_source else ""
+            soundtrack_output = self.soundtrack_output(soundtrack_source) if soundtrack_source else ""
             if soundtrack_output:
                 return soundtrack_output
         if self.outpaint_enabled() or self.colorize_enabled():
             recomp = self.settings.get("recomp", {})
-            recomposed = recomp.get("output") or recomposition_output_for(self.recomposition_base_input(), recomp.get("encoder", "h264"))
+            recomposed = recomp.get("output") or self.recomposition_output(self.recomposition_base_input())
             return recomposed
         return self.detailed_source_for_downstream() if stage_plan.video_configured(self.settings) or is_true(self.settings.get('global', {}), 'dust') else self.stabilized_source_for_downstream()
 
@@ -5166,7 +5225,7 @@ class PipelineApp:
         so the viewer can compare input -> CQ and CQ -> finisher separately."""
         values = self.settings.get("upscale", {})
         source = self.upscale_input_for() or values.get("input_video")
-        full_output = upscale_output_for(source, values) or values.get("output", "")
+        full_output = self.upscale_output(source, values) or values.get("output", "")
         if source and full_output and safe_exists(full_output, on_error=self.log_inaccessible_artifact):
             return {"source": source, "output": full_output, "exists": "true", "kind": "output", "title": "Upscale Output",
                     "cq": upscale_cq_render_for(source, values)}
@@ -5198,7 +5257,7 @@ class PipelineApp:
         target_dir = PREVIEW_DIR / "upscale_compare"
         before = extract_video_frame_at(source, target_dir, suffix, shot_seconds)
 
-        predicted_output = upscale_output_for(source_text, values)
+        predicted_output = self.upscale_output(source_text, values)
         output = resolve(predicted_output) if predicted_output else None
         if output is None or not safe_is_file(output, on_error=self.log_inaccessible_artifact):
             return {"before": before, "after": "", "stale": "false"}
@@ -5283,6 +5342,9 @@ class PipelineApp:
                 "source_exists": "true" if source and safe_is_file(source, on_error=self.log_inaccessible_artifact) else "false",
                 "exists": "true" if output and safe_is_file(output, on_error=self.log_inaccessible_artifact) else "false"}
 
+    def finished_film_state(self) -> dict[str, Any]:
+        return film_output.state(self.settings, [stage.key for stage in self.active_stages()], next(iter(self.existing_outputs("output")), ""))
+
     def output_selection_state(self) -> dict[str, str]:
         if stage_plan.pipeline_configured(self.settings):
             plan=self.pipeline_plan();problem=self.preprocessing_problem()
@@ -5293,13 +5355,13 @@ class PipelineApp:
             return {'path':self.processing_input(),'kind':(last+'_pending') if last else '',
                 'label':'Pending reordered video pipeline output'}
         upscale = self.settings.get("upscale", {})
-        upscale_output = upscale_output_for(self.upscale_input_for() or upscale.get("input_video"), upscale) or upscale.get("output")
+        upscale_output = self.upscale_output(self.upscale_input_for() or upscale.get("input_video"), upscale) or upscale.get("output")
         recomp = self.settings.get("recomp", {})
         recomposed = (
-            recomp.get("output") or recomposition_output_for(self.recomposition_base_input(), recomp.get("encoder", "h264"))
+            recomp.get("output") or self.recomposition_output(self.recomposition_base_input())
         ) if (self.outpaint_enabled() or self.colorize_enabled()) else ""
         soundtrack_source = self.soundtrack_source_for()
-        soundtrack_output = soundtrack_output_for(soundtrack_source, self.settings.get("audio", {})) if (self.soundtrack_enabled() and soundtrack_source) else ""
+        soundtrack_output = self.soundtrack_output(soundtrack_source) if (self.soundtrack_enabled() and soundtrack_source) else ""
         preprocessing = self.preprocessing_upstream()
         last = preprocessing[-1] if preprocessing else None
         preprocessing_output = self.processing_input() if last else ''
@@ -5315,6 +5377,9 @@ class PipelineApp:
             return {"path": soundtrack_output, "kind": "soundtrack", "label": "Soundtrack output"}
         if recomposed and safe_exists(recomposed, on_error=self.log_inaccessible_artifact):
             return {"path": recomposed, "kind": "recomposed", "label": "Recomposed output"}
+        film = self.film_file()
+        if film and safe_exists(film, on_error=self.log_inaccessible_artifact):
+            return {"path": film, "kind": film_output.KEY, "label": "Finished film"}
         if scene_settings.changed(self.settings):
             with_scenes = scene_settings.output_for(self.restored_film())
             if safe_exists(with_scenes, on_error=self.log_inaccessible_artifact):
@@ -5553,6 +5618,8 @@ class PipelineApp:
         problems = pipeline_issues(self.settings, (stage.key for stage in self.active_stages()))
         if problems:
             return False, "Whole remaster blocked by commercial model guard: " + " | ".join(problems)
+        if problem := film_output.problem(self.settings):     # said now, not after a night of work
+            return False, problem
         with self.lock:
             if getattr(self, 'queue_running', False):
                 return False, 'Whole remaster queue is already running.'
@@ -5660,6 +5727,16 @@ class PipelineApp:
 
         try:
             ensure_source_section_clip(self.settings, progress=report)
+        finally:
+            self.preparing = {}
+
+    def collect_subtitles(self) -> None:
+        """Read the subtitles of the source film. A film without them is better than none, so nothing here stops the step."""
+        self.preparing = {"percent": 0, "label": "Reading the subtitles of the film"}
+        try:
+            film_output.collect_subtitles(self.settings, self.log.append)
+        except Exception as exc:
+            self.log.append(f"Warning: the subtitles of the film could not be taken over: {exc}")
         finally:
             self.preparing = {}
 
@@ -6460,11 +6537,14 @@ def complete_pipeline_plan(settings):
             method=values.get('method','osi_masked_lab')
             if method=='both':method=settings.get('recomp',{}).get('colorization_method','osi_masked_lab')
             return colorized_output_for_manifest(bindings.get('manifest',''),method)
-        if key=='recomp':return recomposition_output_for(bindings.get('outpainted_video') or bindings.get('source',''),values.get('encoder','h264'))
-        if key=='audio':return soundtrack_output_for(source,values)
-        if key=='upscale':return upscale_output_for(source,values)
+        film=film_output.chosen(settings)
+        if key=='recomp':return recomposition_output_for(bindings.get('outpainted_video') or bindings.get('source',''),film)
+        if key=='audio':return soundtrack_output_for(source,values,film)
+        if key=='upscale':return upscale_output_for(source,values,film)
+        if key==film_output.KEY:return film_output.output_for(source,film)
         raise ValueError('Unknown pipeline producer: '+key)
-    order=scene_settings.in_order(settings,stage_plan.ordered_stages(settings,()))
+    order=[key for key in scene_settings.in_order(settings,stage_plan.ordered_stages(settings,())) if stage_plan.enabled(settings,key)]
+    order=film_output.with_film_step(settings,order)
     return stage_plan.build(settings,pipeline_source_text(settings),order,output)
 
 
@@ -6709,25 +6789,27 @@ def upscale_identity_model(values: dict[str, str]) -> tuple[str, bool, str]:
     return model, pre_downscale, values.get("flashvsr_scale", "2") if backend == "flashvsr" else "2"
 
 
-def upscale_output_for(source_text: str, values: dict[str, str]) -> str:
+def upscale_output_for(source_text: str, values: dict[str, str], film: str = "") -> str:
     if not source_text:
         return ""
     source = resolve(source_text)
     width, height = upscale_target_size(values)
     ident = aid.upscale_identity(aid.safe_stem(aid.film_name(source)), width, height, *upscale_identity_model(values))
-    return rel(ROOT / "output" / "upscaled" / aid.artifact_name(aid.source_word(aid.film_name(source)), "upscale", ident, "mp4"))
+    path = ROOT / "output" / "upscaled" / aid.artifact_name(aid.source_word(aid.film_name(source)), "upscale", ident, "mp4")
+    return rel(Path(film_format.film_path(str(path), film)))
 
 
-def soundtrack_output_for(source_text: str, values: dict[str, str]) -> str:
+def soundtrack_output_for(source_text: str, values: dict[str, str], film: str = "") -> str:
     if not source_text:
         return ""
     source = resolve(source_text)
     music = is_true(values, "create_music", "true")
     sfx = is_true(values, "create_sfx", "true")
     ident = aid.soundtrack_identity(aid.safe_stem(aid.film_name(source)), music, sfx)
-    # The video stream is copied, so a ProRes recomposition needs a .mov (MP4 cannot hold ProRes).
-    extension = "mov" if source.suffix.lower() == ".mov" else "mp4"
-    return rel(ROOT / "output" / "with_soundtrack" / aid.artifact_name(aid.source_word(aid.film_name(source)), "audio", ident, extension))
+    # Without a film format the picture is copied, and a .mov can hold what an MP4 cannot.
+    extension = "mov" if source.suffix.lower() == ".mov" and not film else "mp4"
+    path = ROOT / "output" / "with_soundtrack" / aid.artifact_name(aid.source_word(aid.film_name(source)), "audio", ident, extension)
+    return rel(Path(film_format.film_path(str(path), film)))
 
 
 def upscale_preview_output_for(source_text: str, values: dict[str, str]) -> str:

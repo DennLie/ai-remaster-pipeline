@@ -24,6 +24,7 @@ from .sam_masks import sam2_mask_for_image
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
+import film_format  # noqa: E402
 from common import frame_range_input, signature_path  # noqa: E402
 from reference_sets import (  # noqa: E402
     EXTRA_REFERENCES_FIELD,
@@ -37,13 +38,13 @@ from reference_sets import (  # noqa: E402
 )
 
 
-def recomposition_output_for(outpainted_text: str, encoder: str = "h264") -> str:
+def recomposition_output_for(outpainted_text: str, encoder: str = "") -> str:
     if not outpainted_text:
         return ""
     name = aid.film_name(resolve(outpainted_text))
     ident = aid.recomp_identity(Path(name).stem)
-    extension = "mov" if str(encoder).lower() == "prores" else "mp4"
-    return rel(ROOT / "output" / "reassembled" / aid.artifact_name(aid.source_word(name), "recomp", ident, extension))
+    path = ROOT / "output" / "reassembled" / aid.artifact_name(aid.source_word(name), "recomp", ident, "mp4")
+    return rel(Path(film_format.film_path(str(path), encoder)))
 
 def colorized_outputs_for_manifest(manifest_text: str, method: str = "deepexemplar") -> list[str]:
     if method == "both":

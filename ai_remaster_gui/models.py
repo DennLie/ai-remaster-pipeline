@@ -317,7 +317,6 @@ STAGES = (
             ("color_luminance", "Luminance from colour layer (%)", "range:0|100|1", "0"),
             ("reference_luminance_match", "Match luminance to colour references", "checkbox", "false"),
             ("reference_luminance_strength", "Reference luminance strength (%)", "range:0|100|1", "70"),
-            ("encoder", "Encoder", "select:h264|prores", "h264"),
         ),
         ("source",),
     ),
@@ -413,11 +412,22 @@ STAGES = (
         (),
     ),
     Stage(
+        "film",
+        "Film File",
+        "Save the restored film as a finished film, in the chosen format and with the subtitles of the source film.",
+        ("output/finished",),
+        (),
+        (),
+    ),
+    Stage(
         "output",
         "Output",
         "Preview the best available render once processing has finished.",
         ("output/reassembled", "output/upscaled"),
-        (("output", "Selected output", "file", ""),),
+        (
+            ("output", "Selected output", "file", ""),
+            ("film_format", "Film format", "select:|h264|hevc10|prores", ""),
+        ),
         (),
     ),
 )

@@ -28,6 +28,7 @@ function scheduleNextRefresh() {
   }, 4000);
 }
 
+wireUnplayableVideos();
 showAdvanced(advancedShown());
 refresh().finally(() => {
   if (!quitting) scheduleNextRefresh();
