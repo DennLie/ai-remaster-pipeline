@@ -11,7 +11,8 @@ Pipeline:
      nothing above ~384px on the short side), run MMAudio per window, and concatenate into a
      full-length effects stem.
   4. Mix the stems (music ducked under SFX via sidechain compression).
-  5. Mux the mixed audio onto the input video with ``-c:v copy`` (no video re-encode).
+  5. Mux the mixed audio onto the input video. The picture is copied (``-c:v copy``) unless the
+     finished film is wanted in a format it does not have yet.
 
 The model steps run through ComfyUI (see ``audio_models.py``). The ffmpeg orchestration here
 is self-contained.
@@ -31,6 +32,7 @@ from comfy_api import free_comfy_models, wait_for_comfy
 from dependency_manager import ensure_audio_models
 from common import (
     ROOT,
+    delivery_colours,
     file_fingerprint,
     find_ffmpeg,
     load_local_config,
@@ -38,11 +40,14 @@ from common import (
     resumable_output,
     root_relative,
     safe_stem,
+    store_colours,
     video_info,
     write_signature,
 )
 
 import audio_models
+import film_format
+import film_subtitles
 from stream_copy import picture_seconds
 
 config = load_local_config()
@@ -153,16 +158,19 @@ def mix_stems(ffmpeg: str, music: Path | None, sfx: Path | None, music_db: float
     return target
 
 
-def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path) -> Path:
-    """Attach the audio track, copying the video stream so it is never re-encoded."""
+def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, film: str = "", subtitles: Path | None = None) -> Path:
+    """Attach the audio track. The picture is copied, unless the finished film is wanted in a format it does not have yet."""
     output.parent.mkdir(parents=True, exist_ok=True)
     info = video_info(video)
     partial = output.with_name(f"{output.stem}.partial{output.suffix}")
+    picture, sound, container = ["-c:v", "copy"], ["-c:a", "aac", "-b:a", "256k"], ["-movflags", "+faststart"]
+    if film and not film_format.is_written_as(ffmpeg, video, film):
+        picture = ["-vf", store_colours(delivery_colours(info["height"])), "-r", f"{info['fps']:.8f}", "-fps_mode", "cfr", *film_format.codec_args(film)]
+    if film == film_format.PRORES:
+        sound, container = film_format.audio_args(film), film_format.container_args(film)
     run_ffmpeg([
-        ffmpeg, "-y", "-i", str(video), "-t", picture_seconds(info["frames"], info["fps"]), "-i", str(audio),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
-        "-movflags", "+faststart", str(partial),
+        ffmpeg, "-y", "-i", str(video), "-t", picture_seconds(info["frames"], info["fps"]), "-i", str(audio), *film_subtitles.input_args(subtitles),
+        "-map", "0:v:0", "-map", "1:a:0", *picture, *sound, *film_subtitles.output_args(ffmpeg, subtitles, 2), *container, str(partial),
     ])
     if output.exists():
         output.unlink()
@@ -428,7 +436,9 @@ def ensure_music_text_encoder_file(comfy_dir: Path, text_encoder: str) -> None:
 
 
 def signature(args: argparse.Namespace, source: Path, caption_backend: str = "") -> dict[str, Any]:
+    film = getattr(args, "film_format", "")
     return {
+        **({"film_format": film} if film else {}),
         "version": 2,
         "tool": "create_audio_track.py",
         "caption_backend": caption_backend,
@@ -467,7 +477,8 @@ def run(args: argparse.Namespace) -> int:
     captioner = resolve_captioner(args)
     caption_backend = captioner[0] if captioner else ""
     sig = signature(args, source, caption_backend)
-    if not args.force and resumable_output(output, sig, video_like=source):
+    ffmpeg = find_ffmpeg(args.ffmpeg)
+    if not args.force and film_subtitles.reuse(ffmpeg, output, sig, args.subtitles, lambda signed: resumable_output(output, signed, video_like=source)):
         print(f"Reuse soundtrack video: {output}", flush=True)
         return 0
     if args.dry_run:
@@ -482,7 +493,8 @@ def run(args: argparse.Namespace) -> int:
     duration = float(info["duration"])
     print(f"Source video: {info['width']}x{info['height']}, {info['fps']:.4g} fps, {duration:.2f}s", flush=True)
 
-    ffmpeg = find_ffmpeg(args.ffmpeg)
+    if args.film_format:
+        film_format.require(ffmpeg, args.film_format)
     comfy_dir = resolve_path(args.comfy_dir)
     ensure_audio_models(comfy_dir, music=bool(args.music), sfx=bool(args.sfx))
     if args.music:
@@ -501,9 +513,13 @@ def run(args: argparse.Namespace) -> int:
         print("Mixing audio stems", flush=True)
         mixed = mix_stems(ffmpeg, music_stem, sfx_stem, float(args.music_gain_db), float(args.sfx_gain_db), work_dir / "mixed.wav")
 
-        print("Muxing soundtrack onto the video (copying the video stream)", flush=True)
-        mux_audio(ffmpeg, source, mixed, output)
-        write_signature(output, sig)
+        print("Muxing soundtrack onto the video", flush=True)
+        subtitles = film_subtitles.fitting(ffmpeg, args.subtitles, output)
+        try:
+            mux_audio(ffmpeg, source, mixed, output, args.film_format, subtitles)
+        finally:
+            film_subtitles.forget(subtitles)
+        write_signature(output, film_subtitles.noted(sig, args.subtitles))
         print(f"Wrote soundtrack video: {output}", flush=True)
         return 0
     finally:
@@ -515,6 +531,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Create a music/SFX soundtrack for a silent film and mux it onto the video.")
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--film-format", choices=["", *film_format.FORMATS], default="", help="Format of the finished film. Without it, the picture is copied as it is.")
+    parser.add_argument("--subtitles", default="", help="Subtitles of the source film for this part of it (see film_subtitles.py).")
     parser.add_argument("--comfy-dir", default=config.get("comfy_dir", str(ROOT / "tools" / "comfyui")))
     parser.add_argument("--comfy-url", default=config.get("comfy_url", "http://127.0.0.1:8188"))
     parser.add_argument("--comfy-output-root", default=str(Path(config.get("comfy_dir", str(ROOT / "tools" / "comfyui"))) / "output"))

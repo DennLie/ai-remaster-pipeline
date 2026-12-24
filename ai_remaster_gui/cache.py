@@ -136,7 +136,7 @@ def cache_categories() -> tuple[dict, ...]:
             "key": "output",
             "title": "Output",
             "description": "Finished output movies shown on the Output tab.",
-            "folders": (ROOT / "output" / "reassembled",),
+            "folders": (ROOT / "output" / "reassembled", ROOT / "output" / "finished"),
         },
     )
 

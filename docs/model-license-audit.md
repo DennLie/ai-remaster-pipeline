@@ -87,6 +87,12 @@ relevant NOTICE files.
   enabled features and build flags. The binaries ARP installs or packages
   require a **build-specific** assessment. No conclusion is drawn from
   `ffmpeg -version` alone.
+- Formats of the finished film: ARP writes H.264, HEVC and ProRes with the
+  encoders of that FFmpeg (libx264, libx265, prores_ks); it adds and downloads
+  none. The commercial guard checks models, **not** codecs. x264 and x265 are
+  GPL. H.264 and HEVC are covered by patent pools, and FFmpeg's ProRes encoder
+  is not one that Apple has authorized, which some distributors ask for. None
+  of this has been assessed for a commercial release.
 - Model output rights and film-source rights are independent. A public-domain
   claim for a 1920 film does not automatically clear every surviving score,
   specific digital restoration, transfer or local jurisdictional rights.

@@ -8675,7 +8675,7 @@ class GuiSmokeTests(unittest.TestCase):
         enhance.assert_called_once()
         lanczos.assert_not_called()
         standard.assert_not_called()
-        deliver.assert_called_once_with("ffmpeg", render, output)
+        deliver.assert_called_once_with("ffmpeg", render, output, "h264", None)
         final_sig = write_signature.call_args[0][1]
         # The 3840x2160 target is ignored: CQ's own size is what is delivered.
         self.assertEqual((final_sig["target_width"], final_sig["target_height"]), (1280, 720))

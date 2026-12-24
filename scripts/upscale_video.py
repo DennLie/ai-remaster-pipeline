@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from comfy_api import ensure_node_types, extract_output_files, free_comfy_models, object_info, queue_prompt_with_progress, wait_for_comfy
-from common import ROOT, WORKING_COLOURS, copy_to_comfy_input, delivery_colours, ffprobe_for, file_fingerprint, find_ffmpeg, frame_range_input, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, split_sidecar_path, store_colours, stored_colours, tag_colours, video_info, write_signature, write_split_sidecar
+from common import ROOT, WORKING_COLOURS, copy_to_comfy_input, delivery_colours, file_fingerprint, find_ffmpeg, frame_range_input, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, split_sidecar_path, store_colours, stored_colours, tag_colours, video_info, write_signature, write_split_sidecar
 from dependency_manager import (
     LTX25_CQ_ENHANCER_LORA,
     LTX25_DEV_GGUF_MODEL,
@@ -32,7 +32,7 @@ from dependency_manager import (
 config = load_local_config()
 
 SOURCE_SECTION_STEM_RE = re.compile(r"^(?P<prefix>.+)_(?P<start>\d{10})_(?P<end>\d{10})$")
-ARP_ARTIFACT_STEM_RE = re.compile(r"^(?P<prefix>.+)_(?P<tag>outpaint|recomp|color|audio)_[0-9a-f]{8}$")
+ARP_ARTIFACT_STEM_RE = re.compile(r"^(?P<prefix>.+)_(?P<tag>outpaint|recomp|color|audio)_[0-9a-f]{8}(?:_10bit)?$")
 LTX25_SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 DEFAULT_LTX25_PROMPT = (
     "A modern high-resolution live-action video, professionally photographed with a contemporary "
@@ -47,6 +47,8 @@ DEFAULT_LTX25_NEGATIVE_PROMPT = (
     "changed objects, altered composition, duplicate limbs, temporal inconsistency, flicker, invented "
     "text, compression artifacts, film damage, dust, scratches"
 )
+import film_format
+import film_subtitles
 from stream_copy import copy_head, copy_join, count_video_packets, in_working_colours, missing_frames, picture_seconds, require_frames
 from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, migrate_profile_name
 
@@ -69,30 +71,23 @@ def working_container_args(path: Path) -> list[str]:
     return container_args(str(path), CURRENT_INTERMEDIATE_PROFILE)
 
 
-def delivery_codec_args() -> list[str]:
-    return ["-c:v", "libx264", "-crf", "16", "-preset", "slow", "-pix_fmt", "yuv420p"]
-
-
-def delivery_audio_args(ffmpeg: str, media: Path) -> list[str]:
-    """Copy an AAC track (such as the soundtrack stage's) instead of encoding it a second time."""
-    probe = subprocess.run(
-        [ffprobe_for(ffmpeg), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(media)],
-        capture_output=True, text=True, check=False,
-    )
-    return ["-c:a", "copy"] if probe.stdout.strip() == "aac" else ["-c:a", "aac", "-b:a", "320k"]
-
-
-def encode_upscale_delivery(ffmpeg: str, ai_upscale: Path, output: Path) -> None:
+def encode_upscale_delivery(ffmpeg: str, ai_upscale: Path, output: Path, film: str = film_format.H264, subtitles: Path | None = None) -> None:
     partial = output.with_suffix(output.suffix + ".full.partial" + output.suffix)
     # Muxing AAC into the render's MKV starts its video 21 ms after the audio; copied into the
     # MP4 that became a whole frame. Retimed by frame number, video and audio both start at 0.
     info = video_info(ai_upscale)
     clock, colours = frame_clock(float(info["fps"])), store_colours(delivery_colours(info["height"]))
     subprocess.run([
-        ffmpeg, "-y", "-i", str(ai_upscale), "-map", "0:v:0", "-map", "0:a?", "-vf", f"{clock},{colours}",
-        *delivery_codec_args(), *delivery_audio_args(ffmpeg, ai_upscale), "-movflags", "+faststart", str(partial),
+        ffmpeg, "-y", "-i", str(ai_upscale), *film_subtitles.input_args(subtitles),
+        "-map", "0:v:0", "-map", "0:a?", "-vf", f"{clock},{colours}", *delivery_args(ffmpeg, ai_upscale, film),
+        *film_subtitles.output_args(ffmpeg, subtitles, 1), str(partial),
     ], check=True)
     replace_with_retry(partial, output, "Full-strength upscaled output")
+
+
+def delivery_args(ffmpeg: str, sound: Path, film: str) -> list[str]:
+    """Codecs of the finished film. An AAC track (such as the soundtrack stage's) is copied instead of encoded a second time."""
+    return [*film_format.codec_args(film), *film_format.audio_args(film, film_format.sound_codec(ffmpeg, sound)), *film_format.container_args(film)]
 
 
 def upscale_method(args: argparse.Namespace) -> str:
@@ -352,6 +347,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Upscale an ARP video.")
     parser.add_argument("--input", required=True)
     parser.add_argument("--output")
+    parser.add_argument("--film-format", choices=film_format.FORMATS, default=film_format.H264, help="Format of the finished film.")
+    parser.add_argument("--subtitles", default="", help="Subtitles of the source film for this part of it (see film_subtitles.py).")
     parser.add_argument("--target-width", type=int, default=3840)
     parser.add_argument("--target-height", type=int, default=2160)
     parser.add_argument("--comfy-dir", default=config.get("comfy_dir", str(ROOT / "tools" / "comfyui")))
@@ -546,6 +543,8 @@ def blend_upscale_delivery(
     shots: list[dict[str, Any]],
     default_strength: float,
     default_luma_only: bool = False,
+    film: str = film_format.H264,
+    subtitles: Path | None = None,
 ) -> None:
     """Mix the source and the AI upscale by each shot's strength.
 
@@ -565,14 +564,14 @@ def blend_upscale_delivery(
     filters = (
         f"[0:v]{fit}[src];[1:v]{fit}[ai];"
         f"[src][ai]blend=c0_expr='{luma_mix}':c1_expr='{chroma_mix}':c2_expr='{chroma_mix}',"
-        f"format=yuv420p,{tag_colours(matrix)}[vout]"
+        f"format={film_format.PICTURE[film]},{tag_colours(matrix)}[vout]"
     )
     command = [
-        ffmpeg, "-y", "-i", str(source), "-i", str(ai_upscale),
+        ffmpeg, "-y", "-i", str(source), "-i", str(ai_upscale), *film_subtitles.input_args(subtitles),
         "-filter_complex", filters, "-map", "[vout]", "-map", "0:a?",
         "-t", picture_seconds(video_info(ai_upscale)["frames"], fps),
-        "-r", f"{fps:.8f}", "-fps_mode", "cfr", *delivery_codec_args(),
-        *delivery_audio_args(ffmpeg, source), "-movflags", "+faststart", str(partial),
+        "-r", f"{fps:.8f}", "-fps_mode", "cfr", *delivery_args(ffmpeg, source, film),
+        *film_subtitles.output_args(ffmpeg, subtitles, 2), str(partial),
     ]
     print("Blending source motion/detail with AI upscale by shot", flush=True)
     subprocess.run(command, check=True)
@@ -2444,7 +2443,8 @@ def run(args: argparse.Namespace) -> int:
         if args.seedvr2_vae_tile_overlap >= args.seedvr2_vae_tile_size:
             raise ValueError("SeedVR2 VAE tile overlap must be smaller than the tile size.")
     delivery_width, delivery_height = delivery_dimensions(args, output_width, output_height)
-    output = resolve_path(args.output) if args.output else default_output(source, output_width, output_height, method)
+    film, subtitle_file = getattr(args, "film_format", film_format.H264), getattr(args, "subtitles", "")
+    output = resolve_path(args.output) if args.output else Path(film_format.film_path(str(default_output(source, output_width, output_height, method)), film))
     sig = signature(args, source, output_width, output_height)
     if method == "ltx25cq" and backend == "flashvsr" and args.flashvsr_pre_downscale:
         # The CQ render's late-starting video made the old pre-downscale repeat and drop frames,
@@ -2462,10 +2462,14 @@ def run(args: argparse.Namespace) -> int:
     if method == "ltx25cq":
         # Colour is chosen at delivery (per shot), so it changes only this file, not the renders.
         final_sig["cq_luma_only"] = cq_default_luma_only(args)
+    if film != film_format.H264:
+        final_sig["film_format"] = film
+    ffmpeg = find_ffmpeg(args.ffmpeg)
 
-    if not args.force and resumable_output(
-        output, final_sig, video_like=source, width=delivery_width, height=delivery_height
-    ):
+    def fits(signed: dict[str, Any]) -> bool:
+        return resumable_output(output, signed, video_like=source, width=delivery_width, height=delivery_height)
+
+    if not args.force and film_subtitles.reuse(ffmpeg, output, final_sig, subtitle_file, fits):
         print(f"Reuse upscaled video: {output}", flush=True)
         return 0
     if args.dry_run:
@@ -2486,8 +2490,10 @@ def run(args: argparse.Namespace) -> int:
         )
         return 0
 
+    film_format.require(ffmpeg, film)
     output.parent.mkdir(parents=True, exist_ok=True)
-    ai_output = ROOT / ".cache" / "upscale_ai" / f"{safe_stem(output.stem)}_{method}.mkv"
+    # The same render serves every film format.
+    ai_output = ROOT / ".cache" / "upscale_ai" / f"{safe_stem(film_format.plain_stem(output.stem))}_{method}.mkv"
     ai_output.parent.mkdir(parents=True, exist_ok=True)
     if backend == "none":
         # The cached CQ render is already the full-strength delivery picture.
@@ -2539,7 +2545,6 @@ def run(args: argparse.Namespace) -> int:
         write_signature(ai_output, sig)
     else:
         print(f"Reuse full-strength {method} render: {ai_output}", flush=True)
-    ffmpeg = find_ffmpeg(args.ffmpeg)
     default_strength = normalized_blend_strength(args.blend_strength)
     default_luma_only = cq_default_luma_only(args)
     shots = read_upscale_shots(manifest, int(info["frames"]), float(info["fps"]), default_strength, default_luma_only)
@@ -2548,14 +2553,18 @@ def run(args: argparse.Namespace) -> int:
             shot["luma_only"] = False
     strengths = [float(shot["strength"]) for shot in shots] or [default_strength]
     luma_only = [bool(shot["luma_only"]) for shot in shots] or [default_luma_only]
-    if all(abs(strength - 1.0) < 1e-9 for strength in strengths) and not any(luma_only):
-        encode_upscale_delivery(ffmpeg, ai_output, output)
-    else:
-        blend_upscale_delivery(
-            ffmpeg, source, ai_output, output, delivery_width, delivery_height,
-            float(info["fps"]), shots, default_strength, default_luma_only,
-        )
-    write_signature(output, final_sig)
+    subtitles = film_subtitles.fitting(ffmpeg, subtitle_file, output)
+    try:
+        if all(abs(strength - 1.0) < 1e-9 for strength in strengths) and not any(luma_only):
+            encode_upscale_delivery(ffmpeg, ai_output, output, film, subtitles)
+        else:
+            blend_upscale_delivery(
+                ffmpeg, source, ai_output, output, delivery_width, delivery_height,
+                float(info["fps"]), shots, default_strength, default_luma_only, film, subtitles,
+            )
+    finally:
+        film_subtitles.forget(subtitles)
+    write_signature(output, film_subtitles.noted(final_sig, subtitle_file))
     print(f"Wrote upscaled video: {output}", flush=True)
     return 0
 

@@ -525,7 +525,6 @@ const GERMAN = {
   'Derive one stable tonal curve~': 'Gleicht jede Szene mit einer festen Kurve an die Helligkeit ihres Farbbilds an, ohne dass das Bild flackert.',
   'Reference luminance strength (%):': 'Stärke der Angleichung (%):',
   'Blend between the original film~': 'Mischung aus der Helligkeit des Films und der des Farbbilds. Bei 70 % bleiben die meisten Schattendetails erhalten.',
-  'Encoder': 'Ausgabeformat',
   'Live Composite Preview': 'Vorschau',
   'Outpainted': 'Erweitertes Bild',
   'Original, feathered': 'Original mit weichem Rand',
@@ -1749,11 +1748,38 @@ const GERMAN = {
   'Querying...': 'Wird abgefragt …',
   'Query failed': 'Die Abfrage hat nicht geklappt',
   'No image models returned': 'Keine Bildmodelle gefunden',
+
+  // The finished film: its format and its subtitles
+  'Film File': 'Filmdatei',
+  'Save the restored film as a finished film, in the chosen format and with the subtitles of the source film.':
+    'Speichert den restaurierten Film als fertigen Film, im gewählten Format und mit den Untertiteln des Originals.',
+  'Save the finished film': 'Den fertigen Film speichern',
+  'Finished film': 'Fertiger Film',
+  'Format of the finished film': 'Format des fertigen Films',
+  'H.264, plays everywhere': 'H.264, läuft überall',
+  'Small, and plays on every device.': 'Klein und auf jedem Gerät abspielbar.',
+  'HEVC, 10 bit': 'HEVC, 10 Bit',
+  'Finer steps of brightness, so that a sky shows no stripes. For newer televisions and computers.':
+    'Feinere Helligkeitsstufen, damit ein Himmel keine Streifen zeigt. Für neuere Fernseher und Computer.',
+  'ProRes 422 HQ, master file': 'ProRes 422 HQ, Masterdatei',
+  'The master for a distributor or a cinema. Very large: about 80 GB for one hour in Full HD.':
+    'Die Vorlage für einen Verleih oder ein Kino. Sehr groß: etwa 80 GB für eine Stunde in Full HD.',
+  'As ARP works with it': 'So, wie ARP damit arbeitet',
+  'The restored picture without another loss. Good for further work, but few players open it.':
+    'Das restaurierte Bild ohne weiteren Verlust. Gut zum Weiterbearbeiten, aber nur wenige Abspielprogramme öffnen es.',
+  'The browser cannot play this video. Open the file in a film player to watch it.':
+    'Der Browser kann dieses Video nicht abspielen. Öffne die Datei in einem Filmprogramm, um sie anzusehen.',
+  'Writing the finished film': 'Der fertige Film wird geschrieben',
+  'Reading the subtitles of the film': 'Die Untertitel des Films werden gelesen',
 };
 
 /* Texts with a number or a name in them. $1 is taken over as it is, {1} is translated too,
    {1!} must have a translation; otherwise the text is left alone. */
 const GERMAN_PATTERNS = [
+  [/^The FFmpeg on this computer cannot write (.+) \((.+) is missing\)\. Choose another film format.*$/,
+    'Das FFmpeg auf diesem Computer kann kein $1 schreiben ($2 fehlt). Wähle unter „Fertiger Film“ ein anderes Format oder installiere ein vollständiges FFmpeg.'],
+  [/^These subtitles are pictures, not text, and do not fit into this format: (.+)$/,
+    'Diese Untertitel sind Bilder, kein Text, und passen nicht in dieses Format: $1'],
   [/^([\d.]+)% complete$/, '$1 % fertig'],
   [/^(\d+) of (\d+)$/, '$1 von $2'],
   [/^(\d+) to (\d+) of (\d+)$/, '$1 bis $2 von $3'],

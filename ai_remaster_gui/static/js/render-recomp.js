@@ -83,7 +83,6 @@ function recompControlFields(st, essential) {
     'color_luminance',
     'reference_luminance_match',
     'reference_luminance_strength',
-    'encoder',
   ].filter(key => isEssentialField('recomp', [key]) === essential);
   return `
     <div class="editor-controls">
@@ -135,15 +134,59 @@ function drawOutput() {
   document.getElementById('app').innerHTML = `
     <section class="card editor-viewer">
       <h2>Output</h2>
+      ${filmFormatHtml()}
       ${path ? outputVideoHtml(path, selected) : `<p>The film is not finished yet. The line at the top shows the next step.</p>${expected[0] ? `<p class="shot-empty">It will be saved as ${esc(expected[0])}</p>` : ''}`}
     </section>
   `;
+  bindStageFields('output');
+}
+
+const FILM_FORMATS = {
+  h264: ['H.264, plays everywhere', 'Small, and plays on every device.'],
+  hevc10: ['HEVC, 10 bit', 'Finer steps of brightness, so that a sky shows no stripes. For newer televisions and computers.'],
+  prores: ['ProRes 422 HQ, master file', 'The master for a distributor or a cinema. Very large: about 80 GB for one hour in Full HD.'],
+  working: ['As ARP works with it', 'The restored picture without another loss. Good for further work, but few players open it.'],
+};
+
+function filmFormatHtml() {
+  const film = state.finished_film || {};
+  if (!film.formats) return '';
+  const options = [{ value: '', name: film.plain }, ...film.formats.map(item => ({ ...item, name: item.value }))]
+    .map(item => `<option value="${esc(item.value)}" ${item.value === film.format ? 'selected' : ''}${item.problem ? ` disabled title="${esc(item.problem)}"` : ''}>${esc(FILM_FORMATS[item.name][0])}</option>`);
+  const missing = film.formats.filter(item => item.problem);
+  return `
+    <label for="filmFormat">Format of the finished film</label>
+    <select id="filmFormat" data-field="film_format" ${state.running || state.queue_running ? 'disabled' : ''}>${options.join('')}</select>
+    <p class="field-help">${esc(FILM_FORMATS[film.format || film.plain][1])}</p>
+    ${missing.map(item => `<p class="shot-empty">${esc(item.problem)}</p>`).join('')}
+    ${film.left_out.length ? `<p class="shot-empty">${esc(`These subtitles are pictures, not text, and do not fit into this format: ${film.left_out.join(', ')}`)}</p>` : ''}
+  `;
+}
+
+const UNPLAYABLE_VIDEO = 'The browser cannot play this video. Open the file in a film player to watch it.';
+
+// ProRes and, on some computers, HEVC do not play in a browser. A sentence says so instead of a dead player.
+function wireUnplayableVideos() {
+  const check = event => {
+    const video = event.target;
+    if (!video.matches?.('video[controls], .comparison-player video')) return;
+    // A browser that knows the sound but not the picture reports no error. A lost connection is no fault of the film.
+    if (event.type === 'loadedmetadata' ? video.videoWidth : ![3, 4].includes(video.error?.code)) return;
+    const player = video.closest('.comparison-player') || video;
+    if (player.classList.contains('hidden')) return;
+    player.classList.add('hidden');
+    player.insertAdjacentHTML('afterend', `<p class="shot-empty">${UNPLAYABLE_VIDEO}</p>`);
+  };
+  for (const type of ['error', 'loadedmetadata']) document.addEventListener(type, check, true);
 }
 
 function outputVideoHtml(path, selected = {}) {
   const label = selected.label || 'Selected output';
+  const player = state.finished_film?.playable === false
+    ? `<p class="shot-empty">${UNPLAYABLE_VIDEO}</p>`
+    : `<video src="${media(path)}" controls preload="metadata"></video>`;
   return `
-    <video src="${media(path)}" controls preload="metadata"></video>
+    ${player}
     <h3>${esc(label)}</h3>
     <ul class="output-list"><li>${esc(path)}</li></ul>
   `;

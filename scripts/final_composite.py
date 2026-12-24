@@ -7,8 +7,10 @@ import time
 from pathlib import Path
 
 import chunk_plan
+import film_format
+import film_subtitles
 import frame_masks
-from common import ROOT, delivery_colours, ensure_inherited_permissions, file_fingerprint, resolve_path, root_relative, resumable_output, safe_stem, store_colours, tag_colours, write_signature
+from common import ROOT, WORKING_COLOURS, delivery_colours, ensure_inherited_permissions, file_fingerprint, resolve_path, root_relative, resumable_output, safe_stem, store_colours, tag_colours, write_signature
 from outpaint_geometry import crop_box, native_source_layout, source_placement
 from reference_luminance import ffmpeg_curve, identity_curve, reference_luminance_plan
 from stream_copy import count_video_packets, picture_seconds
@@ -43,6 +45,7 @@ def signature(args):
             values[key] = root_relative(path)
             values[key + '_fingerprint'] = file_fingerprint(path)
     values.pop('ffmpeg', None)
+    values.pop('subtitles', None)     # they can be exchanged without encoding the film again
     # Leave the flag out while it is off so composites made before it existed stay reusable.
     if not values.get('native_source_resolution'):
         values.pop('native_source_resolution', None)
@@ -74,6 +77,9 @@ def signature(args):
         values['source_offsets'] = offsets
     if values.get('colorized'):
         values['colours_as_players_expect'] = 1
+    # ProRes composites used to hold a picture that had been worked out in 8 bit.
+    if film_format.is_deep(args.encoder):
+        values['worked_out_in_10_bit'] = 1
     values['tool'] = 'final_composite.py'
     values['version'] = 13
     return values
@@ -105,12 +111,6 @@ def shifted_position(base: int, shifts: list[tuple[int | None, int, int]], axis:
     for end, *offset in reversed(shifts[:-1]):
         expr = f'if(lt(n,{end}),{offset[axis - 1]},{expr})'
     return f"'{base}+{expr}'"
-
-
-def encoder_args(args):
-    if args.encoder == 'prores':
-        return ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le']
-    return ['-c:v', 'libx264', '-crf', str(args.crf), '-preset', args.preset, '-pix_fmt', 'yuv420p']
 
 
 def replace_with_retry(source: Path, target: Path, attempts: int = 30, delay: float = 0.5) -> None:
@@ -279,7 +279,7 @@ def color_luminance_sigma(height: int | None) -> float:
     return max(1.0, (height or 720) / 360.0)
 
 
-def append_color_luminance(filters: list[str], base_label: str, color_label: str, share: float, sigma: float) -> str:
+def append_color_luminance(filters: list[str], base_label: str, color_label: str, share: float, sigma: float, grey: str = 'gray') -> str:
     """Move the base's brightness towards the colour layer's, at the coarse scale only.
 
     Y = base + share * (blur(colour) - blur(base)). A colouriser that redraws brightness (LTX
@@ -290,11 +290,11 @@ def append_color_luminance(filters: list[str], base_label: str, color_label: str
     filters.append(f'[lumabase1]gblur=sigma={sigma:.3f}[lumabaseblur]')
     filters.append(f'[{color_label}]extractplanes=y,setsar=1,format=gray16le,gblur=sigma={sigma:.3f}[lumacolblur]')
     filters.append("[lumacolblur][lumabaseblur]blend=all_expr='clip(A-B+32768,0,65535)'[lumadiff]")
-    filters.append(f"[lumabase][lumadiff]blend=all_expr='clip(A+{share:.6f}*(B-32768),0,65535)',format=gray[lumashifted]")
+    filters.append(f"[lumabase][lumadiff]blend=all_expr='clip(A+{share:.6f}*(B-32768),0,65535)',format={grey}[lumashifted]")
     return 'lumashifted'
 
 
-def append_colour_lightness(filters: list[str], base_label: str, color_label: str, matrix: str, opacity: float) -> str:
+def append_colour_lightness(filters: list[str], base_label: str, color_label: str, matrix: str, opacity: float, result: str = 'gray') -> str:
     """Give the source's brightness to the colours as the eye sees it.
 
     A video's Y is not lightness: a saturated red has a much lower Y than a grey that looks as
@@ -315,7 +315,7 @@ def append_colour_lightness(filters: list[str], base_label: str, color_label: st
     filters.append(f'[lightlayer]{grey(red, green, blue)},extractplanes=g,setsar=1[lightluma]')
     filters.append(f'[lightgrey]{every(linear)},{grey(0.2126, 0.7152, 0.0722)},{every(encoded)},extractplanes=g,setsar=1[lightness]')
     filters.append(f'[{base_label}]format=gray16le,setsar=1[lightbase]')
-    filters.append(f"[lightbase][lightluma][lightness]mix=inputs=3:weights='1 {share:.6f} -{share:.6f}':scale=1,format=gray[lightshifted]")
+    filters.append(f"[lightbase][lightluma][lightness]mix=inputs=3:weights='1 {share:.6f} -{share:.6f}':scale=1,format={result}[lightshifted]")
     return 'lightshifted'
 
 
@@ -337,7 +337,11 @@ def temperature_balance(value: float) -> tuple[float, float]:
     return (strength, 0.0) if delta < 0 else (0.0, strength)
 
 
-def append_reference_luminance_filter(filters: list[str], input_label: str, plan: list[dict], fps: float) -> str:
+def append_reference_luminance_filter(filters: list[str], input_label: str, plan: list[dict], fps: float, deep: bool = False) -> str:
+    def tone_curve(curve) -> str:
+        curves = f"curves=all='{ffmpeg_curve(curve)}'"
+        return f'format=gbrp16le,{curves},format=yuv444p10le' if deep else curves
+
     spans = [item for item in plan if item.get('end_frame') is None or int(item['end_frame']) > int(item['start_frame'])]
     if not spans:
         return input_label
@@ -345,7 +349,7 @@ def append_reference_luminance_filter(filters: list[str], input_label: str, plan
         curve = spans[0].get('curve') or [[0.0, 0.0], [1.0, 1.0]]
         if identity_curve(curve):
             return input_label
-        filters.append(f"[{input_label}]curves=all='{ffmpeg_curve(curve)}'[lumamerged]")
+        filters.append(f'[{input_label}]{tone_curve(curve)}[lumamerged]')
         return 'lumamerged'
 
     split_labels = ''.join(f'[lumasrc{index}]' for index in range(len(spans)))
@@ -356,7 +360,7 @@ def append_reference_luminance_filter(filters: list[str], input_label: str, plan
         end = item.get('end_frame')
         trim = f'trim=start_frame={start}' + (f':end_frame={max(start + 1, int(end))}' if end is not None else '')
         curve = item.get('curve') or [[0.0, 0.0], [1.0, 1.0]]
-        tone = '' if identity_curve(curve) else f",curves=all='{ffmpeg_curve(curve)}'"
+        tone = '' if identity_curve(curve) else f',{tone_curve(curve)}'
         filters.append(f'[lumasrc{index}]{trim},setpts=PTS-STARTPTS{tone}[lumaseg{index}]')
         output_labels.append(f'[lumaseg{index}]')
     filters.append(''.join(output_labels) + f'concat=n={len(output_labels)}:v=1:a=0[lumaconcat]')
@@ -364,7 +368,7 @@ def append_reference_luminance_filter(filters: list[str], input_label: str, plan
     return 'lumamerged'
 
 
-def append_source_alpha_mask(filters: list[str], args, feather: int, *, horizontal: bool, vertical: bool, width: int, height: int, source_label: str) -> tuple[str, str]:
+def append_source_alpha_mask(filters: list[str], args, feather: int, *, horizontal: bool, vertical: bool, width: int, height: int, source_label: str, deep: bool = False) -> tuple[str, str]:
     """Build the source overlay's alpha as its own gray stream.
 
     Computing the alpha inside an rgba geq costs one interpreted expression per
@@ -384,7 +388,8 @@ def append_source_alpha_mask(filters: list[str], args, feather: int, *, horizont
     if getattr(args, 'source_black_transparent', False):
         expr = source_alpha_expr(args, feather, horizontal=horizontal, vertical=vertical, sampler=source_luma_max_expr)
         filters.extend([
-            f'[{source_label}]split[srcrgb][srckey]',
+            # split gives both the same format; the 8-bit key must not pull the picture down with it.
+            f"[{source_label}]{'format=yuv444p10le,' if deep else ''}split[srcrgb][srckey]",
             '[srckey]format=gbrp,extractplanes=g+b+r[srckeyg][srckeyb][srckeyr]',
             '[srckeyg][srckeyb]blend=all_mode=lighten[srckeygb]',
             '[srckeygb][srckeyr]blend=all_mode=lighten,format=gray[srcluma]',
@@ -396,6 +401,19 @@ def append_source_alpha_mask(filters: list[str], args, feather: int, *, horizont
         f"color=c=black:s={width}x{height}:d=1,trim=end_frame=1,format=gray,geq=lum='{expr}'[srcalphamask]"
     )
     return source_label, 'srcalphamask'
+
+
+def append_alpha_merge(filters: list[str], picture: str, alpha: str, name: str, deep: bool) -> None:
+    """Give a picture its transparency. FFmpeg's alphamerge works in 8 bit only, so a 10-bit film puts the planes together."""
+    if deep:
+        # Every plane on its own: next to a colour picture FFmpeg would turn the mask into one, and nothing would be opaque.
+        filters.append(f'[{picture}]{store_colours(WORKING_COLOURS)},format=yuv444p10le,setsar=1,extractplanes=y+u+v[{name}y][{name}u][{name}v]')
+        # mergeplanes ends with its shortest input, and the mask may be a single picture.
+        filters.append(f'[{alpha}]format=gray10le,setsar=1,tpad=stop=-1:stop_mode=clone[{name}alpha]')
+        filters.append(f'[{name}y][{name}u][{name}v][{name}alpha]mergeplanes=0x00102030:yuva444p10le[{name}m]')
+    else:
+        filters.append(f'[{picture}]format=rgba[{name}rgba]')
+        filters.append(f'[{name}rgba][{alpha}]alphamerge[{name}m]')
 
 
 def canvas_feather(args, canvas: tuple[int, int], base_size: tuple[int, int]) -> int:
@@ -553,6 +571,10 @@ def build_filter(args, has_color, fps: float, has_outpainted: bool = True, sourc
     sat = max(0.0, normalized_percent(args.saturation, 0.82))
     color_opacity = max(0.0, min(1.0, normalized_percent(args.color_opacity, 1.0)))
     fps_text = f"{fps:.8f}"
+    # The H.264 film is put together in 8 bit, as it always was. The other formats keep 10 bit all the way.
+    encoder = getattr(args, 'encoder', film_format.H264)
+    deep = film_format.is_deep(encoder)
+    full, grey, overlay = ('yuv444p10le', 'gray10le', 'overlay=format=yuv444p10:') if deep else ('yuv444p', 'gray', 'overlay=')
     crop = source_crop_filter(args)
     color_input = 2 if has_outpainted else 1
     has_keep_mask = getattr(args, 'custom_mask', None) or getattr(args, 'frame_masks', None)
@@ -601,6 +623,7 @@ def build_filter(args, has_color, fps: float, has_outpainted: bool = True, sourc
                 width=placement.width,
                 height=placement.height,
                 source_label='src',
+                deep=deep,
             )
             canvas_keep = custom_mask_input is not None and bool(shifts)
             if canvas_keep:
@@ -622,17 +645,13 @@ def build_filter(args, has_color, fps: float, has_outpainted: bool = True, sourc
                     f'[{alpha_label}][customkeep]blend=all_mode=multiply[srcalphacustom]',
                 ])
                 alpha_label = 'srcalphacustom'
-            filters.append(f'[{rgb_label}]format=rgba[srcrgba]')
-            filters.append(f'[srcrgba][{alpha_label}]alphamerge[srcm]')
+            append_alpha_merge(filters, rgb_label, alpha_label, 'src', deep)
             if canvas_keep:
-                filters.extend([
-                    f'[base][srcm]overlay=x={overlay_x}:y={overlay_y}[shifted]',
-                    '[shifted]format=rgba[shiftedrgba]',
-                    '[shiftedrgba][customkeep]alphamerge[shiftedm]',
-                    '[basekeep][shiftedm]overlay=x=0:y=0[merged]',
-                ])
+                filters.append(f'[base][srcm]{overlay}x={overlay_x}:y={overlay_y}[shifted]')
+                append_alpha_merge(filters, 'shifted', 'customkeep', 'shifted', deep)
+                filters.append(f'[basekeep][shiftedm]{overlay}x=0:y=0[merged]')
             else:
-                filters.append(f'[base][srcm]overlay=x={overlay_x}:y={overlay_y}[merged]')
+                filters.append(f'[base][srcm]{overlay}x={overlay_x}:y={overlay_y}[merged]')
         else:
             filters = [
                 f'[0:v]setpts=N/({fps_text}*TB),fps=fps={fps_text}{scale_base},setsar=1[base0]',
@@ -643,20 +662,22 @@ def build_filter(args, has_color, fps: float, has_outpainted: bool = True, sourc
             ]
     else:
         filters = [
-            f'[0:v]setpts=N/({fps_text}*TB),fps=fps={fps_text},{crop}setsar=1,format=yuv444p[merged]',
+            f'[0:v]setpts=N/({fps_text}*TB),fps=fps={fps_text},{crop}setsar=1,format={full}[merged]',
         ]
-    base_label = append_reference_luminance_filter(filters, 'merged', luminance_plan or [], fps) if has_color else 'merged'
+    base_label = append_reference_luminance_filter(filters, 'merged', luminance_plan or [], fps, deep) if has_color else 'merged'
+    matrix = delivery_colours(base_size[1] if base_size else out_h or (source_size[1] if source_size else 0))
     if has_color:
         red, blue = temperature_balance(args.temperature)
-        matrix = delivery_colours(base_size[1] if base_size else out_h or (source_size[1] if source_size else 0))
         filters.append(f'[{color_input}:v]setpts=N/({fps_text}*TB),fps=fps={fps_text}[col0]')
         filters.append(f'[col0][{base_label}]scale2ref=w=iw:h=ih[colscaled][mergedref]')
-        filters.append(f'[colscaled]eq=saturation={sat}:brightness=0:contrast=1,colorbalance=rs={red:.4f}:bs={blue:.4f},split=2[colrgb][colrgb1]')
-        filters.append(f'[colrgb]{store_colours(matrix)},format=yuv444p[colfmt]')
-        filters.append('[mergedref]format=yuv444p[basefmt]')
+        # eq knows 8 bit only; the same saturation in 10 bit is the distance of the two colour planes from their middle.
+        saturate = f"format=yuv444p10le,lutyuv=u='512+(val-512)*{sat}':v='512+(val-512)*{sat}',format=gbrp16le" if deep else f'eq=saturation={sat}:brightness=0:contrast=1'
+        filters.append(f'[colscaled]{saturate},colorbalance=rs={red:.4f}:bs={blue:.4f},split=2[colrgb][colrgb1]')
+        filters.append(f'[colrgb]{store_colours(matrix)},format={full}[colfmt]')
+        filters.append(f'[mergedref]format={full}[basefmt]')
         if color_opacity < 1.0:
             filters.append('[basefmt]split=2[basefmt1][baseluma]')
-            filters.append(f'[basefmt1][colfmt]blend=all_expr=A*(1-{color_opacity:.6f})+B*{color_opacity:.6f},format=yuv444p[colblend]')
+            filters.append(f'[basefmt1][colfmt]blend=all_expr=A*(1-{color_opacity:.6f})+B*{color_opacity:.6f},format={full}[colblend]')
             color_source, base_label = 'colblend', 'baseluma'
         else:
             color_source, base_label = 'colfmt', 'basefmt'
@@ -664,20 +685,22 @@ def build_filter(args, has_color, fps: float, has_outpainted: bool = True, sourc
         if luminance_share > 0:
             filters.append(f'[{color_source}]split=2[colchroma][colluma]')
             filters.append(f'[{base_label}]extractplanes=y,setsar=1[baseyraw0]')
-            baseyraw = append_colour_lightness(filters, 'baseyraw0', 'colrgb1', matrix, color_opacity)
+            baseyraw = append_colour_lightness(filters, 'baseyraw0', 'colrgb1', matrix, color_opacity, grey)
             frame_height = out_h or (base_size[1] if base_size else (source_size[1] if source_size else None))
-            basey = append_color_luminance(filters, baseyraw, 'colluma', luminance_share, color_luminance_sigma(frame_height))
+            basey = append_color_luminance(filters, baseyraw, 'colluma', luminance_share, color_luminance_sigma(frame_height), grey)
             filters.append(f'[{basey}]setsar=1[basey];[colchroma]extractplanes=u+v[colu0][colv0]')
         else:
             filters.append(f'[{base_label}]extractplanes=y,setsar=1[basey0];[{color_source}]extractplanes=u+v[colu0][colv0]')
-            filters.append(f"[{append_colour_lightness(filters, 'basey0', 'colrgb1', matrix, color_opacity)}]setsar=1[basey]")
+            filters.append(f"[{append_colour_lightness(filters, 'basey0', 'colrgb1', matrix, color_opacity, grey)}]setsar=1[basey]")
         filters.append('[colu0]setsar=1[colu];[colv0]setsar=1[colv]')
         final_frame = max((int(item['end_frame']) for item in (luminance_plan or []) if item.get('end_frame') is not None), default=0)
         output_label = 'vouttimed' if final_frame else 'vout'
-        output_format = 'yuv444p10le' if getattr(args, 'intermediate_profile', '') == 'lossless' else 'yuv420p'
-        filters.append(f'[basey][colu][colv]mergeplanes=0x001020:yuv444p,setsar=1,format={output_format},{tag_colours(matrix)}[{output_label}]')
+        output_format = 'yuv444p10le' if getattr(args, 'intermediate_profile', '') == 'lossless' else film_format.PICTURE[encoder]
+        filters.append(f'[basey][colu][colv]mergeplanes=0x001020:{full},setsar=1,format={output_format},{tag_colours(matrix)}[{output_label}]')
         if final_frame:
             filters.append(f'[{output_label}]trim=end_frame={final_frame},setpts=N/({fps_text}*TB),fps=fps={fps_text}[vout]')
+    elif deep:
+        filters.append(f'[merged]{store_colours(matrix)},format={film_format.PICTURE[encoder]}[vout]')
     else:
         filters.append('[merged]copy[vout]')
     return ';'.join(filters)
@@ -733,9 +756,12 @@ def run(args):
     # Check the size the composite should come out at, not the outpainted clip's: delivery
     # and native-resolution composites are deliberately a different size from their base.
     width, height = expected_size if expected_size else (None, None)
-    if not args.force and resumable_output(output, sig, video_like=outpainted or source, width=width, height=height):
+    def fits(signed):
+        return resumable_output(output, signed, video_like=outpainted or source, width=width, height=height)
+    if not args.force and film_subtitles.reuse(ffmpeg, output, sig, args.subtitles, fits):
         print(f'Reuse composite: {output}')
         return 0
+    film_format.require(ffmpeg, args.encoder)
     fps = probe_fps(ffmpeg, source)
     luminance_plan = []
     if colorized and args.reference_luminance_match:
@@ -762,7 +788,9 @@ def run(args):
     args.frame_masks = str(frame_archive) if custom_keep and custom_keep.suffix == '.mkv' else None
     cmd = [ffmpeg, '-y']
     inputs, audio_input = input_args(outpainted, source, colorized, custom_keep)
-    cmd += inputs
+    output.parent.mkdir(parents=True, exist_ok=True)
+    subtitles = None if args.dry_run else film_subtitles.fitting(ffmpeg, args.subtitles, output)
+    cmd += [*inputs, *film_subtitles.input_args(subtitles)]
     offsets = source_offsets(args)
     outpainted_size = probe_dimensions(ffmpeg, outpainted) if offsets else None
     if offsets:
@@ -770,11 +798,8 @@ def run(args):
         print(f'Source offsets from the outpaint chunks: {moves}', flush=True)
     cmd += ['-filter_complex', build_filter(args, bool(colorized), fps, bool(outpainted), source_size, base_size, luminance_plan, offsets, outpainted_size), '-map', '[vout]', '-map', audio_input, '-r', f'{fps:.8f}', '-fps_mode', 'cfr']
     partial = output.with_name(f"{output.stem}.partial.{os_safe_pid()}{output.suffix}")
-    cmd += encoder_args(args)
-    if args.encoder == 'prores':
-        cmd += ['-c:a', 'pcm_s16le']
-    else:
-        cmd += ['-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart']
+    cmd += [*film_format.codec_args(args.encoder, args.crf, args.preset), *film_format.audio_args(args.encoder), *film_format.container_args(args.encoder)]
+    cmd += film_subtitles.output_args(ffmpeg, subtitles, inputs.count('-i'))
     expected_frames = 0 if args.dry_run else count_video_packets(ffmpeg, outpainted or source)
     if expected_frames > 0:
         cmd += ['-t', picture_seconds(expected_frames, fps)]
@@ -788,15 +813,17 @@ def run(args):
     duration = probe_duration(ffmpeg, outpainted or source)
     if duration > 0:
         print(f'Composite frames: {max(1, int(round(duration * fps)))} at {fps:.6f} fps', flush=True)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(cmd, check=True)
+    try:
+        subprocess.run(cmd, check=True)
+    finally:
+        film_subtitles.forget(subtitles)
     frames = count_video_packets(ffmpeg, partial)
     # A frame or two may go to rounding in the layers' own lengths; anything more is a broken composite.
     if expected_frames > 0 and abs(frames - expected_frames) > 2:
         partial.unlink(missing_ok=True)
         raise RuntimeError(f'The composite came out with {frames} frame(s) instead of {expected_frames}; it was not saved.')
     replace_with_retry(partial, output)
-    write_signature(output, sig)
+    write_signature(output, film_subtitles.noted(sig, args.subtitles))
     print(f'Wrote composite: {output}')
     return 0
 
@@ -837,7 +864,8 @@ def build_parser():
     parser.add_argument('--crop-right', type=int, default=0)
     parser.add_argument('--crop-top', type=int, default=0)
     parser.add_argument('--crop-bottom', type=int, default=0)
-    parser.add_argument('--encoder', choices=['h264', 'prores'], default='h264')
+    parser.add_argument('--encoder', choices=film_format.FORMATS, default=film_format.H264, help='Format of the finished film.')
+    parser.add_argument('--subtitles', help='Subtitles of the source film for this part of it (see film_subtitles.py).')
     parser.add_argument('--crf', type=int, default=16)
     parser.add_argument('--preset', default='slow')
     parser.add_argument('--intermediate-profile', choices=['low', 'medium', 'high', 'lossless'], default='')

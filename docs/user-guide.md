@@ -159,7 +159,7 @@ A source is one video, or a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TI
 
 **Films from television, DVD or a phone.** Such files often hold half pictures (interlaced), film stretched to 30 pictures a second for NTSC, or pictures at an uneven pace. ARP checks this when you choose a film, says so on Overview and then works on a copy with whole pictures at an even pace. Film pictures come back without loss; from video cameras, the missing lines are calculated. Films from a DVD or from television are also often stored squeezed, and only the player stretches them; the copy has their true shape, so that nobody ends up too thin or too wide. Films from before about 1930 have 16 to 22 pictures a second, and their files show some of them twice to reach 24 or 30; the copy has each picture once, with the same length and sound, because dust and movement cannot be told from two equal pictures. Drawn films, which hold their drawings on purpose, keep all of theirs. Untick **Use the repaired copy** if you do not want that. The file you chose is never changed.
 
-Working files go to `intermediate/`, shot lists to `manifests/` and finished films to `output/reassembled/`.
+Working files go to `intermediate/`, shot lists to `manifests/` and finished films to `output/reassembled/`, or to `output/finished/` for a film that was only restored.
 
 **Stopping and continuing.** You can stop at any time and start again later. Every stage remembers the settings and inputs it was made with, keeps what still fits and makes the rest again. **Force** on a stage makes everything of it again.
 
@@ -454,6 +454,18 @@ Preview and tune the final blend: outpainted video at the bottom, original sourc
 ### Output
 
 Once recomposition finishes, the Output tab plays the final render.
+
+**Format of the finished film** decides how the film is saved. All steps that write a finished film (Recomposition, the soundtrack, Upscaling) follow it, so choose it before they run: another format later makes them run again.
+
+| Format | File | For |
+|---|---|---|
+| **H.264, plays everywhere** (as before) | `.mp4`, 8 bit | Watching on any device. |
+| **HEVC, 10 bit** | `_10bit.mp4` | Soft gradients without stripes, on newer televisions and computers. |
+| **ProRes 422 HQ, master file** | `.mov`, 10 bit, uncompressed sound | A distributor, a cinema or an editor. About 80 GB for one hour in Full HD. |
+
+A film that was only restored stays a working file at first (**As ARP works with it**). Choose a format, and ARP saves it as a film file in one more step. A browser cannot play ProRes, and not every browser plays HEVC; the page says so then. HEVC and ProRes may need a licence of their own when you sell films or devices, see [the licence notes](model-license-audit.md).
+
+**Subtitles** of the source film are taken over into the finished film, also for a part of the film, where they start at the right moment. Text subtitles fit into every format. Subtitles that are pictures, as on DVD and Blu-ray, do not fit into MP4 and MOV files: the page and the log name the ones that are left out. A film that was only restored and stays as ARP works with it is saved as `.mkv` and keeps them all.
 
 ![Output tab](../assets/screenshots/walkthrough/arp-walkthrough-output.jpg)
 

@@ -194,6 +194,7 @@ function renderSignature() {
     recomp_layout: state.recomp_layout,
     upscale_preview: state.upscale_preview,
     output_selection: state.output_selection,
+    finished_film: state.finished_film,
     source_previews: state.source_previews,
     source_info: state.source_info,
     source_monochrome: state.source_monochrome,
@@ -472,6 +473,7 @@ function availableTabs() {
   const tabs = ['global'];
   let colorBibleInserted = false;
   for (const st of state.stages) {
+    if (st.key === 'film') continue; // has no settings; its film is on the Output page
     if (st.key === 'references' && !colorBibleInserted) {
       tabs.push('color_bible');
       colorBibleInserted = true;

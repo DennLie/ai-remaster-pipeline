@@ -8,6 +8,7 @@ const NEXT_STEP_TASKS = {
   recomp: 'Put picture, colour and sound together',
   audio: 'Make a soundtrack',
   upscale: 'Enlarge the finished film',
+  film: 'Save the finished film',
   outpaint: 'Extend the picture',
 };
 
