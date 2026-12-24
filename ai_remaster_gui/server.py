@@ -72,7 +72,7 @@ from .manifests import (
 from .color_bible_autofill import installed_tracker
 from .color_bible_autofill_api import MASKS_LABEL, waiting as color_bible_waiting
 from .commercial_policy import blocked_choices, permitted_settings, pipeline_issues, stage_issue
-from .models import CLEANUP_NEGATIVE_PROMPT, CLEANUP_PROMPT, COLORIZE_STAGE_KEYS, SHOT_STAGE_KEYS, STAGES, Stage, output_stage
+from .models import CLEANUP_NEGATIVE_PROMPT, CLEANUP_PROMPT, COLORIZE_STAGE_KEYS, SHOT_STAGE_KEYS, STAGES, Stage, chosen_sound, generated_sounds, output_stage
 from .denoise_matrix import offered as denoise_matrix_offered, parse_frames as denoise_matrix_parse_frames, export_identity as denoise_matrix_identity, output_path as denoise_matrix_output, validate_variants as denoise_matrix_validate_variants
 from .denoise_review import review_pair as denoise_review_pair
 from .denoise_review import output_ready as comparison_output_ready
@@ -88,6 +88,7 @@ from . import stabilization as stabilization_stage
 from . import dust as dust_stage
 from . import stage_plan
 from . import film_output
+from . import own_sound
 from . import scene_advice, scene_settings
 from . import scenes_api
 from . import start_check
@@ -2446,7 +2447,7 @@ class PipelineApp:
 
     def audio_stems_state(self) -> list[dict[str, str | int | bool]]:
         source_text = self.soundtrack_source_for()
-        if not source_text:
+        if not source_text or chosen_sound(self.settings.get("audio", {})):
             return []
         source = resolve(source_text)
         work_dir = ROOT / ".cache" / "audio" / safe_stem(aid.film_name(source))
@@ -2829,6 +2830,8 @@ class PipelineApp:
                 ("generating sfx chunk", 62, "Generating sound effects (MMAudio)"),
                 ("wrote sfx stem", 85, "Sound effects ready"),
                 ("mixing audio stems", 90, "Mixing stems"),
+                ("reading the sound file", 10, "Reading the sound file"),
+                ("fitting the sound to the film", 40, "Fitting the sound to the film"),
                 ("muxing soundtrack", 96, "Muxing soundtrack"),
                 ("wrote soundtrack", 100, "Soundtrack written"),
                 ("reuse soundtrack", 100, "Soundtrack ready"),
@@ -3011,6 +3014,7 @@ class PipelineApp:
                 "outpaint_chunks": outpaint_chunks,
                 "shot_views": {"manifest": "", "rows": []},
                 "audio_stems": self.audio_stems_state() if view == "audio" else [],
+                "own_sound": own_sound.state(settings_snapshot) if view == "audio" else {},
                 "cache": cache,
                 "system_status": system_status(),
                 "running": running or bool(self.preparing),
@@ -3182,6 +3186,8 @@ class PipelineApp:
                 self.hydrate_stage_inputs('global')
                 self.save()
                 return
+        if stage == "audio" and "sound_file" in values:
+            values = {**values, "sound_file": chosen_sound(values)}
         if stage == 'enhancement':
             enhancement_stage.backend.options({**self.settings.get(stage, {}), **values})
         if stage == "deflicker":
@@ -3226,6 +3232,9 @@ class PipelineApp:
                         if tone_default is not None:
                             values.setdefault("colorize", "true" if tone_default else "false")
                     global_defaults, stage_defaults = source_defaults_for(source)
+                    self.settings.setdefault("audio", {}).update(sound_file="", sound_offset="0")     # they belong to the other film
+                    if own_sound.problem(self.settings):
+                        global_defaults["add_soundtrack"] = "false"     # nothing would make a sound
                     refused = permitted_settings(self.settings).get("global", {})
                     global_defaults.update({key: value for key, value in refused.items() if key in global_defaults})
                     for key, value in global_defaults.items():
@@ -3261,6 +3270,10 @@ class PipelineApp:
                 raise ValueError("Wait until the running step is finished, or stop it, before changing the film.")
             if problem := film_output.problem(wanted):
                 raise ValueError(problem)
+        if stage == "global" and is_true(values, "add_soundtrack") and not self.soundtrack_enabled():
+            # Switched on for a film to be sold: the page then offers a file, not models that are refused anyway.
+            refused = blocked_choices(self.settings).get("audio", {})
+            self.settings.setdefault("audio", {}).update(dict.fromkeys(refused, "false"))
         self.settings.setdefault(stage, {}).update({key: str(value) for key, value in values.items()})
         if stage == "global" and ({"source", "section_start", "section_end"} & set(values) or source_frames.repair_of(self.settings) != previous_repair):
             self.log.append(f"Loading source material: {self.settings['global'].get('source')}")
@@ -4565,6 +4578,8 @@ class PipelineApp:
         source = self.soundtrack_source_for() if stage_plan.pipeline_configured(self.settings) else self.soundtrack_source_for() or values.get("input_video", "")
         output = self.soundtrack_output(source, values)
         add(["--input", source, "--output", output, *self._film_arguments("audio")])
+        if chosen_sound(values):
+            return [*cmd, *own_sound.arguments(values)]
         add(["--comfy-dir", comfy_dir_for(config)])
         add(["--comfy-url", comfy_url_for(config)])
         add(["--comfy-output-root", comfy_output_root_for(config)])
@@ -4616,7 +4631,8 @@ class PipelineApp:
                 for start in scene_settings.changed(self.settings) for step, used in scene_settings.scene_steps(self.settings, scenes.settings[start])
             )
         return (
-            stage_key in {"outpaint", "audio", "upscale"}
+            stage_key in {"outpaint", "upscale"}
+            or (stage_key == "audio" and bool(generated_sounds(values)))
             or (stage_key == "colour" and values.get("method", "osi_masked_lab") not in {"openai", "cmnet2", "osi_masked_lab"})
             or (
                 stage_key == "references"
@@ -4692,7 +4708,7 @@ class PipelineApp:
         values = self.settings.get(stage_key, {})
         if stage_key == "outpaint" and values.get("outpaint_model") not in {"oumoumad", "wanvace", "h3"}:
             return not resolve_comfy_model_path(Path(comfy_dir_for(current_config())), OUTPAINT_LORA_DESTINATION).exists() and not outpaint_handoff_marker_path().exists()
-        if stage_key == "audio" and is_true(values, "create_music", "true"):
+        if stage_key == "audio" and "create_music" in generated_sounds(values):
             checkpoint = values.get("music_checkpoint", STABLE_AUDIO_DEFAULT_CHECKPOINT)
             return not stable_audio_checkpoint_path(checkpoint).exists() and not stable_audio_handoff_marker_path(checkpoint).exists()
         return False
@@ -4789,12 +4805,12 @@ class PipelineApp:
         if stage_key == "audio":
             self.hydrate_stage_inputs("audio")
             audio_values = self.settings.get("audio", {})
-            if not is_true(audio_values, "create_music", "true") and not is_true(audio_values, "create_sfx", "true"):
-                return False, "Enable Create Music and/or Create Sound Effects on the Audio tab."
+            if problem := own_sound.problem(self.settings):
+                return False, problem
             source_text = self.soundtrack_source_for()
             if not source_text or not resolve(source_text).exists():
                 return False, self.missing_step(stage_key, "No finished video is available to add a soundtrack to yet. Run Recomposition first when earlier phases are enabled.")
-            if is_true(audio_values, "create_music", "true") and audio_values.get("compute", "local") != "runpod":
+            if "create_music" in generated_sounds(audio_values) and audio_values.get("compute", "local") != "runpod":
                 ok, message = stable_audio_browser_handoff(audio_values.get("music_checkpoint", STABLE_AUDIO_DEFAULT_CHECKPOINT))
                 if not ok:
                     return False, message
@@ -6846,7 +6862,7 @@ def soundtrack_output_for(source_text: str, values: dict[str, str], film: str = 
     source = resolve(source_text)
     music = is_true(values, "create_music", "true")
     sfx = is_true(values, "create_sfx", "true")
-    ident = aid.soundtrack_identity(aid.safe_stem(aid.film_name(source)), music, sfx)
+    ident = aid.soundtrack_identity(aid.safe_stem(aid.film_name(source)), music, sfx, own=bool(chosen_sound(values)))
     # Without a film format the picture is copied, and a .mov can hold what an MP4 cannot.
     extension = "mov" if source.suffix.lower() == ".mov" and not film else "mp4"
     path = ROOT / "output" / "with_soundtrack" / aid.artifact_name(aid.source_word(aid.film_name(source)), "audio", ident, extension)

@@ -50,6 +50,14 @@ function sourceInfoHtml(info) {
 // Help text shown under stage fields. Keys are "<stage>.<field>" with a bare
 // "<field>" fallback for keys that are unique across stages.
 const FIELD_DESCRIPTIONS = {
+  'audio.sound_file':
+    'WAV, FLAC, MP3, M4A, AAC, OGG or Opus. If you want to sell the film, you need the right to use this sound.',
+  'audio.sound_gain_db':
+    '0 leaves your sound as loud as it is in the file.',
+  'audio.sound_fade':
+    'So that your sound does not break off with the last picture. 0 switches it off.',
+  'audio.sound_offset':
+    '5 begins five seconds after the first picture. -5 leaves out the first five seconds of your sound.',
   'deflicker.method':
     'Along the motion is the default: it tells flicker from light that is meant to change. Localized short-clip mode is for reference tests; Localized Streaming processes entire films with bounded memory and approximate scene/fade protection. Both Localized modes are research-only, not validated.',
   'deflicker.localized_confirm_single_shot':
@@ -406,12 +414,13 @@ function fieldHtml(st, field, opts = {}) {
     <input data-field="${key}" data-kind="${kind}" type="${kind === 'number' ? 'number' : 'text'}" step="any" value="${esc(value)}"${placeholderAttr}${disabledAttr}${title}>
   `;
 
-  if (['file', 'folder', 'save'].includes(kind)) {
+  if (['file', 'folder', 'save', 'sound'].includes(kind)) {
     return wrap(`
       <label${title}>${label}</label>
       <div class="field-row">
         ${input}
         <button type="button" onclick="browseField('${st.key}','${key}','${kind}')"${disabledAttr}>Browse</button>
+        ${kind === 'sound' && value ? `<button type="button" onclick="clearField('${st.key}','${key}')">Remove</button>` : ''}
       </div>
       ${inlineNote}
       ${fieldHelpHtml(help)}
@@ -547,6 +556,10 @@ function selectOptionLabel(key, option) {
   if (['enhancement_method', 'detail_method'].includes(key) && option === 'multiscale') return 'Fine and coarse edges (multiscale)';
   if (['enhancement_method', 'detail_method'].includes(key) && option === 'richardson_lucy') return 'Against blur (Richardson-Lucy)';
   if (key === 'compute' && option === 'local') return 'This computer';
+  if (key === 'sound_original' && option === 'replace') return 'Replace it with my sound';
+  if (key === 'sound_original' && option === 'mix') return 'Keep it and mix my sound in';
+  if (key === 'sound_end' && option === 'once') return 'Quiet after it';
+  if (key === 'sound_end' && option === 'repeat') return 'Repeat it until the film ends';
   if (key === 'compute' && option === 'runpod') return 'RunPod cloud worker';
   if (key === 'outpaint_model' && option === 'official') return '2.3 - Official LoRA';
   if (key === 'outpaint_model' && option === 'ltx25') return '2.5 - Official LoRA';
@@ -632,6 +645,8 @@ const RANGE_FIELD_UNITS = {
   color_opacity: '%',
   color_luminance: '%',
   ltx_chunk_seconds: ' s',
+  sound_gain_db: ' dB',
+  sound_fade: ' s',
 };
 
 const RANGE_NUDGE_FIELDS = new Set(['chunk_seconds', 'source_fidelity', 'edge_left', 'edge_right', 'edge_top', 'edge_bottom', 'feather_pixels', 'saturation', 'temperature', 'color_opacity', 'color_luminance']);
@@ -949,6 +964,7 @@ function drawStage(st) {
   if (st.key === 'stabilize') return drawDenoise(st, s, expected, sp);
   if (st.key === 'dust') return drawDust(st);
   if (st.key === 'outpaint') return drawOutpaint(st, s, expected, sp);
+  if (st.key === 'audio') return drawAudio(st, expected, sp);
 
   document.getElementById('app').innerHTML = `
     <div class="grid">
@@ -958,7 +974,6 @@ function drawStage(st) {
         ${progressHtml(sp.percent, sp.label)}
         ${stageActionsHtml(st.key, `Run ${st.title}`)}
         ${st.fields.filter(f => isEssentialField(st.key, f)).map(f => fieldHtml(st, f)).join('')}
-        ${st.key === 'audio' ? audioStemLinksHtml() : ''}
         ${advancedHtml(`
           ${st.fields.filter(f => !isEssentialField(st.key, f)).map(f => fieldHtml(st, f)).join('')}
           ${shotOutputList(expected, null)}
@@ -1264,7 +1279,6 @@ const ESSENTIAL_FIELDS = {
   colour: ['method', 'osi_anchor_strength'],
   recomp: ['saturation', 'temperature', 'color_opacity'],
   upscale: ['method', 'auto_target_size', 'target_width', 'target_height', 'blend_strength'],
-  audio: ['create_music', 'create_sfx'],
 };
 
 function advancedShown() {

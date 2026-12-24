@@ -1770,3 +1770,8 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .settings-group > summary { padding:12px 0; cursor:pointer; font-size:15px; font-weight:600; }
 .settings-group[open] { padding-bottom:18px; }
 .saved-note { display:block; margin-top:4px; color:#75d6b9; }
+
+/* The soundtrack: the choices stand beside the film. */
+@media(min-width:900px) { .grid.audio-page { grid-template-columns:minmax(340px,460px) minmax(0,1fr); } }
+.own-sound { margin:12px 0; overflow-wrap:anywhere; }
+.own-sound audio { display:block; width:100%; margin-top:8px; }

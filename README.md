@@ -48,7 +48,7 @@ The line **Next** at the top of every page says what to do now, and its button d
 | Reference Generation | Colours one or more stills per shot | DDColor, Qwen Image Edit 2511, Qwen-Image-2.1, OpenAI | Add extra references to long shots. Each reference has its own prompt and seed. |
 | Colorization | Colours the video from the references | OSI Masked LAB (default), LTX Colorizer, CMNET2, ColorMNet, Deep Exemplar, OpenAI | LTX Colorizer can change shade as well as hue. Strength is set per shot and per reference. |
 | Recomposition | Layers original, outpainted and colour together | FFmpeg / NumPy | Keeps the source centre intact and takes colour from the colour layer. |
-| Create Audio Track | Adds music and sound effects | Stable Audio Open, MMAudio | Optional. Audio is copy-muxed. |
+| Create Audio Track | Puts your own sound file on the film, or makes music and sound effects | None for your own file; Stable Audio Open, MMAudio | Optional. Your own file is allowed for commercial use, the models are not. The film keeps its length. |
 | Upscaling | Upscales to delivery resolution | FlashVSR, SeedVR2, LTX 2.5 Pixel Spatial, LTX 2.5 CQ Enhancer | Preview faces first. Per-shot AI strength blends with Lanczos. |
 
 - **Compute:** any stage can run on a **RunPod** cloud worker instead of the local GPU (API key in Settings).

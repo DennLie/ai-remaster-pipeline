@@ -10,6 +10,7 @@ from pathlib import Path
 import urllib.request
 
 from .config import ROOT, SCRIPTS, SETTINGS_FILE
+from .models import chosen_sound
 
 
 CLOUD_STAGE_KEYS = {
@@ -43,6 +44,8 @@ def high_memory_gpu_types(configured: str) -> str:
 
 
 def stage_uses_runpod(stage_key: str, values: dict[str, str]) -> bool:
+    if stage_key == "audio" and chosen_sound(values):
+        return False        # needs no graphics card, and sending the film would take longer than the work
     return values.get("compute", "local") == "runpod"
 
 

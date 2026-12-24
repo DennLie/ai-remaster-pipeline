@@ -126,3 +126,10 @@ test('a page that has to wait has the button for the first open step before it',
   assert.match(page({...waiting,running:true}).here.earlierStepHtml('recomp'),/disabled/);
   assert.match(page({...waiting,settings:{dust:{method:'off'}}}).here.earlierStepHtml('recomp'),/selectTab\('dust'\)" >Go to Dust/);
 });
+test('a film that gets a sound needs a file first, if no model makes one',()=>{
+  const sound=audio=>step({settings:{...film.settings,audio},phase_progress:{stages:[stage('recomp'),stage('audio',0)]}});
+  const off={create_music:'false',create_sfx:'false'};
+  assert.equal(sound(off).text,'Choose a sound for the film');assert.equal(sound(off).act,"selectTab('audio')");
+  assert.equal(sound({...off,sound_file:'D:/a.wav'}).text,'Put your sound on the film');
+  assert.equal(sound({create_music:'true',create_sfx:'false'}).text,'Make a soundtrack');
+});

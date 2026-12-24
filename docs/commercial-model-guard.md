@@ -56,6 +56,7 @@ reporting enabled. Existing outputs are not audited.
 | Keyframe still segmenters (`evf_sam2`, `florence2`, `birefnet`, `oneformer`, `grounding_dino`, `rf_detr_seg`, `sam21_image`) | Allowed (OSI) | Apache-2.0 / MIT still-image segmentation models generating binary masks and JSON sidecars |
 | Mask2Former (`mask2former`) | Blocked | Code is MIT, but every published checkpoint is CC BY-NC 4.0 |
 | Keyframe still segmenters (`sam3_image`, `sam31_image`) | Blocked | Meta SAM License — non-commercial / benchmark-only unless guard override is explicitly active |
+| Own sound file (Create Audio Track) | Allowed | No model is involved. The rights to the sound are the user's own matter |
 | Stable Audio Open / MMAudio | Pending audit, blocked | Weight and dependency terms need review |
 | FlashVSR / SeedVR2 upscale | Allowed (OSI) | Apache-2.0 weights; only the model files listed in the registry. The guard checks the selected model name, not the file content on disk |
 | LTX 2.5 Pixel Spatial upscale | Blocked until confirmed | Revenue limit, LoRA and text encoder, see below |

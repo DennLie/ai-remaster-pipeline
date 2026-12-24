@@ -59,7 +59,11 @@ function nextStep(now) {
     if (bible.masks) return { text: `Make ${bible.masks} mask${bible.masks === 1 ? '' : 's'} for the chosen colours, then colourise`, then, ...finish };
   }
   const redo = next.label.startsWith('Changed');
-  const task = NEXT_STEP_TASKS[next.key];
+  const audio = now.settings?.audio || {};
+  if (next.key === 'audio' && !audio.sound_file && audio.create_music === 'false' && audio.create_sfx === 'false') {
+    return { text: 'Choose a sound for the film', button: `Go to ${next.stage}`, act: "selectTab('audio')", then };
+  }
+  const task = next.key === 'audio' && audio.sound_file ? 'Put your sound on the film' : NEXT_STEP_TASKS[next.key];
   if (task && coloured && ['shots', 'references'].includes(next.key) && !redo) {
     const stills = bible.searched ? task : 'Make one coloured still for every shot and look for objects';
     return {

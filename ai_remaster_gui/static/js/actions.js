@@ -2072,8 +2072,13 @@ async function browseField(stageKey, fieldKey, kind) {
 
   if (result.path) {
     el.value = result.path;
-    await saveStage(stageKey);
+    await saveStage(stageKey, kind === 'sound');
   }
+}
+
+async function clearField(stageKey, fieldKey) {
+  document.querySelector(`[data-field="${fieldKey}"]`).value = '';
+  await saveStage(stageKey, true);
 }
 
 async function showCommand(key) {
@@ -2094,6 +2099,7 @@ async function confirmOverwrite(key) {
 async function runStage(key) {
   if (key === 'recomp') releaseFinalOutputVideos();
   if (key === 'upscale') releaseFinalOutputVideos();
+  if (key === 'audio') releaseVideosOf((state.expected_outputs?.audio || [])[0]);
   if (active === key && !await saveStage(key)) return;  // the fields of another page are not settings of this step
   if (key === 'references' && (settings('references').method || 'qwen') === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before running OpenAI Reference Generation.');
@@ -2132,6 +2138,10 @@ function releaseFinalOutputVideos() {
   const output = ((state.expected_outputs && state.expected_outputs.output) || [])[0]
     || settings('recomp').output
     || '';
+  releaseVideosOf(output);
+}
+
+function releaseVideosOf(output) {
   if (!output) return;
 
   const encoded = encodeURIComponent(output);

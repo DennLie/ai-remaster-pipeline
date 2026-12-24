@@ -205,6 +205,7 @@ function renderSignature() {
     shot_scenes: state.shot_scenes,
     outpaint_chunks: state.outpaint_chunks,
     audio_stems: state.audio_stems,
+    own_sound: state.own_sound,
     cache: state.cache,
     model_envs: state.model_envs,
     progress: state.progress,

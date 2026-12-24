@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Create an audio track (music score and/or synchronized sound effects) for a silent film
-and mux it onto the supplied render without re-encoding the video.
+"""Put a sound file of the user's own on a film, or create an audio track (music score and/or
+synchronized sound effects) for a silent one, and mux it onto the supplied render without
+re-encoding the video.
 
-Pipeline:
+With ``--sound-file`` only FFmpeg works: the sound is made as long as the film (see
+``film_sound.py``) and muxed as in step 5. Nothing is generated or downloaded then.
+
+Pipeline without it:
   1. Probe the input video (duration / fps).
   2. Music (optional): detect scenes, caption a representative frame per scene with a local
      Qwen-VL node, generate a Stable Audio cue per scene, trim/pad each to its scene length,
@@ -47,6 +51,7 @@ from common import (
 
 import audio_models
 import film_format
+import film_sound
 import film_subtitles
 from stream_copy import picture_seconds
 
@@ -467,9 +472,71 @@ def signature(args: argparse.Namespace, source: Path, caption_backend: str = "")
     }
 
 
+def own_sound_signature(args: argparse.Namespace, source: Path, sound: Path) -> dict[str, Any]:
+    return {
+        **({"film_format": args.film_format} if args.film_format else {}),
+        "version": 1,
+        "tool": "create_audio_track.py",
+        "source": root_relative(source),
+        "source_fingerprint": file_fingerprint(source),
+        "sound": root_relative(sound),
+        "sound_fingerprint": file_fingerprint(sound),
+        "original": args.sound_original,
+        "end": args.sound_end,
+        "gain_db": args.sound_gain_db,
+        "fade": args.sound_fade,
+        "offset": args.sound_offset,
+    }
+
+
+def run_own_sound(args: argparse.Namespace) -> int:
+    source, sound, output = resolve_path(args.input), resolve_path(args.sound_file), resolve_path(args.output)
+    if not source.exists():
+        raise FileNotFoundError(f"Input video not found for soundtrack: {source}")
+    ffmpeg = find_ffmpeg(args.ffmpeg)
+    known = film_sound.about(ffmpeg, sound)
+    if known["problem"]:
+        raise SystemExit(known["problem"])
+    sig = own_sound_signature(args, source, sound)
+    if not args.force and film_subtitles.reuse(ffmpeg, output, sig, args.subtitles, lambda signed: resumable_output(output, signed, video_like=source)):
+        print(f"Reuse soundtrack video: {output}", flush=True)
+        return 0
+    if args.dry_run:
+        print(f"Would put {sound} on {source} -> {output}", flush=True)
+        return 0
+    if args.film_format:
+        film_format.require(ffmpeg, args.film_format)
+    info = video_info(source)
+    print(f"Source video: {info['width']}x{info['height']}, {info['fps']:.4g} fps, {info['duration']:.2f}s; sound file: {known['seconds']:.2f}s", flush=True)
+    if problem := film_sound.misplaced(known["seconds"], args.sound_offset, info["duration"]):
+        raise SystemExit(problem)
+    fitted = film_sound.prepare(
+        ffmpeg, sound, source, float(picture_seconds(info["frames"], info["fps"])), ROOT / ".cache" / "audio" / safe_stem(aid.film_name(source)),
+        original=args.sound_original, end=args.sound_end, gain_db=args.sound_gain_db, fade=args.sound_fade, offset=args.sound_offset,
+    )
+    try:
+        finish(args, ffmpeg, source, fitted, output, sig)
+    finally:
+        fitted.unlink(missing_ok=True)
+    return 0
+
+
+def finish(args: argparse.Namespace, ffmpeg: str, source: Path, sound: Path, output: Path, sig: dict[str, Any]) -> None:
+    print("Muxing soundtrack onto the video", flush=True)
+    subtitles = film_subtitles.fitting(ffmpeg, args.subtitles, output)
+    try:
+        mux_audio(ffmpeg, source, sound, output, args.film_format, subtitles)
+    finally:
+        film_subtitles.forget(subtitles)
+    write_signature(output, film_subtitles.noted(sig, args.subtitles))
+    print(f"Wrote soundtrack video: {output}", flush=True)
+
+
 def run(args: argparse.Namespace) -> int:
+    if args.sound_file:
+        return run_own_sound(args)
     if not args.music and not args.sfx:
-        raise SystemExit("Nothing to do: enable --music and/or --sfx.")
+        raise SystemExit("Nothing to do: choose a sound file with --sound-file, or enable --music and/or --sfx.")
     source = resolve_path(args.input)
     if not source.exists():
         raise FileNotFoundError(f"Input video not found for soundtrack: {source}")
@@ -513,14 +580,7 @@ def run(args: argparse.Namespace) -> int:
         print("Mixing audio stems", flush=True)
         mixed = mix_stems(ffmpeg, music_stem, sfx_stem, float(args.music_gain_db), float(args.sfx_gain_db), work_dir / "mixed.wav")
 
-        print("Muxing soundtrack onto the video", flush=True)
-        subtitles = film_subtitles.fitting(ffmpeg, args.subtitles, output)
-        try:
-            mux_audio(ffmpeg, source, mixed, output, args.film_format, subtitles)
-        finally:
-            film_subtitles.forget(subtitles)
-        write_signature(output, film_subtitles.noted(sig, args.subtitles))
-        print(f"Wrote soundtrack video: {output}", flush=True)
+        finish(args, ffmpeg, source, mixed, output, sig)
         return 0
     finally:
         if not args.dry_run and not getattr(args, "keep_comfy_loaded", False):
@@ -528,11 +588,17 @@ def run(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Create a music/SFX soundtrack for a silent film and mux it onto the video.")
+    parser = argparse.ArgumentParser(description="Put a sound file of your own on a film, or create music/SFX for a silent one, and mux it onto the video.")
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--film-format", choices=["", *film_format.FORMATS], default="", help="Format of the finished film. Without it, the picture is copied as it is.")
     parser.add_argument("--subtitles", default="", help="Subtitles of the source film for this part of it (see film_subtitles.py).")
+    parser.add_argument("--sound-file", default="", help="Sound file of your own to put on the film. Nothing is generated then.")
+    parser.add_argument("--sound-original", choices=[film_sound.REPLACE, film_sound.MIX], default=film_sound.REPLACE, help="What happens to the sound that the film has.")
+    parser.add_argument("--sound-end", choices=[film_sound.ONCE, film_sound.REPEAT], default=film_sound.ONCE, help="A sound file shorter than the film: silence after it, or play it again.")
+    parser.add_argument("--sound-gain-db", type=float, default=0.0)
+    parser.add_argument("--sound-fade", type=float, default=0.0, help="Seconds of fading where the film ends before the sound.")
+    parser.add_argument("--sound-offset", type=float, default=0.0, help="Seconds before the sound begins; a negative number leaves out its beginning.")
     parser.add_argument("--comfy-dir", default=config.get("comfy_dir", str(ROOT / "tools" / "comfyui")))
     parser.add_argument("--comfy-url", default=config.get("comfy_url", "http://127.0.0.1:8188"))
     parser.add_argument("--comfy-output-root", default=str(Path(config.get("comfy_dir", str(ROOT / "tools" / "comfyui"))) / "output"))

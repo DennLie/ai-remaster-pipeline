@@ -124,7 +124,7 @@ The page is shown in German or English, following the language of the browser. T
 
 ### RunPod cloud compute
 
-Every processing page has a **Compute** selector. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, under **Advanced settings → Cloud Compute**, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.
+Every processing page has a **Compute** selector; only your own sound file is always put on the film on this computer, because that takes no graphics card. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, under **Advanced settings → Cloud Compute**, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.
 
 Portable network storage is the default. It is independent of a physical GPU host, so ARP can replace an unavailable Pod and mount the same models and results on another compatible worker. Leave the volume ID blank and ARP creates it once in the configured data centre, then records both the volume and replacement Pod IDs automatically. The default is 100 GB standard storage in `EU-RO-1`; the Settings page shows the recurring rate before use. Choose a host-tied Pod volume instead if lower short-term storage cost matters more than portability. A network volume is data-centre-specific, so the GPU pool should contain several compatible cards available in that region.
 
@@ -183,6 +183,7 @@ The **Commercial model guard** is on by default; in **Settings** it is the tick 
 | Reference Generation | **Method: DDColor** (preset) | Qwen 2511 is blocked until you tick **Qwen Image Edit 2511 audited** in Settings, under **Advanced settings → Licences of single AI models**. |
 | Color Bible | Florence-2 and SAM 2.1 (preset) | Both are optional; without them you paint objects by hand. |
 | Colorization | **Method: OSI Masked LAB** (preset) | |
+| Create Audio Track | Your own sound file | No AI model involved. The models that make music and sound effects stay blocked. |
 | Upscaling | FlashVSR or SeedVR2 | Only the model files listed in the audit. The LTX 2.5 CQ Enhancer stays blocked: its LoRA has no licence. |
 
 **LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings, under **Advanced settings → Licences of single AI models**: **Company revenue under $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. Before you tick them:
@@ -472,6 +473,24 @@ Preview and tune the final blend: outpainted video at the bottom, original sourc
 **Reference luminance matching** compares each approved colour reference with its original black-and-white reference and derives a bounded tonal curve for that shot. The compositor applies one fixed curve across the entire shot before adding colour chroma, which brings the moving lighting and contrast closer to the reference without introducing frame-by-frame exposure flicker. It defaults to 70% strength so source shadow and highlight detail remain protected; disable it to retain the original monochrome luminance exactly.
 
 ![Recomposition tab](../assets/screenshots/walkthrough/arp-walkthrough-recomposition.jpg)
+
+### Create Audio Track
+
+Puts a sound on the film. Switch the step on in the Overview, open its page and choose **Your sound file**: WAV, FLAC, MP3, M4A, AAC, OGG or Opus. This needs no AI model, no ComfyUI and no download, and the commercial guard lets it pass. If you want to sell the film, you need the right to use the sound.
+
+The page plays your sound and says how its length fits the film. The film itself is never made longer or shorter. Its picture is copied as it is, unless the film still has to be saved in the format you chose on the page **Output**. Only the choices that matter for your file are shown:
+
+| Choice | Preset | What it does |
+|---|---|---|
+| **Sound that the film already has** | Replace it | Or keep it and mix your sound with it. |
+| **If your sound is shorter than the film** | Quiet after it | Or repeat it until the film ends. |
+| **Volume** | 0 dB | 0 leaves your sound as loud as it is in the file. |
+| **Fade out at the end** | 3 seconds | Shown when the film cuts your sound off or your sound is repeated. |
+| **Start of the sound** | 0 seconds | `5` begins five seconds after the first picture, `-5` leaves out the first five seconds of your sound. |
+
+The finished film has stereo sound; a file with more channels is mixed down. If you change the file or a choice, this step runs again, and Upscaling after it to take the new sound along. Another film starts without a sound file.
+
+Without a file, AI models can make music (Stable Audio Open) and sound effects (MMAudio) for a silent film. Their licences are not cleared for commercial use, so the guard refuses them, and they need ComfyUI and large downloads. See [the notes on these models](../workflows/audio/README.md).
 
 ### Output
 

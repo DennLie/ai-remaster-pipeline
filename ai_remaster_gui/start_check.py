@@ -13,11 +13,11 @@ from typing import Any
 
 from . import color_bible_autofill as autofill
 from . import color_bible_autofill_api as autofill_api
-from . import disk_space, film_output, lifecycle
+from . import disk_space, film_output, lifecycle, own_sound
 from .cloud import stage_uses_runpod
 from .config import SCRIPTS, comfy_dir_for
 from .image_segmenters import DEFAULT_IMAGE_SEGMENTER_REGISTRY
-from .models import STAGES
+from .models import STAGES, generated_sounds
 from .system_status import flashvsr_hardware_warning, system_status
 
 if str(SCRIPTS) not in sys.path:
@@ -52,7 +52,9 @@ def needs_comfy(stage_key: str, values: Values) -> bool:
         return (method or "qwen") not in {"openai", "ddcolor"} and values.get("reference_runner", "guided_only") != "ddcolor_only"
     if stage_key == "cleanup":
         return _on(values, "dearchive", "true")
-    return stage_key in {"outpaint", "audio", "upscale"}
+    if stage_key == "audio":
+        return bool(generated_sounds(values))
+    return stage_key in {"outpaint", "upscale"}
 
 
 # ── models ────────────────────────────────────────────────────────────────────
@@ -85,9 +87,10 @@ def hub_models(stage_key: str, values: Values) -> Iterator[tuple[list[dm.HfModel
     elif stage_key == "colour" and method == "ltx":
         yield [*dm.LTX_COLORIZE_MODELS, dm.QWEN_IMAGE_21_SHARED_MODELS[0]], 0
     elif stage_key == "audio":
-        if _on(values, "create_music", "true"):
+        generated = generated_sounds(values)
+        if "create_music" in generated:
             yield dm.MUSIC_MODELS, 0
-        if _on(values, "create_sfx", "true"):
+        if "create_sfx" in generated:
             yield dm.SFX_MODELS, 0
     elif stage_key == "upscale":
         if method == "ltx25cq":
@@ -181,6 +184,8 @@ def _permissions(app: Any, settings: Settings, steps: list[str]) -> Iterator[Ite
     asked = [key for key in steps if key not in cloud and app.waits_for_consent(key)]
     if asked:
         yield _item("The licence of a model has to be accepted first", "ARP opens the page for it when the step begins. Sign in there and accept the licence, then start again.", asked)
+    if "audio" in steps and (problem := own_sound.problem(settings)):
+        yield _item("There is no sound for the film yet", problem, ["audio"], page="audio")
     writers = [key for key in steps if key in film_output.WRITERS]
     if writers and (problem := film_output.problem(settings)):
         yield _item("The finished film cannot be saved in the chosen format", problem, writers, page="output")

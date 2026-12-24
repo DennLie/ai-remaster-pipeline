@@ -31,6 +31,7 @@ from .media import (
     media_clip_path,
     pipeline_source_text,
 )
+from .models import chosen_sound
 from .outpaint_guides import (
     _guide_source_seconds,
     accept_guide_edit,
@@ -126,12 +127,12 @@ LOOPBACK_HOSTNAMES = {"127.0.0.1", "localhost", "::1"}
 
 
 def served_source_paths() -> list[str]:
-    """The selected source video lives anywhere on disk, so its folder is added to the set of
-    directories the file-serving endpoints are allowed to read from."""
+    """The selected source video, and the sound file chosen for it, live anywhere on disk, so their
+    folders are added to the set of directories the file-serving endpoints are allowed to read from."""
     if state.APP is None or not hasattr(state.APP, "settings"):
         return []
-    source = state.APP.settings.get("global", {}).get("source", "")
-    return [source] if source else []
+    settings = state.APP.settings
+    return [path for path in (settings.get("global", {}).get("source", ""), chosen_sound(settings.get("audio", {}))) if path]
 
 
 def _parse_color_bible_ranges(raw: object) -> list[tuple[int, int]]:

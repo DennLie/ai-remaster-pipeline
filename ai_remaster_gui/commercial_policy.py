@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROOT
+from .models import chosen_sound, generated_sounds
 
 REGISTRY_PATH = ROOT / "configs" / "commercial_policy_registry.json"
 
@@ -489,9 +490,10 @@ def _stage_reasons(
         elif image_segmenter not in allowed_image_segmenters:
             reasons.append(f"unknown keyframe image segmenter {image_segmenter!r} has not been reviewed")
     elif stage == "audio":
-        if _on(values, "create_music", "true"):
+        generated = generated_sounds(values)
+        if "create_music" in generated:
             reasons.append("Stable Audio Open checkpoint has not been cleared for unrestricted use")
-        if _on(values, "create_sfx", "true"):
+        if "create_sfx" in generated:
             reasons.append("MMAudio weights and dependencies have not been fully audited")
     elif stage == "upscale":
         model = model_override or values.get("method", "flashvsr")
@@ -562,7 +564,7 @@ def permitted_settings(settings: Mapping[str, Mapping[str, str]]) -> dict[str, d
                 changes.setdefault(stage, {})[key] = permitted
             else:
                 changes.setdefault("global", {})[STAGE_SWITCHES[stage]] = "false"
-        if stage in MODEL_SWITCHES and not any(
+        if stage in MODEL_SWITCHES and not (stage == "audio" and chosen_sound(values)) and not any(
             {**values, **changes.get(stage, {})}.get(key) == "true"
             for key in (*MODEL_SWITCHES[stage], "devignette", "detect_defects")
         ):

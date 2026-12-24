@@ -414,8 +414,10 @@ def upscale_preview_identity(input_stem: str, target_w: int, target_h: int, mode
     return ident
 
 
-def soundtrack_identity(input_stem: str, music: bool, sfx: bool) -> dict:
-    return {"v": 1, "kind": "audio", "input": safe_stem(input_stem), "music": bool(music), "sfx": bool(sfx)}
+def soundtrack_identity(input_stem: str, music: bool, sfx: bool, own: bool = False) -> dict:
+    """``own``: the sound comes from a file of the user, so nothing is generated."""
+    ident = {"v": 1, "kind": "audio", "input": safe_stem(input_stem), "music": bool(music), "sfx": bool(sfx)}
+    return {**ident, "music": False, "sfx": False, "own": True} if own else ident
 
 
 # ── signature sidecar I/O ─────────────────────────────────────────────────────

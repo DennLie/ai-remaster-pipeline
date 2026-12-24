@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .config import OUTPAINT_PROMPT, REFERENCE_PROMPT, REFERENCE_PROMPT_SUFFIX
@@ -323,11 +324,17 @@ STAGES = (
     Stage(
         "audio",
         "Create Audio Track",
-        "Generate a musical score and/or synchronized sound effects for a silent film and mux them onto the latest render.",
+        "Put a sound file of your own on the film. For a silent film, AI models can make music and sound effects instead.",
         ("output/reassembled", "intermediate/audio", "output/with_soundtrack"),
         (
             ("compute", "Compute", "select:local|runpod", "local"),
             ("input_video", "Input video", "file", ""),
+            ("sound_file", "Your sound file", "sound", ""),
+            ("sound_original", "Sound that the film already has", "select:replace|mix", "replace"),
+            ("sound_end", "If your sound is shorter than the film", "select:once|repeat", "once"),
+            ("sound_gain_db", "Volume", "range:-30|12|1", "0"),
+            ("sound_fade", "Fade out at the end", "range:0|10|1", "3"),
+            ("sound_offset", "Start of the sound (seconds)", "number", "0"),
             ("create_music", "Create Music", "checkbox", "true"),
             ("create_sfx", "Create Sound Effects", "checkbox", "true"),
             ("music_prompt", "Music style hint", "text", ""),
@@ -431,6 +438,16 @@ STAGES = (
         (),
     ),
 )
+
+
+def chosen_sound(audio: Mapping[str, str]) -> str:
+    """The user's own sound file in the settings of the audio stage. Without one, that stage has models make a sound."""
+    return str(audio.get("sound_file") or "").strip().strip('"')      # Windows copies a path with quotation marks
+
+
+def generated_sounds(audio: Mapping[str, str]) -> list[str]:
+    """What the audio stage has models make, by the names of the switches. Nothing, if the user has a sound of their own."""
+    return [key for key in ("create_music", "create_sfx") if not chosen_sound(audio) and str(audio.get(key, "true")).lower() == "true"]
 
 
 def output_stage() -> Stage:

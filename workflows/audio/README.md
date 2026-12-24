@@ -1,6 +1,9 @@
 # Create Audio Track (music + sound effects)
 
-This phase generates a soundtrack for a silent film and muxes it onto the latest render
+If a sound file is chosen on the page of this step, `scripts/film_sound.py` fits it to the film with
+FFmpeg alone and nothing below is needed (see [the user guide](../../docs/user-guide.md#create-audio-track)).
+
+Without a file, this phase generates a soundtrack for a silent film and muxes it onto the latest render
 **without re-encoding the video** (`-c:v copy`). It runs after Recomposition and before
 Upscaling; when Upscaling is enabled, the selected backend carries the new audio track through
 via the shared audio-mux step.

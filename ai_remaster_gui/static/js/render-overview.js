@@ -162,7 +162,7 @@ function workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint,
         checked: soundtrack,
         icon: 'audio',
         title: 'Create Audio Track',
-        body: 'Generate a musical score and/or synchronized sound effects for a silent film, after recomposition and before upscaling. Defaults off when the source already has audio.',
+        body: 'Put a sound file of your own on the film, or let AI models make music and sound effects for a silent one. Runs after recomposition and before upscaling. Defaults off when the source already has audio.',
       })}
       ${workflowOptionHtml({
         id: 'globalUpscale',
@@ -202,7 +202,7 @@ function workflowOptionHtml(item) {
     globalDust:'Repair dust, blotches and scratches.',
     globalExpandOutpaint:'Extend the picture framing.',
     globalColorize:'References and colour propagation.',
-    globalSoundtrack:'Generate music or sound effects.',
+    globalSoundtrack:'Put your own sound or music on the film.',
     globalUpscale:'Increase delivery resolution.',
   };
   return `

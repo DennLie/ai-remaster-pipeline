@@ -26,6 +26,9 @@ def parse_duration(value: str | None) -> float | None:
     except ValueError:
         return None
 
+SOUND_PATTERNS = ("*.wav", "*.flac", "*.mp3", "*.m4a", "*.aac", "*.ogg", "*.opus")
+
+
 class NoDialog(RuntimeError):
     """This computer has no program that shows a window for choosing files."""
 
@@ -107,6 +110,25 @@ def remember_browse_dir(selected: str) -> None:
     state.APP.settings.setdefault("global", {})["last_browse_dir"] = str(folder)
     state.APP.save()
 
+def _powershell(script: str) -> str:
+    """What the script says. It says it in UTF-8: the console's own encoding has no place for many letters of a path, such as umlauts."""
+    say = """
+function Say([string]$text) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+    $out = [Console]::OpenStandardOutput()
+    $out.Write($bytes, 0, $bytes.Length)
+    $out.Flush()
+}
+"""
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", say + script],
+        check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or result.stdout or "Windows file dialog failed.").strip())
+    return result.stdout.strip()
+
+
 def browse_path_windows(kind: str, initial: Path) -> str:
     initial_dir = initial if initial.is_dir() else initial.parent
     initial_text = str(initial_dir).replace("'", "''")
@@ -124,7 +146,7 @@ $owner.Activate()
 """
     show_script = """
 try {
-    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.FileName) }
+    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Say $dialog.FileName }
 } finally {
     $owner.Dispose()
 }
@@ -135,7 +157,7 @@ try {
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 $dialog.SelectedPath = '{initial_text}'
 try {{
-    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($dialog.SelectedPath) }}
+    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ Say $dialog.SelectedPath }}
 }} finally {{
     $owner.Dispose()
 }}
@@ -160,6 +182,8 @@ $dialog.Filter = '{filter_text}'
         filter_text = (
             "ARP project files (*.arpp)|*.arpp|All files (*.*)|*.*"
             if kind == "project_open"
+            else f"Sound files ({';'.join(SOUND_PATTERNS)})|{';'.join(SOUND_PATTERNS)}|All files (*.*)|*.*"
+            if kind == "sound"
             else "Media/workflow files (*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.png;*.jpg;*.jpeg;*.json;*.csv)|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.png;*.jpg;*.jpeg;*.json;*.csv|All files (*.*)|*.*"
         )
         script = f"""
@@ -171,15 +195,7 @@ $dialog.Filter = '{filter_text}'
 """
     if state.APP is not None:
         state.APP.log.append(f"Opening Windows browse dialog for {kind}: {initial_dir}")
-    result = subprocess.run(
-        ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError((result.stderr or result.stdout or "Windows file dialog failed.").strip())
-    selected = result.stdout.strip()
+    selected = _powershell(script)
     if selected:
         state.APP.log.append(f"Browse selected: {selected}")
     else:
@@ -208,7 +224,7 @@ $dialog.Multiselect = $true
 $dialog.Filter = 'Video or image files (*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.png;*.bmp;*.jpg;*.jpeg;*.dpx;*.webp;*.tif;*.tiff)|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.png;*.bmp;*.jpg;*.jpeg;*.dpx;*.webp;*.tif;*.tiff|All files (*.*)|*.*'
 try {{
     if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{
-        [Console]::Out.Write(($dialog.FileNames | ConvertTo-Json -Compress))
+        Say ($dialog.FileNames | ConvertTo-Json -Compress)
     }}
 }} finally {{
     $owner.Dispose()
@@ -216,19 +232,12 @@ try {{
 """
     if state.APP is not None:
         state.APP.log.append(f"Opening Windows source browse dialog: {initial_dir}")
-    result = subprocess.run(
-        ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError((result.stderr or result.stdout or "Windows file dialog failed.").strip())
-    if not result.stdout.strip():
+    said = _powershell(script)
+    if not said:
         if state.APP is not None:
             state.APP.log.append("Browse cancelled.")
         return []
-    decoded = json.loads(result.stdout)
+    decoded = json.loads(said)
     paths = decoded if isinstance(decoded, list) else [decoded]
     selected = [rel(Path(path)) for path in paths]
     if state.APP is not None:
@@ -327,6 +336,8 @@ def browse_path_zenity(kind: str, initial: Path) -> str:
         command.append("--directory")
     elif kind in {"save", "save_image", "project_save"}:
         command.append("--save")
+    elif kind == "sound":
+        command += [f"--file-filter=Sound files | {' '.join(SOUND_PATTERNS)}", "--file-filter=All files | *"]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     if result.returncode != 0:
         state.APP.log.append("Browse cancelled.")
@@ -341,6 +352,8 @@ def browse_path_kdialog(kind: str, initial: Path) -> str:
         command = ["kdialog", "--getexistingdirectory", str(initial)]
     elif kind in {"save", "save_image", "project_save"}:
         command = ["kdialog", "--getsavefilename", str(initial)]
+    elif kind == "sound":
+        command = ["kdialog", "--getopenfilename", str(initial), f"Sound files ({' '.join(SOUND_PATTERNS)})"]
     else:
         command = ["kdialog", "--getopenfilename", str(initial)]
     result = subprocess.run(command, check=False, capture_output=True, text=True)

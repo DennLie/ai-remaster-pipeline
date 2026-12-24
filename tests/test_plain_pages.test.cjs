@@ -153,3 +153,36 @@ test('changed scenes that are in the film already ask for nothing', () => {
   assert.equal(button(100), 'expert-only');
   assert.match(places.app.innerHTML, /The scenes that you changed are in the film\./);
 });
+
+test('the page of the soundtrack asks for a file first, and then only for what matters to it', () => {
+  const { context, places } = setup(['render-audio.js', 'render-recomp.js']);
+  Object.assign(context, { advancedHtml: html => `<details>${html}</details>`, showCommand() {}, bindStageFields() {} });
+  const kinds = { sound_file: 'sound', sound_original: 'select:replace|mix', sound_end: 'select:once|repeat', sound_gain_db: 'range:-30|12|1', sound_fade: 'range:0|10|1',
+    sound_offset: 'number', create_music: 'checkbox', create_sfx: 'checkbox', music_prompt: 'text' };
+  const st = { key: 'audio', title: 'Create Audio Track', description: '', fields: Object.entries(kinds).map(([name, kind]) => [name, name, kind, '']) };
+  const page = (audio, own = {}, percent = 0, film = []) => {
+    Object.assign(context.state, { settings: { global: { source: 'film.mkv' }, audio }, own_sound: own, audio_stems: [], existing_outputs: { audio: film } });
+    context.drawAudio(st, [], { percent, label: 'Waiting' });
+    return places.app.innerHTML;
+  };
+  const asked = html => [...html.split('<details>')[0].matchAll(/data-field="(\w+)"/g)].map(found => found[1]);
+
+  const empty = page({ sound_file: '' });
+  assert.deepEqual(asked(empty), ['sound_file', 'create_music', 'create_sfx']);
+  assert.doesNotMatch(empty, /clearField|<audio/);
+
+  const sound = { name: 'a.wav', seconds: 12, film_seconds: 3725, film_has_sound: false, problem: '', then: 'once' };
+  const file = { sound_file: 'D:/Töne/a.wav' };
+  assert.deepEqual(asked(page(file, sound)), ['sound_file', 'sound_end', 'sound_gain_db', 'sound_offset']);
+  assert.match(places.app.innerHTML, /clearField[\s\S]*<audio[\s\S]*Your sound lasts 0:12, the film 1:02:05\.[\s\S]*After your sound it is quiet\.[\s\S]*Put the sound on the film/);
+  assert.deepEqual(asked(page(file, { ...sound, then: 'repeat', film_has_sound: true })), ['sound_file', 'sound_original', 'sound_end', 'sound_gain_db', 'sound_fade', 'sound_offset']);
+  assert.deepEqual(asked(page(file, { ...sound, then: 'cut' })), ['sound_file', 'sound_gain_db', 'sound_fade', 'sound_offset']);
+
+  const broken = page(file, { name: 'a.wav', film_seconds: 20, problem: 'There is no sound in this file. Choose another one: a.wav' });
+  assert.deepEqual(asked(broken), ['sound_file']);
+  assert.match(broken, /There is no sound in this file/);
+
+  assert.doesNotMatch(page(file, sound, 100, ['output/a.mp4']), /made before your last change/);
+  assert.match(page(file, sound, 0, ['output/a.mp4']), /made before your last change[\s\S]*<video/);
+  assert.match(page(file, sound, 100, ['output/a.mov']), /<p>[^<]+<\/p>\s*<p class="expert-only">output\/a\.mov/, 'a browser cannot play it');
+});
