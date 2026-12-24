@@ -2541,9 +2541,11 @@ class PipelineApp:
                 if match := re.match(r"Finding scenes: (\d+)%", line):
                     percent, label = int(match[1]), "Finding scenes"
                 elif match := re.match(r"Scene (\d+) of (\d+): (.*)", line):
-                    percent, label = min(95, int(95 * (int(match[1]) - 1) / int(match[2]))), line
-                elif line.startswith("Putting the scenes into the film"):
-                    percent, label = 95, line
+                    label = line
+                elif match := re.match(r"Scenes done: (\d+) of (\d+)", line):
+                    percent = int(80 * int(match[1]) / int(match[2]))
+                elif match := re.match(r"(Putting the scenes into the film)(?:: (\d+)%)?$", line):
+                    percent, label = 80 + int(match[2] or 0) * 19 // 100, match[1]
         elif self.running_stage_key == "deflicker":
             label = "Preparing Light Deflicker"
             for line in log_text.splitlines():

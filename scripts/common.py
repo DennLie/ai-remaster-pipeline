@@ -271,7 +271,7 @@ def ffprobe_for(ffmpeg: str) -> str:
 
 
 # Containers in which jumping to a time was measured to land on the right frame. MPEG-TS does not.
-_SEEKABLE = frozenset({".mkv", ".webm", ".mp4", ".m4v", ".mov"})
+SEEKABLE = frozenset({".mkv", ".webm", ".mp4", ".m4v", ".mov"})
 
 
 @functools.lru_cache(maxsize=16)
@@ -304,7 +304,7 @@ def frame_range_input(ffmpeg: str, source: Path, start_frame: int, end_frame: in
         stat = source.stat()
     except OSError:
         return whole
-    if start_frame < 100 or source.suffix.lower() not in _SEEKABLE:
+    if start_frame < 100 or source.suffix.lower() not in SEEKABLE:
         return whole
     timing = _constant_frame_rate(ffmpeg, str(source), stat.st_size, stat.st_mtime_ns)
     if timing is None or start_frame / timing[0] < 3:

@@ -243,11 +243,13 @@ def detect_shots(samples, info, args):
         dissolve_peak = dissolve >= previous_dissolve and dissolve >= next_dissolve
         hard = hard_cuts[i]
         # Soon after another cut only a clean one counts: a single jump to another picture. A flash
-        # of light or a flickering sign jumps as far in brightness, but keeps its outlines.
+        # of light or a flickering sign jumps as far in brightness, but keeps its outlines. Nothing
+        # follows the last picture, so nothing can be said about it.
         clean_cut = (
             hard
             and cur.frame - last >= min_cut_frames
-            and scores[i] >= 3 * max(scores[i - 1], *scores[i + 1:i + 2])
+            and i + 1 < len(samples)
+            and scores[i] >= 3 * max(scores[i - 1], scores[i + 1])
             and hash_distance(prev.dhash, cur.dhash) >= 0.35
         )
         gradual = (

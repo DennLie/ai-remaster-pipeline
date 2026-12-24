@@ -1,7 +1,7 @@
 """Frame-index-exact inspection of existing ARP outputs. No model execution.
 
 The caller supplies stage names, never arbitrary filesystem paths.
-A frame is decoded using FFmpeg's n-based select filter without approximate seeking.
+Frame n is always the n-th picture of the film, never one picked by an approximate jump.
 """
 from __future__ import annotations
 
@@ -24,6 +24,11 @@ from urllib.parse import quote
 from .config import ROOT, SCRIPTS
 from .media import pipeline_source_text
 from .paths import rel, resolve, resolve_video_source
+
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+from common import frame_range_input  # noqa: E402
+from stream_copy import count_frames  # noqa: E402
 
 EXTENSIONS = {'.mkv', '.mp4', '.webm', '.mov', '.m4v', '.avi'}
 CACHE = ROOT / '.cache' / 'frame_inspector'
@@ -73,13 +78,7 @@ def _metadata_cached(path_text: str, _size: int, _mtime_ns: int) -> dict:
     except ValueError:
         count = 0
     if count <= 0:
-        # Some MKV/FFV1 streams omit nb_frames. Decode to count instead of guessing.
-        probe = subprocess.run([
-            _executable('ffprobe'), '-v', 'error', '-select_streams', 'v:0',
-            '-count_frames', '-show_entries', 'stream=nb_read_frames',
-            '-of', 'default=noprint_wrappers=1:nokey=1', str(path)
-        ], capture_output=True, text=True, timeout=600, check=True)
-        count = int(probe.stdout.strip())
+        count = count_frames(_executable('ffmpeg'), path)       # Matroska does not state it
     if count < 1 or count > 2147483647:
         raise ValueError('Frame count is outside the decoder-supported integer range.')
     return {'width': int(d['width']), 'height': int(d['height']),
@@ -115,6 +114,9 @@ def _sources(app, stage: str) -> tuple[Path, Path]:
         after = app.denoise_output()
         if not after or not resolve(after).is_file():
             raise FileNotFoundError('Run Remove Noise first and reload the comparison.')
+    elif stage == 'dust':
+        app.validate_dust_adoption()
+        before, after = app.stabilized_source_for_downstream(), app.dust_output()
     else:
         raise ValueError('Unsupported stage.')
     return _video_path(before), _video_path(after)
@@ -129,11 +131,11 @@ def _decode(path: Path, frame: int) -> str:
     if not output.is_file():
         temp = CACHE / (token + f'.{os.getpid()}.partial.png')
         try:
-            # Frame N is selected by its decoded ordinal; no timestamp seeking.
+            # Jumps close to the frame where the film's timestamps are proven even, else counts from the start.
+            given, chosen = frame_range_input(_executable('ffmpeg'), path, frame, frame + 1)
             proc = subprocess.run([
                 _executable('ffmpeg'), '-hide_banner', '-loglevel', 'error',
-                '-nostdin', '-i', str(path),
-                '-vf', f'select=eq(n\\,{frame})',
+                '-nostdin', *given, '-vf', chosen,
                 '-frames:v', '1', '-f', 'image2', '-c:v', 'png', '-y', str(temp)
             ], capture_output=True, text=True, timeout=90)
             if proc.returncode != 0 or not temp.is_file() or temp.stat().st_size == 0:
@@ -262,8 +264,6 @@ def inspect_dust(
         import cv2
         import numpy as np
 
-        if str(SCRIPTS) not in sys.path:
-            sys.path.insert(0, str(SCRIPTS))
         from film_defect_detectors import split_proposal_components
 
         if 'scratch_mask.mkv' not in images:

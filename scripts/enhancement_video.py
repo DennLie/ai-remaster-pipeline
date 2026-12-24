@@ -9,6 +9,7 @@ import subprocess
 
 from common import ROOT, file_fingerprint, find_ffmpeg, resumable_output, root_relative, signature_path, write_signature
 from intermediate_video import canonical_profile, codec_args, container_args
+from stream_copy import count_video_packets
 import detail_enhance_video as classical
 from deblur_models import MODELS, load_model, model_identity, restore_rgb
 
@@ -89,11 +90,8 @@ def neural_video(source, target, selected, profile, ffmpeg):
                 if process.poll() is None:
                     process.kill()
                     process.wait()
-    tool = str(Path(ffmpeg).with_name('ffprobe.exe' if Path(ffmpeg).suffix.lower() == '.exe' else 'ffprobe'))
-    count = subprocess.check_output([tool, '-v', 'error', '-count_frames', '-select_streams', 'v:0',
-        '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', str(target)], text=True).strip()
     after = classical.probe(ffmpeg, target)
-    if int(count) != frames or any(after[k] != info[k] for k in ('width', 'height')) or Fraction(after['avg_frame_rate']) != Fraction(info['avg_frame_rate']):
+    if count_video_packets(ffmpeg, target) != frames or any(after[k] != info[k] for k in ('width', 'height')) or Fraction(after['avg_frame_rate']) != Fraction(info['avg_frame_rate']):
         raise ValueError('Deblur output lost frame mapping or dimensions.')
 
 

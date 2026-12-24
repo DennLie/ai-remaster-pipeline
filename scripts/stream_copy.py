@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from common import WORKING_COLOURS, ffprobe_for, store_colours, stored_colours
+from common import SEEKABLE, WORKING_COLOURS, ffprobe_for, store_colours, stored_colours
 
 
 def count_video_packets(ffmpeg: str, path: Path) -> int:
@@ -26,6 +26,19 @@ def count_video_packets(ffmpeg: str, path: Path) -> int:
         return int(result.stdout.strip().splitlines()[0])
     except (IndexError, ValueError):
         return -1
+
+
+def count_frames(ffmpeg: str, path: Path) -> int:
+    """How many pictures a film has. Matroska and MP4 keep each in a packet of its own; other files are decoded."""
+    if path.suffix.lower() in SEEKABLE:
+        count = count_video_packets(ffmpeg, path)
+        if count > 0:
+            return count
+    result = subprocess.run(
+        [ffprobe_for(ffmpeg), "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=True,
+    )
+    return int(result.stdout.strip().splitlines()[0].strip(","))
 
 
 def picture_seconds(frames: int, fps: float) -> str:

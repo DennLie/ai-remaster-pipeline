@@ -67,7 +67,7 @@ function drawNextStep() {
   if (!place) return;
   const step = nextStep(state);
   const html = `
-    <span class="next-step-text">${step.percent === undefined ? '<strong>Next</strong> ' : ''}${esc(step.text)}${step.detail ? ` <small>${esc(step.detail)}</small>` : ''}</span>
+    <span class="next-step-text">${step.percent === undefined ? '<strong>Up next</strong> ' : ''}${esc(step.text)}${step.detail ? ` <small>${esc(step.detail)}</small>` : ''}</span>
     ${step.percent == null ? '' : `<progress max="100" value="${Number(step.percent)}" aria-label="${esc(step.text)}"></progress>`}
     ${step.button ? `<button type="button" class="primary" onclick="${step.act}">${esc(step.button)}</button>` : ''}
     ${step.skip ? `<button type="button" onclick="${step.skipAct}">${esc(step.skip)}</button>` : ''}`;

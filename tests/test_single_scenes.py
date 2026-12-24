@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -218,6 +221,41 @@ class SceneRunTests(SceneCase):
         self.assertEqual(list(self.folder.glob("work/scene_*")), [])
         self.assertEqual(list((server.ROOT / "intermediate" / "denoised").glob(f"scene{kept.stem.split('_')[0]}*")), [])
 
+    def test_several_scenes_are_computed_at_once(self) -> None:
+        film = str(make_film(self.folder / "Film.mkv", "-c:v", "ffv1"))
+        content = {"scenes": [{"start": at, "end": at + 1, "input": film, "steps": [("denoise", {"method": "motion"})]} for at in range(9)]}
+        met = threading.Barrier(3)
+
+        def restore(_app, _content, scene, _place):
+            if scene["start"] < 3:
+                met.wait(10)  # goes on only if three scenes are being computed at the same time
+            return Path(str(scene["start"]))
+
+        with mock.patch.object(scene_run, "restore", restore), mock.patch.object(scene_run.os, "cpu_count", lambda: 8):
+            made = scene_run._restore_all(self.app, content)
+        self.assertEqual([(scene.start, scene.video.name) for scene in made], [(at, str(at)) for at in range(9)])
+        for size, at_once in ((("720", "576"), 4), (("1920", "1080"), 2), (("3840", "2160"), 1)):
+            with mock.patch.object(scene_run, "stream_format", lambda *_: ("ffv1", "", *size)), mock.patch.object(scene_run.os, "cpu_count", lambda: 8):
+                self.assertEqual(scene_run._at_once(content["scenes"]), at_once, size)
+
+        def some_fail(_app, _content, scene, _place):
+            running.append(scene["start"])
+            if scene["start"] in failing:
+                raise RuntimeError("Remove Noise failed for this scene.")
+            return Path("made")
+
+        # One scene that fails does not cost the others; three that fail mean that something else is wrong.
+        for steps, failing, computed in (
+            ([("cleanup", {"dearchive": "true"})], [1], list(range(9))), ([("enhancement", {"method": "nafnet"})], [1, 2, 4], list(range(5))),
+        ):
+            running: list[int] = []
+            content["scenes"][5]["steps"] = steps  # on the graphics card, one after another
+            said = io.StringIO()
+            with mock.patch.object(scene_run, "restore", some_fail), self.assertRaisesRegex(RuntimeError, "Remove Noise failed"), redirect_stdout(said):
+                scene_run._restore_all(self.app, content)
+            self.assertEqual(running, computed)
+            self.assertIn(f"could not be restored: {', '.join(str(at + 1) for at in failing)}.", said.getvalue())
+
     def test_another_file_in_the_place_of_the_film_is_signed_as_itself(self) -> None:
         film = self.folder / "Film.mkv"
         film.write_bytes(b"new")
@@ -247,6 +285,19 @@ class SceneRunTests(SceneCase):
                 before, after = checksums(scene_insert.working_film(FFMPEG, film, work, "high")), checksums(output)
                 inside = [at for scene in scenes for at in range(scene.start, scene.end)]
                 self.assertEqual([at for at in range(72) if before[at] != after[at]], inside)
+
+    def test_a_scene_that_lost_the_shape_of_the_film_still_fits_into_it(self) -> None:
+        film = self.folder / "squeezed.mkv"
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(make_film(self.folder / "Film.mkv", "-c:v", "ffv1")), "-vf", "setsar=51/50",
+                        *scene_insert.codec_args("high"), str(film)], check=True)
+        changed = self.folder / "changed.mkv"
+        scene_insert.cut(FFMPEG, film, 24, 48, self.folder / "cut.mkv")
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(self.folder / "cut.mkv"), "-vf", "negate,setsar=1", *scene_insert.codec_args("high"), str(changed)], check=True)
+        output = self.folder / "out.mkv"
+        scene_insert.insert(FFMPEG, film, [scene_insert.Scene(24, 48, changed)], output, "high", self.folder / "work")
+        self.assertEqual(scene_insert.stream_format(FFMPEG, output)[5], "51:50")
+        before, after = checksums(film), checksums(output)
+        self.assertEqual([at for at in range(72) if before[at] != after[at]], list(range(24, 48)))
 
 
 if __name__ == "__main__":

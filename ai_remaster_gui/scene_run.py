@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import argparse
 import copy
+import itertools
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -28,13 +31,17 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 from common import find_ffmpeg, write_signature  # noqa: E402
 from scene_insert import Scene, cut, insert, require_length  # noqa: E402
-from stream_copy import count_video_packets  # noqa: E402
+from stream_copy import count_video_packets, stream_format  # noqa: E402
 
 TITLES = {stage.key: stage.title for stage in STAGES}
+AT_ONCE = 4
+# A step needs up to 2.6 GB for a scene in Full HD, so large pictures leave room for fewer scenes at once.
+PIXELS_AT_ONCE = 4_500_000
+GIVE_UP = 3  # scenes that failed: what stops three of them stops the others too
 
 
 def say(text: str) -> None:
-    print(text, flush=True)
+    print(f"{text}\n", end="", flush=True)  # in one piece: several scenes speak at once
 
 
 # ------------------------------------------------------------------------------ find the scenes
@@ -98,7 +105,7 @@ def _alone(app: Any, step: str, values: dict[str, str], source: Path) -> Any:
 
 def _forget(result: Path, step: str, source: Path) -> None:
     """Remove what the step left beside its result; the scene itself has been moved away."""
-    if step == "dust":
+    if result.name == "repaired.mkv":
         for report in result.parent.parent.glob("*/report.json"):
             try:
                 made_from = json.loads(report.read_text(encoding="utf-8"))["identity"]["source"]
@@ -120,7 +127,8 @@ def _run_step(app: Any, step: str, values: dict[str, str], source: Path, target:
     alone = _alone(app, step, values, source)
     if problem := stage_issue(alone.settings, step):
         raise RuntimeError(problem)
-    commands = [alone._dust_command(current_config(), values, kind) for kind in ("mask", "repair")] if step == "dust" else [alone.command_for(step)]
+    by_hand = step == "dust" and alone.dust_by_hand()
+    commands = [alone._dust_command(current_config(), values, kind) for kind in ("mask", "repair")] if by_hand else [alone.command_for(step)]
     result = resolve(alone.expected_outputs(step)[0])
     try:
         for command in commands:
@@ -160,6 +168,56 @@ def restore(app: Any, content: dict[str, Any], scene: dict[str, Any], place: str
     return result
 
 
+def _uses_graphics_card(scene: dict[str, Any]) -> bool:
+    return any(
+        values.get("method") in ("nafnet", "restormer") or "true" in (values.get("dearchive"), values.get("ai_descratch"))
+        for _step, values in scene["steps"]
+    )
+
+
+def _at_once(scenes: list[dict[str, Any]]) -> int:
+    """How many scenes are computed at the same time.
+
+    Each starts programs of its own, which costs a short scene in a small picture more than its pictures.
+    """
+    if any(map(_uses_graphics_card, scenes)):
+        return 1
+    films = {resolve(scene["input"]) for scene in scenes}
+    pixels = max((int(size[2]) * int(size[3]) for size in (stream_format(find_ffmpeg(), film) for film in films if film.is_file())), default=1)
+    return max(1, min(AT_ONCE, os.cpu_count() or 1, PIXELS_AT_ONCE // max(1, pixels)))
+
+
+def _restore_all(app: Any, content: dict[str, Any]) -> list[Scene]:
+    scenes = content["scenes"]
+    total = len(scenes)
+    done = itertools.count(1)
+    failed: list[tuple[int, BaseException]] = []
+    say(f"Scenes done: 0 of {total}")
+
+    def one(number: int) -> Scene | None:
+        if len(failed) >= GIVE_UP:
+            return None
+        scene = scenes[number]
+        try:
+            restored = restore(app, content, scene, f"Scene {number + 1} of {total}")
+        except Exception as exc:
+            failed.append((number, exc))
+            say(f"Scene {number + 1} of {total}: {exc}")
+            return None
+        say(f"Scenes done: {next(done)} of {total}")
+        return Scene(scene["start"], scene["end"], restored)
+
+    with ThreadPoolExecutor(max_workers=_at_once(scenes)) as pool:
+        running = [pool.submit(one, number) for number in range(total)]
+    if failed:
+        known = scene_settings.load(app.settings)
+        starts = known.starts if known else []
+        numbers = sorted({starts.index(start) + 1 if (start := scenes[number]["start"]) in starts else number + 1 for number, _ in failed})
+        say(f"Scenes that could not be restored: {', '.join(map(str, numbers))}. All others are kept.")
+        raise RuntimeError(f"{failed[0][1]} Set these scenes differently, or like the film, and start again.")
+    return [future.result() for future in running]
+
+
 def run(app: Any, content: dict[str, Any], whole_film: bool) -> None:
     ffmpeg = find_ffmpeg()
     film, output = resolve(content["film"]), resolve(content["output"])
@@ -169,15 +227,15 @@ def run(app: Any, content: dict[str, Any], whole_film: bool) -> None:
         frames = count_video_packets(ffmpeg, film)
         if frames != content["frames"]:
             raise RuntimeError(f"The film has {frames} pictures, but its scenes were found in {content['frames']}. Find the scenes again.")
-    scenes = []
-    total = len(content["scenes"])
-    for number, scene in enumerate(content["scenes"], 1):
-        scenes.append(Scene(scene["start"], scene["end"], restore(app, content, scene, f"Scene {number} of {total}")))
+    scenes = _restore_all(app, content)
+    total = len(scenes)
     if not whole_film:
         say(f"Restored {total} scene(s).")
         return
     say("Putting the scenes into the film")
-    exchanged = insert(ffmpeg, film, scenes, output, content["profile"], output.parent / "work")
+    exchanged = insert(
+        ffmpeg, film, scenes, output, content["profile"], output.parent / "work", lambda percent: say(f"Putting the scenes into the film: {percent}%"),
+    )
     write_signature(output, {"version": scene_settings.VERSION, "tool": "scene_run.py", **content, "exchanged": exchanged})
     kept = {scene.video.resolve() for scene in scenes}
     for old in (output.parent / "scenes").glob("*.mkv"):

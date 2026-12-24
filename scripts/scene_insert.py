@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -21,8 +24,9 @@ from intermediate_video import audio_codec_args, codec_args, container_args
 from stream_copy import copy_join, count_video_packets, require_frames, stream_format
 
 CUT_CODEC = ["-c:v", "ffv1", "-level", "3", "-coder", "1", "-context", "1", "-g", "1", "-slicecrc", "1"]
-# The faster libvpx searches, the more often it rounds a few colour values even in its lossless mode.
-VP9_LOSSLESS = [["-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", "good", "-cpu-used", speed, "-row-mt", "1"] for speed in "210"]
+# The faster libvpx searches, the more often it rounds a few colour values even in its lossless mode. Every piece is
+# compared with the film, and written again in the next way if a pixel is off.
+VP9_LOSSLESS = [["-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", way, "-cpu-used", speed, "-row-mt", "1"] for way, speed in (("realtime", "4"), ("good", "2"), ("good", "0"))]
 SAME_COLOURS = {"", WORKING_COLOURS, "bt470bg"}
 
 
@@ -117,14 +121,14 @@ def _codec_data(ffmpeg: str, path: Path) -> list[str]:
 
 def _like_film(ffmpeg: str, scene: Scene, film_format: tuple, encode: list[str], output: Path) -> Path:
     """The scene in the size and format of the film."""
-    width, height, pixels = film_format[2:5]
+    width, height, pixels, shape = film_format[2:6]
     rgb = pixels.startswith(("rgb", "bgr", "gbr"))
     if stream_format(ffmpeg, scene.video)[:-1] == film_format[:-1] and (rgb or stored_colours(ffmpeg, scene.video) in SAME_COLOURS):
         return scene.video
     colours = "" if rgb else f",{store_colours(WORKING_COLOURS)}"
     _run([
         ffmpeg, "-y", "-v", "error", "-i", str(scene.video), "-map", "0:v:0", "-an",
-        "-vf", f"scale={width}:{height}:flags=lanczos,setsar=1{colours}", *encode, "-pix_fmt", pixels, "-f", "matroska", str(output),
+        "-vf", f"scale={width}:{height}:flags=lanczos,setsar={shape.replace(':', '/')}{colours}", *encode, "-pix_fmt", pixels, "-f", "matroska", str(output),
     ])
     return output
 
@@ -150,17 +154,49 @@ def working_film(ffmpeg: str, film: Path, folder: Path, profile: str) -> Path:
     return copy
 
 
-def _segments(ffmpeg: str, film: Path, scenes: list[Scene], known: Packets, rate: Fraction, folder: Path, profile: str) -> list[Path]:
+def _side_by_side(jobs: list[tuple[Callable[..., Any], tuple]], progress: Callable[[int], None]) -> None:
+    """Short pieces keep only one core busy, so several are written at once."""
+    if not jobs:
+        return
+    with ThreadPoolExecutor(max_workers=max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
+        running = [pool.submit(work, *given) for work, given in jobs]
+        told = 0
+        try:
+            for done, piece in enumerate(as_completed(running), 1):
+                piece.result()
+                if 100 * done // len(running) > told:
+                    told = 100 * done // len(running)
+                    progress(told)
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+
+
+def _segments(
+    ffmpeg: str, film: Path, scenes: list[Scene], known: Packets, rate: Fraction, folder: Path, profile: str, progress: Callable[[int], None],
+) -> list[Path]:
     film_format = stream_format(ffmpeg, film)
     ffv1 = film_format[0] == "ffv1"
     encode = CUT_CODEC if ffv1 else codec_args("high" if profile == "lossless" else profile)
     lossless = [CUT_CODEC] if ffv1 else VP9_LOSSLESS
     parts: list[Path] = []
+    jobs: list[tuple[Callable[..., Any], tuple]] = []
+    frame_range_input(ffmpeg, film, len(known.sizes) - 1, len(known.sizes))  # reads the film's timing once for all pieces
 
-    def new_part() -> Path:
-        path = folder / f"part_{len(parts):05d}.mkv"
-        parts.append(path)
-        return path
+    def new_part(work: Callable[..., Any], *given: Any) -> None:
+        parts.append(folder / f"part_{len(parts):05d}.mkv")
+        jobs.append((work, (*given, len(parts) - 1)))
+
+    def without_loss(start: int, end: int, at: int) -> None:
+        _cut_exactly(ffmpeg, film, start, end, parts[at], film_format[4], lossless)
+
+    def as_stored(start: int, end: int, at: int) -> None:
+        if not _copy(ffmpeg, film, known, start, end, rate, parts[at]):
+            without_loss(start, end, at)
+
+    def changed(scene: Scene, at: int) -> None:
+        parts[at] = _like_film(ffmpeg, scene, film_format, encode, parts[at])
+        require_length(ffmpeg, parts[at], scene)
 
     position = 0
     for scene in (*scenes, None):
@@ -168,14 +204,13 @@ def _segments(ffmpeg: str, film: Path, scenes: list[Scene], known: Packets, rate
         if position < until:
             key = next((index for index in range(position, until) if known.keys[index]), until)
             if position < key:
-                _cut_exactly(ffmpeg, film, position, key, new_part(), film_format[4], lossless)
-            if key < until and not _copy(ffmpeg, film, known, key, until, rate, new_part()):
-                _cut_exactly(ffmpeg, film, key, until, parts[-1], film_format[4], lossless)
+                new_part(without_loss, position, key)
+            if key < until:
+                new_part(as_stored, key, until)
         if scene:
-            video = _like_film(ffmpeg, scene, film_format, encode, folder / f"scene_{scene.start:08d}.mkv")
-            require_length(ffmpeg, video, scene)
-            parts.append(video)
+            new_part(changed, scene)
             position = scene.end
+    _side_by_side(jobs, progress)
     if ffv1 and len({tuple(_codec_data(ffmpeg, part)) for part in parts}) > 1:
         # FFV1 describes its layout once per file, so parts written in different ways cannot share one.
         for index, part in enumerate(parts):
@@ -214,7 +249,9 @@ def pictures_from(film: Path, start: int, end: int) -> tuple[Path, dict[str, Any
         return film, own
 
 
-def insert(ffmpeg: str, film: Path, scenes: list[Scene], output: Path, profile: str, work: Path) -> dict[str, Any]:
+def insert(
+    ffmpeg: str, film: Path, scenes: list[Scene], output: Path, profile: str, work: Path, progress: Callable[[int], None] = lambda percent: None,
+) -> dict[str, Any]:
     """Write the film with these scenes in place of its own. Its sound is copied. Returns what ``pictures_from`` needs."""
     scenes = sorted(scenes, key=lambda scene: scene.start)
     base = working_film(ffmpeg, film, work, profile)
@@ -228,7 +265,7 @@ def insert(ffmpeg: str, film: Path, scenes: list[Scene], output: Path, profile: 
     partial = output.with_name(f"{output.stem}.partial{output.suffix}")
     with tempfile.TemporaryDirectory(prefix="insert_", dir=work) as folder_text:
         folder = Path(folder_text)
-        parts = _segments(ffmpeg, base, scenes, known, rate, folder, profile)
+        parts = _segments(ffmpeg, base, scenes, known, rate, folder, profile, progress)
         joined = folder / "joined.mkv"
         if not copy_join(ffmpeg, parts, joined, frames):
             raise RuntimeError("The changed scenes could not be joined with the film; it was left as it is.")

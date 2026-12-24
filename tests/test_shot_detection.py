@@ -53,6 +53,10 @@ class ShotDetectionTests(unittest.TestCase):
         frames = [frame for seed, length in enumerate(lengths) for frame in pan(scene(seed), length)]
         self.assertEqual(boundaries(frames), [150, 280, 480])
 
+    def test_a_jump_at_the_very_last_picture_is_no_scene_of_its_own(self) -> None:
+        self.assertEqual(boundaries(pan(scene(0), 11) + pan(scene(1), 1)), [])
+        self.assertEqual(boundaries(pan(scene(0), 60) + pan(scene(1), 8) + pan(scene(2), 1)), [60])
+
     def test_real_dissolve_is_still_detected_inside_the_blend(self) -> None:
         first, second = pan(scene(0), 180), pan(scene(1), 180)
         blend = 24

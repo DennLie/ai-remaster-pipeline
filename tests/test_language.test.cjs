@@ -55,6 +55,7 @@ test('texts with numbers, names and several parts are translated', () => {
   assert.equal(german('Not licensed for commercial use: the methods selected for Upscaling, Colorization'),
     'Nicht kommerziell erlaubt: das gewählte Verfahren bei Hochskalieren, Einfärben');
   assert.equal(german('HQDN3D · Balanced, not rendered'), 'HQDN3D · Ausgewogen, noch nicht berechnet');
+  assert.equal(german('Motion check · dust, blotches and scratches · [Operational]'), 'Vergleich mit Nachbarbildern · Staub, Flecken und Kratzer · [einsatzbereit]');
   assert.equal(german('Could not save project: disk full'), 'Das Projekt konnte nicht gespeichert werden: disk full');
 });
 

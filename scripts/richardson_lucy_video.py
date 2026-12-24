@@ -15,6 +15,7 @@ from pathlib import Path
 
 from common import file_fingerprint, find_ffmpeg, resolve_path, resumable_output, root_relative, write_signature
 from intermediate_video import canonical_profile, codec_args, container_args
+from stream_copy import count_video_packets
 
 VERSION = 1
 PSF_PRESETS = {
@@ -174,12 +175,7 @@ def run(source: Path, target: Path, *, method: str = "richardson_lucy",
                 raise ValueError(f"Output changed {key}")
         if metadata.get("nb_frames") not in (None, "N/A"):
             # Matroska may omit nb_frames; explicitly count output when needed.
-            companion = Path(ffmpeg).with_name("ffprobe.exe" if Path(ffmpeg).suffix.lower() == ".exe" else "ffprobe")
-            tally = subprocess.run([str(companion), "-v", "error", "-select_streams", "v:0",
-                                    "-count_frames", "-show_entries", "stream=nb_read_frames",
-                                    "-of", "csv=p=0", str(partial)],
-                                   capture_output=True, text=True, check=True)
-            if int(tally.stdout.strip()) != count:
+            if count_video_packets(ffmpeg, partial) != count:
                 raise ValueError("Encoded frame count mismatch")
         partial.replace(target)
         write_signature(target, sig)
