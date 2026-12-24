@@ -88,7 +88,7 @@
 .overview-rerun-note { margin:16px 0 0 36px; color:var(--muted); font-size:14px; max-width:80ch; }
 .overview-workflow-layout #overviewProgressTable { margin:16px 0 0 36px; }
 .overview-stage-progress-list > h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
-@media(max-width:850px) { .workflow-paired-head,.workflow-paired-row { grid-template-columns:1fr; gap:8px; } .workflow-stage-progress { padding:8px 10px 12px; } }
+@media(max-width:850px) { .workflow-paired-head,.workflow-paired-row { grid-template-columns:1fr; gap:8px; } .workflow-stage-progress { padding:8px 10px 12px; } .workflow-stage-progress:empty { display:none; } }
 @media(pointer:coarse) { .overview-workflow-layout .workflow-option { min-height:56px; } }
 .overview-run-panel h2 { font-size:20px; line-height:1.2; font-weight:600; margin:0 0 12px; }
 .overview-run-panel .actions { margin:0 0 10px; }
@@ -913,7 +913,7 @@ input#cleanupCompareSlider[hidden]{display:none !important}
   .editor-page.cleanup-editor-page {grid-template-columns:minmax(0,1fr)}
   .editor-page.cleanup-editor-page > .cleanup-settings-sidebar {
     position:static;grid-column:1;grid-row:1;
-    max-height:300px;overflow:auto;
+    max-height:none;
   }
   .editor-page.cleanup-editor-page > .cleanup-workspace-viewer {
     grid-column:1;grid-row:2;
@@ -1725,6 +1725,7 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 @media (max-width:1000px) { .scene-columns { grid-template-columns:minmax(0,1fr); } .scene-panel { position:static; max-height:none; } }
 
 /* What is missing for a run, in the question before it begins. */
+.image-modal > * { max-width: 100%; }
 .choice-dialog-panel { max-height: 92vh; overflow: auto; }
 .missing-list { display: grid; gap: 10px; margin: 0 0 16px; padding: 0; list-style: none; }
 .missing-list > li { padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid #44a995; border-radius: 6px; background: #11181d; }
@@ -1733,3 +1734,28 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .missing-list small { color: var(--text); }
 .missing-list p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .missing-list button { margin-top: 8px; }
+
+/* Narrow windows: the pages of the scenes need the whole width for their pictures. */
+@media(max-width:1100px) {
+  .shot-page { grid-template-columns: minmax(0, 1fr); }
+  .shot-card { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+  .shot-card[data-shot-card-mode="shots"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+  .shot-card > *, .reference-shot-workspace { grid-column: auto; min-width: 0; }
+  .shot-card > :first-child, .reference-shot-workspace, .additional-reference-list, .ltx-shot-controls { grid-column: 1 / -1; }
+}
+
+/* Phones: every page in one column, and nothing wider than the screen. */
+@media(max-width:870px) {
+  main { padding: 12px 10px; }
+  #app { overflow-wrap: break-word; }  /* the names of files are long words */
+  .grid, .editor-page, .editor-page.denoise-editor-page, .editor-page.cleanup-editor-page, .outpaint-mask-layout, .reference-editor-layout,
+  .chunk-card, .chunk-guide, .reference-anchor-grid, .upscale-shot-card { grid-template-columns: minmax(0, 1fr); }
+  :is(.shot-page, .editor-page, .grid) > * { grid-column: 1; min-width: 0; }
+  .actions, .row, .live-toggles, .denoise-actions, .cache-header, .cache-summary, .cache-category-head, .upscale-shot-heading, .reference-use-note, .crop-head, .cb-hash-badge-wrap { flex-wrap: wrap; }
+  .actions button, .cache-summary { white-space: normal; }
+  .image-modal { padding: 10px; }
+  .choice-dialog-buttons { flex-wrap: wrap; }
+}
+
+/* A finger has no mouse wheel. The zoom buttons stay. */
+@media(hover:none) { #app .review-zoom-hint { display: none; } }
