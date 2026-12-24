@@ -41,7 +41,7 @@ Three mechanisms a neighbouring video tool could not truthfully copy without reb
 - Nine stages: Clean Up (DeVignette, scratch repair, archive restoration), Stabilization, Outpainting, Shot Detection, Reference Generation, Colorization, Recomposition, Audio Track, Upscaling.
 - Multiple model choices per stage, with GGUF quantisation, offloaded text encoders, chunked rendering, and tiling to fit a 24 GB card.
 - Every output records a signature of its inputs and settings; reruns reuse matching work down to the chunk.
-- Intermediates are 10-bit VP9 or FFV1 masters; joins and trims are stream copies and every join is frame-count checked.
+- Intermediates are 10-bit AV1 or FFV1 masters; joins and trims are stream copies and every join is frame-count checked.
 - Alpha software. Python 3.13, ComfyUI backend, single local user, no accounts or hosted service.
 - Not committed: support beyond Windows + NVIDIA, a business model beyond Apache-2.0 licensing and an optional donation link, and any hosted or multi-user mode.
 

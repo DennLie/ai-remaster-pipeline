@@ -13,8 +13,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from common import find_ffmpeg  # noqa: E402
-from intermediate_video import codec_args  # noqa: E402
+from common import copy_to_comfy_input, find_ffmpeg  # noqa: E402
+from intermediate_video import av1_works, codec_args  # noqa: E402
+from stream_copy import count_frames, stream_format  # noqa: E402
 
 try:
     FFMPEG = find_ffmpeg()
@@ -36,6 +37,11 @@ def fading_pan() -> np.ndarray:
 @unittest.skipUnless(FFMPEG, "FFmpeg is not installed")
 class WorkingFileTests(unittest.TestCase):
     def test_one_more_working_file_changes_the_picture_by_less_than_one_level(self) -> None:
+        for codec in ("av1", "vp9"):
+            with self.subTest(codec):
+                self.less_than_one_level(codec)
+
+    def less_than_one_level(self, codec: str) -> None:
         with tempfile.TemporaryDirectory() as folder_text:
             given, stored = Path(folder_text) / "given.mkv", Path(folder_text) / "stored.mkv"
             grey = ["-f", "rawvideo", "-pix_fmt", "gray10le"]
@@ -43,7 +49,7 @@ class WorkingFileTests(unittest.TestCase):
                 FFMPEG, "-v", "error", *grey, "-s", f"{WIDTH}x{HEIGHT}", "-r", "24", "-i", "-",
                 "-vf", "scale=out_range=tv,format=yuv420p10le", "-c:v", "ffv1", str(given),
             ], input=fading_pan().tobytes(), check=True)
-            subprocess.run([FFMPEG, "-v", "error", "-i", str(given), *codec_args("high"), str(stored)], check=True)
+            subprocess.run([FFMPEG, "-v", "error", "-i", str(given), *codec_args("high", codec), str(stored)], check=True)
 
             def pictures(path: Path) -> np.ndarray:
                 raw = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-vf", "extractplanes=y", *grey, "-"], capture_output=True, check=True).stdout
@@ -53,6 +59,23 @@ class WorkingFileTests(unittest.TestCase):
         places = np.abs(off[:, :176].reshape(FRAMES, 11, 16, 20, 16).mean((2, 4)))
         self.assertGreater(10 * np.log10(255**2 / np.mean(off**2)), 41)
         self.assertLess(np.quantile(places, 0.99), 1, "smooth areas are off, which shows as blocks and unrest")
+
+    def test_a_model_is_never_given_av1(self) -> None:
+        """ComfyUI has an OpenCV of its own, which may not know it."""
+        with tempfile.TemporaryDirectory() as folder_text:
+            folder = Path(folder_text)
+            for codec in ("av1", "vp9"):
+                film = folder / f"{codec}.mkv"
+                subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=24:d=1", *codec_args("high", codec), str(film)], check=True)
+                names = [copy_to_comfy_input(film, folder / "comfy", "arp") for _ in range(2)]
+                self.assertEqual(names[0], names[1])
+                given = folder / "comfy" / "input" / names[0]
+                self.assertEqual((stream_format(FFMPEG, given)[0], count_frames(FFMPEG, given)), ("vp9", 24))
+            self.assertEqual(len(list(given.parent.iterdir())), 2, "each was written once")
+
+    def test_av1_is_written_wherever_it_works(self) -> None:
+        self.assertEqual(codec_args("high")[1], "libaom-av1" if av1_works() else "libvpx-vp9")
+        self.assertIn("ffv1", codec_args("lossless"))
 
     def test_a_film_whose_sound_begins_first_is_read_without_a_word(self) -> None:
         """AAC sound begins 21 ms before the picture. FFmpeg then complained about every third picture that it passed on:

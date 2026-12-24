@@ -355,6 +355,8 @@ def find_ffmpeg(explicit: str | None = None) -> str:
 def copy_to_comfy_input(path: Path, comfy_dir: Path, subfolder: str) -> str:
     target_dir = comfy_dir / "input" / subfolder
     target_dir.mkdir(parents=True, exist_ok=True)
+    if path.suffix.lower() == ".mkv" and (rewritten := _for_models(path, target_dir)):
+        return str(Path(subfolder) / rewritten.name).replace("\\", "/")
     target = target_dir / path.name
     # Same-named inputs from other chunk caches/projects collide here, so a matching size
     # alone is not proof the cached copy holds this file's content.
@@ -365,6 +367,22 @@ def copy_to_comfy_input(path: Path, comfy_dir: Path, subfolder: str) -> str:
     ):
         shutil.copy2(path, target)
     return str(Path(subfolder) / target.name).replace("\\", "/")
+
+
+def _for_models(film: Path, folder: Path) -> Path | None:
+    """A copy that every ComfyUI can read, if this is one of ARP's films in AV1."""
+    from intermediate_video import MODELS_READ, codec_args  # it reads this module too
+
+    ffmpeg = find_ffmpeg()
+    probe = [ffprobe_for(ffmpeg), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(film)]
+    if subprocess.run(probe, capture_output=True, text=True).stdout.strip().strip(",") != "av1":
+        return None
+    target = folder / f"{film.stem}_{file_fingerprint(film)['sha256'][:12]}.mkv"
+    if not target.exists():
+        partial = target.with_suffix(".partial.mkv")
+        subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(film), "-map", "0:v:0", "-map", "0:a?", *codec_args("high", MODELS_READ), "-c:a", "copy", str(partial)], check=True)
+        partial.replace(target)
+    return target
 
 
 def newest_output(

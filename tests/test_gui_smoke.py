@@ -213,11 +213,13 @@ class GuiSmokeTests(unittest.TestCase):
 
     def test_modern_intermediate_master_profiles(self) -> None:
         self.assertEqual(app.default_settings()["cloud"]["intermediate_format"], "high")
-        for profile, crf in (("low", "36"), ("medium", "27"), ("high", "18")):
-            args = master_encode.codec_args(profile)
-            self.assertIn("libvpx-vp9", args)
-            self.assertIn(crf, args)
-            self.assertNotIn("libx265", args)
+        for works, encoder, qualities in ((True, "libaom-av1", ("30", "22", "12")), (False, "libvpx-vp9", ("36", "27", "18"))):
+            with mock.patch("intermediate_video.av1_works", return_value=works):
+                for profile, crf in zip(("low", "medium", "high"), qualities):
+                    args = master_encode.codec_args(profile)
+                    self.assertIn(encoder, args)
+                    self.assertIn(crf, args)
+                    self.assertNotIn("libx265", args)
         self.assertIn("ffv1", master_encode.codec_args("lossless"))
         self.assertNotIn("libx265", master_encode.codec_args("lossless"))
         self.assertEqual(master_encode.codec_args("hevc_high"), master_encode.codec_args("high"))
@@ -3188,9 +3190,9 @@ class GuiSmokeTests(unittest.TestCase):
 
         self.assertEqual(counts, [17, 10])
 
-    def test_outpaint_stitch_joins_h264_comfy_renders_with_vp9_pieces(self) -> None:
-        # Lossy profiles get H.264 renders from ComfyUI but encode later pieces as VP9; copying the
-        # first render made the concat join decode VP9 packets as H.264 and fail (issue #62).
+    def test_outpaint_stitch_joins_h264_comfy_renders_with_other_pieces(self) -> None:
+        # Lossy profiles get H.264 renders from ComfyUI but encode later pieces as AV1 or VP9; copying the
+        # first render made the concat join decode those packets as H.264 and fail (issue #62).
         ffmpeg = outpaint_video.find_ffmpeg()
         ffprobe = str(Path(ffmpeg).with_name("ffprobe.exe" if Path(ffmpeg).suffix.lower() == ".exe" else "ffprobe"))
         with tempfile.TemporaryDirectory(dir=app.ROOT) as tmp_text:
@@ -3218,7 +3220,7 @@ class GuiSmokeTests(unittest.TestCase):
                 text=True,
             )
 
-        self.assertEqual(result.stdout.split(), ["vp9", "20"])
+        self.assertIn(result.stdout.split(), [["av1", "20"], ["vp9", "20"]])
 
     def test_qwen_seed_guides_do_not_overwrite_existing_set_guides(self) -> None:
         args = argparse.Namespace(
