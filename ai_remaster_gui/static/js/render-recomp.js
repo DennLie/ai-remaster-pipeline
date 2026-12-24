@@ -693,7 +693,7 @@ function bindCleanupDiagnostics() {
     }
     if (readout && closest) {
       const pct = 100 * (closest.gain - 1);
-      readout.textContent = `Frame ${index + 1}/${total}: ${pct >= 0 ? '+' : ''}${pct.toFixed(2)} % Helligkeitskorrektur${d.sampled ? ' (Stichprobe)' : ''}`;
+      readout.textContent = `Frame ${index + 1}/${total}: ${pct >= 0 ? '+' : ''}${pct.toFixed(2)} % brightness correction${d.sampled ? ' (sample)' : ''}`;
     }
     if (mask && mask.readyState >= 1 && Math.abs(mask.currentTime - original.currentTime) > .15) {
       try { mask.currentTime = original.currentTime; } catch (e) { /* video seeking may be unavailable */ }
@@ -770,8 +770,8 @@ function bindVideoComparison(sliderId) {
   if (sliderId === 'cleanupCompareSlider') {
     player.classList.add('cleanup-compare-interactive');
     player.insertAdjacentHTML('beforeend', `
-      <span class="cleanup-compare-label cleanup-compare-original">VORHER / ORIGINAL</span>
-      <span class="cleanup-compare-label cleanup-compare-restored">NACHHER / LIGHT DEFLICKER</span>
+      <span class="cleanup-compare-label cleanup-compare-original">BEFORE / ORIGINAL</span>
+      <span class="cleanup-compare-label cleanup-compare-restored">AFTER / LIGHT DEFLICKER</span>
     `);
     const dragSplit = event => {
       const bounds = player.getBoundingClientRect();

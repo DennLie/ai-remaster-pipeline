@@ -30,6 +30,7 @@
 .comparison-inspector-dialog .denoise-settings-sidebar { display:flex; flex-direction:column; padding:0; border:0; max-height:calc(100dvh - 110px); overflow:hidden; }
 .comparison-workbench [data-dc-slot][hidden] { display:none!important; }
 .comparison-workbench[data-input-blocked="true"][data-reference="input"] .denoise-view-badge::before { content:'Stale input · '; }
+.comparison-workbench[data-input-blocked="true"][data-reference="input"] .denoise-view-badge:lang(de)::before { content:'Eingang veraltet · '; }
 .comparison-workbench .denoise-variant-grid .comparison-method-row { display:block; }
 .comparison-workbench .denoise-variant-grid .comparison-inspect-method { width:100%; font-size:11px; min-height:24px; }
 .comparison-workbench .denoise-variant-grid .denoise-variant-cell { min-height:36px; }

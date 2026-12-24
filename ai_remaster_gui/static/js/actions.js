@@ -41,7 +41,8 @@ function choiceDialog({ title, message, choices }) {
     };
 
     modal.querySelector('#choiceDialogTitle').textContent = title || 'Confirm';
-    modal.querySelector('#choiceDialogMessage').textContent = message || '';
+    // Every line for itself, so that each one can be translated.
+    modal.querySelector('#choiceDialogMessage').append(...String(message || '').split(/(\n+)/));
     const buttons = modal.querySelector('#choiceDialogButtons');
     choices.forEach(choice => {
       const button = document.createElement('button');

@@ -319,7 +319,7 @@ class ColorizationCliContractsTests(unittest.TestCase):
             mock.patch.object(app_inst, "stage_is_current", side_effect=[False, False]),
         ):
             msg_stale = app_inst.preprocessing_problem("references")
-            self.assertIn("Run shots first", msg_stale)
+            self.assertIn("Run Shot Detection first", msg_stale)
 
     def test_references_routing_and_comfy_skip_for_ddcolor_only(self) -> None:
         from ai_remaster_gui.server import PipelineApp

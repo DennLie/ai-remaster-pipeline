@@ -58,8 +58,10 @@
 .workflow-tiles .workflow-summary em { display:block; font-size:13px; }
 .workflow-tiles .workflow-stage-state { font-size:13px; color:var(--muted); }
 .workflow-tiles .workflow-stage-state::after { content:'Off'; }
+.workflow-tiles .workflow-stage-state:lang(de)::after { content:'Aus'; }
 .workflow-tiles input:checked ~ .workflow-stage-state { color:var(--text); }
 .workflow-tiles input:checked ~ .workflow-stage-state::after { content:'On'; }
+.workflow-tiles input:checked ~ .workflow-stage-state:lang(de)::after { content:'An'; }
 .overview-workflow-layout { width:100%; max-width:1200px; }
 .workflow-paired-head,.workflow-paired-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px; }
 .workflow-paired-head { padding-left:36px; margin:12px 0 16px; }

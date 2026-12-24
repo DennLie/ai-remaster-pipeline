@@ -1065,14 +1065,14 @@ class PipelineApp:
             if stage_key=='dust' and 'dust' not in plan['nodes']:
                 plan=complete_pipeline_plan({**self.settings,'global':{**self.settings.get('global',{}),'dust':'true'}})
             for key,row in plan['nodes'].items():
-                if row['problem']:return key+': '+row['problem']
+                if row['problem']:return titles.get(key,key)+': '+row['problem']
                 bindings=row['bindings']
                 manifest=bindings.get('manifest','')
                 if key in ('references','colour') and manifest and safe_is_file(manifest):
                     try:actual=manifest_source_video(resolve(manifest))
-                    except (OSError,ValueError,KeyError,TypeError):return key+': the shot manifest source could not be validated.'
+                    except (OSError,ValueError,KeyError,TypeError):return titles.get(key,key)+': the shot manifest source could not be validated.'
                     if not actual or resolve(actual).resolve()!=resolve(bindings.get('source','')).resolve():
-                        return key+': the saved shot manifest belongs to another video. Review/regenerate Shot Detection; old references are not substituted.'
+                        return titles.get(key,key)+': the saved shot manifest belongs to another video. Review/regenerate Shot Detection; old references are not substituted.'
                 if key=='recomp':
                     from .frame_inspector import _metadata
                     paths=[bindings.get(name,'') for name in ('source','outpainted_video','colorized_video')]
@@ -1103,7 +1103,7 @@ class PipelineApp:
                                     return f"{title} still has 'Regenerate' and 'Dry run' checked; uncheck them or re-run {title}."
                                 flag_label='Regenerate' if has_force else 'Dry run'
                                 return f"{title} still has '{flag_label}' checked; uncheck it or re-run {title}."
-                if not ready:return f'Run {key} first for the current pipeline bindings; old artifacts are not substituted.'
+                if not ready:return f'Run {titles.get(key,key)} first for the current pipeline bindings; old artifacts are not substituted.'
             return ''
         for key in self.preprocessing_upstream(stage_key):
             if not comparison_output_ready(self, key):
