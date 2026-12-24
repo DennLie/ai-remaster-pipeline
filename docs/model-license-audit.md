@@ -53,6 +53,11 @@ relevant NOTICE files.
   [Viggle derivative](https://huggingface.co/Viggle/Qwen-Image-2.1-viggle-turbo/blob/main/README.md)
   whose authors expressly identify the **Qwen Research License** and
   non-commercial-only use.
+- **Qwen3-VL 8B, which describes shots for the LTX Colorizer:** ARP takes it from
+  [Comfy-Org/Qwen-Image-2.1](https://huggingface.co/Comfy-Org/Qwen-Image-2.1), which is labelled `qwen-research` as a whole.
+  The model itself is [Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct) under **Apache-2.0**: on
+  2026-12-24 its 750 tensors had the same names in that pack's `qwen3vl_8b_bf16.safetensors`, and the 24 drawn at random were
+  equal in the 4 KB compared of each. ARP loads the int8 file beside it, which cannot be compared this way.
 - **LTX-2.3 and LTX-2.5:** Lightricks' community licences
   ([LTX-2.3](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2),
   [LTX-2.5](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x))
