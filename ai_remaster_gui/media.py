@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -28,11 +29,14 @@ _section_jobs: dict[str, dict] = {}
 _section_jobs_lock = threading.Lock()
 _section_output_locks: dict[str, threading.Lock] = {}
 _section_processes: set[subprocess.Popen] = set()
+_section_stops = 0  # how often they were ended before they were done
 _valid_section_clips: set[tuple[str, int, int, float]] = set()
 
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
+from common import picture_frames  # noqa: E402
+from encode_parts import write_in_parts  # noqa: E402
 from outpaint_geometry import crop_box, source_envelope_size, source_placement  # noqa: E402
 from intermediate_video import audio_codec_args as intermediate_audio_codec_args  # noqa: E402
 from intermediate_video import codec_args as intermediate_codec_args  # noqa: E402
@@ -1066,14 +1070,22 @@ def source_section_job_state(settings: dict, retry: bool = False) -> dict:
     return {"pending": True, "percent": 0, "label": job["label"], "error": ""}
 
 def stop_source_section_trims() -> None:
+    global _section_stops
+    _section_stops += 1
     with _section_jobs_lock:
         processes = list(_section_processes)
     for process in processes:
         if process.poll() is None:
             process.kill()
 
-# A trim left running after ARP quits would hold the source open and leave a .partial behind.
-atexit.register(stop_source_section_trims)
+def _end_source_section_trims() -> None:
+    """A trim left running after ARP quits would hold the source open and leave unfinished files behind."""
+    stop_source_section_trims()
+    until = time.monotonic() + 5
+    while any(lock.locked() for lock in _section_output_locks.values()) and time.monotonic() < until:
+        time.sleep(0.05)
+
+atexit.register(_end_source_section_trims)
 
 def ensure_source_section_clip(settings: dict, progress: Callable[[int, str], None] | None = None) -> str:
     global_settings = settings.get("global", {})
@@ -1108,6 +1120,7 @@ def trim_source_section(
     has_audio = source_has_audio_stream(ffmpeg, source)
     part = source_section_is_active(settings)
     given = [*(["-ss", f"{start:.3f}", "-t", f"{duration:.3f}"] if part else []), "-i", str(source)]
+    stops = _section_stops
     wanted = source_frames.repair_of(settings)
     label = f"{'Making the working copy' if wanted else 'Trimming source section'} ({format_timecode(duration)})"
     done = 0  # percent
@@ -1123,44 +1136,62 @@ def trim_source_section(
     repair = source_frames.filters(wanted, differences)
     if differences and not repair:
         log_media_message("The pictures that seemed to be repeated are not the same everywhere, so the working copy keeps all of them.")
-    command = [
-        ffmpeg,
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-stats_period",
-        "0.5",
-        "-progress",
-        "pipe:1",
-        "-nostats",
-        *given,
-        "-map",
-        "0:v:0",
-        "-map",
-        "0:a?",
-        "-vf",
-        ",".join(repair) or "setpts=PTS-STARTPTS",
-        *source_section_video_args(settings),
-        "-sn",
-        "-dn",
-        "-map_metadata",
-        "-1",
-        *intermediate_container_args(str(partial), settings.get("cloud", {}).get("intermediate_format", "high")),
-        str(partial),
-    ]
+    chain = ",".join(repair) or "setpts=PTS-STARTPTS"
+    codec = source_section_video_args(settings)
+    sound: list[str] = []
     if has_audio:
         profile = str(settings.get("cloud", {}).get("intermediate_format", "high") or "high").lower()
         # Opus takes at most 256k per channel, and refuses to start above that. Old films are mono.
         bitrate = "320k" if source_audio_channels(ffmpeg, source) > 1 else "256k"
         # A repaired picture starts at zero, so sound that starts later keeps its distance as silence.
-        audio_args = ["-af", "aresample=async=1:first_pts=0" if repair else "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate=bitrate)]
-        command[command.index("-sn"):command.index("-sn")] = audio_args
+        sound = ["-af", "aresample=async=1:first_pts=0" if repair else "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate=bitrate)]
+    finish = [
+        *sound, "-sn", "-dn", "-map_metadata", "-1",
+        *intermediate_container_args(str(partial), settings.get("cloud", {}).get("intermediate_format", "high")),
+    ]
     if progress:
         progress(done, label)
+
+    def report(share: float) -> None:
+        if progress:
+            progress(min(99, done + int(share * (100 - done))), label)
+
+    def stopped() -> bool:
+        return _section_stops != stops
+
+    try:
+        pictures, pixels = size_of_working_copy(source, start, duration, wanted if any(step.startswith("fps=") for step in repair) else "")
+        if not write_in_parts(
+            ffmpeg, given, chain, codec, pictures, pixels, output.with_name(output.name + ".partial"),
+            ["-map", "1:a?", *finish], partial, lambda count: report(count / pictures), _section_processes, stopped,
+        ):
+            write_in_one_go([ffmpeg, *given, "-map", "0:v:0", "-map", "0:a?", "-vf", chain, *codec, *finish, str(partial)], lambda seconds: report(seconds / duration), stopped)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    partial.replace(output)
+    if progress:
+        progress(100, label)
+    log_media_message(f"Prepared source section clip: {rel(output)}")
+
+def size_of_working_copy(source: Path, start: float, duration: float, repair: str) -> tuple[int, int]:
+    """About how many pictures the working copy gets, and how many points each has. Zero if the film does not tell."""
+    film = video_metrics(source)
+    if not (rate := film.get("fps")):
+        return 0, 0
+    # The sound of a film may be longer than its picture.
+    length = picture_frames(source, rate, round(film["duration"] * rate)) / rate
+    pictures = min(duration, length - start) * float(source_frames.pace_of(repair) or rate)
+    return max(0, int(pictures)), int(film.get("width", 0) * film.get("height", 0))
+
+def write_in_one_go(command: list[str], progress: Callable[[float], None], stopped: Callable[[], bool]) -> None:
+    """Run FFmpeg. ``progress`` hears how many seconds of the film are written."""
+    command[1:1] = ["-y", "-hide_banner", "-loglevel", "error", "-stats_period", "0.5", "-progress", "pipe:1", "-nostats"]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     with _section_jobs_lock:
         _section_processes.add(process)
+    if stopped():
+        process.kill()
     errors: list[str] = []
     try:
         assert process.stdout is not None
@@ -1170,11 +1201,9 @@ def trim_source_section(
             if key in {"out_time_us", "out_time_ms"}:
                 # Both keys are microseconds (out_time_ms is misnamed); early lines can be N/A.
                 try:
-                    seconds = int(value) / 1_000_000
+                    progress(int(value) / 1_000_000)
                 except ValueError:
                     continue
-                if progress:
-                    progress(min(99, done + int(seconds * (100 - done) / duration)), label)
             elif line and "=" not in line:
                 errors.append(line)
         process.wait()
@@ -1182,12 +1211,7 @@ def trim_source_section(
         with _section_jobs_lock:
             _section_processes.discard(process)
     if process.returncode != 0:
-        partial.unlink(missing_ok=True)
         raise RuntimeError("\n".join(errors[-20:]).strip() or "ffmpeg source section trim failed")
-    partial.replace(output)
-    if progress:
-        progress(100, label)
-    log_media_message(f"Prepared source section clip: {rel(output)}")
 
 def source_section_clip_is_valid(output: Path, ffmpeg: str, expected_duration: float) -> bool:
     if not output.exists() or output.stat().st_size <= 0:

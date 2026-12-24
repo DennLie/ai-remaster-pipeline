@@ -63,6 +63,15 @@ def filters(repair: str, differences: list[float] | None = None) -> list[str]:
     return [step for part in repair.split("+") for step in _filters(part, differences or [])]
 
 
+def pace_of(repair: str) -> Fraction | None:
+    """The frame rate after a repair, or None if it leaves that alone."""
+    for part in repair.split("+"):
+        kind, *rest = part.split("@")
+        if kind in TEXTS and kind != "square":
+            return Fraction(rest[0 if kind == "once" else -1])
+    return None
+
+
 def needs_differences(repair: str) -> bool:
     return any(part.startswith("once@") for part in repair.split("+"))
 
