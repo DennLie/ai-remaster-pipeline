@@ -27,7 +27,7 @@ from intermediate_video import canonical_profile
 from motion_clean import Picture
 from stream_copy import require_frames
 
-VERSION = 6
+VERSION = 7
 REPAIRS = ("motion_fill", "telea")
 LABEL = "Dust & Scratches"
 WHITE = 235.0

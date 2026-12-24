@@ -38,7 +38,10 @@ weave, flicker, fades, compression, passing posts, rain, and damage whose place 
 no other network's answers went in. CC BY allows commercial use with this credit; keep it when you pass the file on.
 
 `scripts/train_dust_judge.py` makes the practice material and trains; its first lines show the commands. The shipped file had
-three rounds of about an hour each on four processor cores, the second and third on what the one before got wrong.
+five rounds of about an hour each on four processor cores, each after the first on what the one before got wrong. The fourth
+and fifth also practised scratches that are torn into pieces and jump sideways from picture to picture, and rubbed title cards.
+How sure a network is depends on what it practised last, so after the training its answers are shifted until a chance of one half
+means that 10 of 10,000 undamaged points get more.
 
 ## Measured
 
@@ -49,10 +52,15 @@ there only one side is known, and a real shot has far fewer of them.
 
 | Spots in a picture | Removed before | Removed now | Worst scene before | Worst scene now | Changed before | Changed now |
 |---|---|---|---|---|---|---|
-| 0 | | | | | 0.13 of 10,000 | 0.12 of 10,000 |
-| 3 | 84 % | 94 % | 14 % | 86 % | 0.12 | 0.12 |
-| 8 | 80 % | 91 % | 9 % | 66 % | 0.12 | 0.15 |
-| 60 | 73 % | 84 % | 3 % | 55 % | 0.15 | 0.33 |
+| 0 | | | | | 0.13 of 10,000 | 0.16 of 10,000 |
+| 3 | 84 % | 94 % | 14 % | 85 % | 0.12 | 0.12 |
+| 8 | 80 % | 92 % | 9 % | 67 % | 0.12 | 0.17 |
+| 60 | 73 % | 85 % | 3 % | 64 % | 0.15 | 0.29 |
+
+"Before" is the finder with fixed limits. After its third round the network was about as good here (94, 91 and 84 %), but not on
+rubbed film. Of imitated scratches that are torn and jump sideways it now finds 55 to 97 % instead of 40 to 83 %, and in a badly
+rubbed picture of a farming film of about 1920 three and a half times as many damaged points. The price: very faint scratches,
+such as those on the title cards of *Neighbors*, are left alone more often. At normal brightness they can hardly be seen.
 
 Twelve pieces of real films of the 1920s (six of *Robinson Crusoe*, six of *Neighbors*) were looked at by eye, place by
 place, for the largest changes. In most of them several times as many places are repaired as before. The old finder also took
@@ -70,5 +78,7 @@ a door frame and a tie in *Neighbors* for running scratches; the new one does no
   it hits the ground. A hand, a sheet of paper and a stick that vanished for a picture stay as well.
 - A thrown thing that has a like one in only one of the neighbours, as it comes into view or flies out, is still taken for dust.
 - Large blotches right beside a fast movement are left alone on purpose, because a missing hand is worse than a spot.
-- Faint, fine, short streaks in a bright sky partly remain.
+- Faint, fine, short streaks in a bright sky partly remain, and so do very faint scratches on dark cards. A higher sensitivity finds more
+  of them. To take long upright lines at a lower chance was tried and dropped: it also took the edge of a rope and of a house.
+- What is in the scene for a single picture only, such as a rifle that is swung through it, looks just like damage.
 - Full HD takes about half a second for a picture on four cores, about 2.3 times as long as before.

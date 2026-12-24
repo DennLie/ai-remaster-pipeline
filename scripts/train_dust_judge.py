@@ -11,7 +11,7 @@ the shipped file was trained on Tears of Steel, (CC) Blender Foundation, mango.b
     train_dust_judge.py learn --folder practice --minutes 60 --weights second.pt --start first.pt
 
 "learn" writes the .onnx beside the .pt. The second round practises on what the first one gets wrong, and
-the shipped file had a third one of the same kind. All of it runs on a
+the shipped file had three more of the same kind, the last two with torn scratches and rubbed cards as well. All of it runs on a
 processor; it needs torch and onnx, which the use of the result does not. docs/dust-judge.md has the measurements.
 """
 from __future__ import annotations

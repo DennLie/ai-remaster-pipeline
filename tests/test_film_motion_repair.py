@@ -302,7 +302,7 @@ class WornFilmTests(unittest.TestCase):
             dirty.append(np.clip(marked, 0, 255).astype(np.uint8))
             damage.append(where)
         found = find(dirty)
-        self.assertGreater(np.mean([(found[t].dust[damage[t]] > 0).mean() for t in range(1, 8)]), 0.8)
+        self.assertGreater(np.mean([(found[t].dust[damage[t]] > 0).mean() for t in range(1, 8)]), 0.9)
 
     def test_a_torn_line_is_upright_and_a_leg_is_not(self):
         places = np.zeros((H, W), bool)
