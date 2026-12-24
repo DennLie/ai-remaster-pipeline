@@ -910,3 +910,60 @@ test('dustWireCanvasInteraction stops propagation on A/B split drag, allows shif
 });
 
 
+
+function byItself(info, { on = 'true', running = null } = {}) {
+  const calls = [], buttons = {};
+  const context = vm.createContext({
+    console, JSON, Object, Number, String, Boolean, Array, Error, calls,
+    esc: value => String(value), media: value => `/media?path=${value}`, alert: text => calls.push(['alert', text]),
+    state: { settings: { global: { dust: on } }, running, stages: [], dust_matrix: { source: 'film.mkv', by_itself: info } },
+    runStage: key => calls.push(['run', key]), refresh: async () => {},
+    postJson: async (url, body) => { calls.push([url, body]); return { ok: true }; },
+    fetch: async url => ({ json: async () => { calls.push(['fetch', url]); return { ok: true, before: 'before.png', after: 'after.png', frames: 72 }; } }),
+    document: {
+      createElement: () => ({
+        dataset: {}, innerHTML: '', setAttribute() {},
+        querySelector(selector) {
+          const name = selector.match(/"(.+)"/)[1];
+          if (!this.innerHTML.includes(`data-by-itself="${name}"`)) return null;
+          return buttons[name] ||= { attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, addEventListener(_event, work) { this.onclick = work; } };
+        },
+      }),
+      querySelector: () => null,
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../ai_remaster_gui/static/js/render-dust.js'), 'utf8'), context);
+  context.dustInputBlocked = () => false;
+  return { panel: context.dustByItself(), buttons, calls };
+}
+
+test('the dust page says that the film is repaired by itself, and shows its worst places before and after', async () => {
+  const settled = () => new Promise(done => setTimeout(done));
+  let page = byItself({ by_hand: '', ready: false, found: {} });
+  assert.match(page.panel.innerHTML, /You do not have to do anything here/);
+  assert.equal(page.buttons.picture, undefined);
+  page.buttons.run.onclick();
+  assert.deepEqual(page.calls, [['run', 'dust']]);
+
+  page = byItself({ by_hand: '', ready: true, found: { frames: 72, dust: 3, scratches: 1, places: [30, 7] } });
+  assert.match(page.panel.innerHTML, /Frames with dust: 3<\/span> <span>Frames with scratches: 1/);
+  await settled();
+  assert.deepEqual([page.buttons.picture.src, page.buttons.status.textContent], ['/media?path=after.png', 'Frame 31 of 72']);
+  page.buttons.before.onclick();
+  assert.equal(page.buttons.picture.src, '/media?path=before.png');
+  page.buttons.next.onclick(); page.buttons.next.onclick(); page.buttons.previous.onclick();
+  await settled();
+  assert.equal(page.buttons.status.textContent, 'Frame 8 of 72');
+  assert.ok(page.calls.some(call => call[1] === '/api/frame-inspector?stage=dust&frame=7'));
+
+  assert.match(byItself({ by_hand: '', ready: true, found: { frames: 72, dust: 0, scratches: 0, places: [] } }).panel.innerHTML, /found no damage/);
+  assert.match(byItself({ by_hand: '', ready: false, found: {} }, { on: 'false' }).panel.innerHTML, /switched off/);
+});
+
+test('from a repair chosen by hand one click leads back to the automatic one, but never away from painted places', async () => {
+  const page = byItself({ by_hand: 'detector', ready: false, found: {} });
+  assert.match(page.panel.innerHTML, /many hours and a very large disk/);
+  await page.buttons.use.onclick();
+  assert.equal(JSON.stringify(page.calls[0]), JSON.stringify(['/api/settings', { stage: 'dust', values: { preset: 'motion_standard', detector: 'motion_check', repair: 'motion_fill', adopted_report: '' } }]));
+  assert.equal(byItself({ by_hand: 'painted', ready: false, found: {} }).buttons.use, undefined);
+});

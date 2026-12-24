@@ -13,8 +13,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ai_remaster_gui import scene_advice, scene_settings, scenes_api, server
-from test_single_scenes import SceneCase
+from ai_remaster_gui import dust, frame_inspector, scene_advice, scene_settings, scenes_api, server
+from test_single_scenes import SceneCase, checksums, make_film
 
 import scene_condition as condition
 
@@ -188,8 +188,40 @@ class AdviceTests(SceneCase):
 
 
 class DustInTheQueueTests(SceneCase):
-    def test_the_whole_run_finds_repairs_and_uses_dust_by_itself(self) -> None:
+    def test_the_whole_run_repairs_the_film_in_one_go(self) -> None:
         self.switch_on(dust={})
+        film = make_film(self.folder / "Film.mkv", "-c:v", "ffv1")
+        stage = next(stage for stage in self.app.active_stages() if stage.key == "dust")
+        with mock.patch.object(dust.dust_video, "ROOT", self.folder), mock.patch.object(dust, "ROOT", self.folder), \
+                mock.patch.object(self.app, "make_dust_repair", side_effect=AssertionError("that way keeps masks and copies of every picture")):
+            with self.assertRaisesRegex(ValueError, "Run Dust & Scratches first"):
+                self.app.validate_dust_adoption()
+            self.assertEqual(self.app._run_queued_stage(stage, False), "")
+            made = Path(self.app.dust_output())
+            self.assertEqual(made.parent, self.folder / "intermediate" / "dust_repaired")
+            self.assertEqual(len(checksums(made)), 72)
+            told = server.dust_stage.matrix_state(self.app)["by_itself"]
+            self.assertEqual((told["by_hand"], told["ready"], told["found"]["frames"]), ("", True, 72))
+            self.assertTrue(self.app.stage_is_current("dust"))
+            self.app.validate_dust_adoption()
+            self.assertEqual(self.app.restored_film(), str(made))
+            shown = frame_inspector.inspection(self.app, "dust", 30)
+            self.assertEqual((shown["frames"], shown["width"]), (72, 128))
+
+            # A repair that was chosen on the page counts as long as it fits.
+            folder = dust.folder_for(str(film), self.settings["dust"])
+            folder.mkdir(parents=True)
+            (folder / "report.json").write_text("{}", encoding="utf-8")
+            self.settings["dust"]["adopted_report"] = dust.digest(folder / "report.json")
+            self.assertEqual((self.app.dust_by_hand(), Path(self.app.dust_output())), ("chosen", folder / "repaired.mkv"))
+            self.settings["dust"]["sensitivity"] = "0.5"
+            self.assertEqual(self.app.dust_by_hand(), "")
+            self.assertFalse(self.app.stage_is_current("dust"), "other settings, so the film is repaired anew")
+            self.settings["dust"].update(edit_signature="a" * 64 + ":rev1")
+            self.assertEqual(self.app.dust_by_hand(), "painted")
+
+    def test_another_detector_goes_step_by_step(self) -> None:
+        self.switch_on(dust={"detector": "consensus_5f", "preset": "high_quality_precision", "repair": "telea"})
         done = []
         stage = next(stage for stage in self.app.active_stages() if stage.key == "dust")
         with mock.patch.object(self.app, "run_dust", lambda values, kind, **more: (done.append((kind, more)), (True, ""))[1]), \

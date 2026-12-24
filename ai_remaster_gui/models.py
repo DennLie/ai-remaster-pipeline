@@ -149,7 +149,7 @@ STAGES = (
         "dust",
         "Dust & Scratches",
         "Inspect defect proposals, then explicitly repair and adopt. Experimental; no proven historical ground truth.",
-        ("intermediate/dust_scratches",),
+        ("intermediate/dust_repaired", "intermediate/dust_scratches"),
         (
             ("preset", "Detector preset", "select:motion_standard|balanced|fast_preview|high_quality_precision|scratch_focused|dust_focused|high_recall|conservative_low_fp|dart_optimal_f1|dart_high_recall|dart_conservative|bopb_scratch_balanced|bopb_scratch_high_recall|film_artefact_balanced|cnn_blotches_precision|patchcore_anomaly_research|padim_anomaly_research|temporal_scratch_balanced|experimental_e2_research|custom", "motion_standard"),
             ("detector", "Defect detector", "select:motion_check|farneback_3f|dis_flow|ridge|consensus_5f|legacy|dart|bopb|film_artefact_segmenter|cnn_blotches|patchcore|padim|temporal_scratch|correl_net|experimental_e2", "motion_check"),

@@ -375,12 +375,12 @@ def test_dust_metadata_caches_and_invalidates_on_stat_change(monkeypatch: pytest
                 "width": 640,
                 "height": 480,
                 "avg_frame_rate": "24/1",
-                "nb_read_frames": str(10 + calls),
                 "pix_fmt": "gray",
             }]
         })
 
     monkeypatch.setattr(dust.subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(dust, "count_frames", lambda *_args: 10 + calls)
     first = dust.metadata(sample)
     second = dust.metadata(sample)
     first["frames"] = 999  # caller mutation must not pollute cache

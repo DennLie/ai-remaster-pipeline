@@ -49,8 +49,10 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import cv2
 import numpy as np
+import dust_video
 from common import find_ffmpeg
 from cleanup_video import ai_scratch_mask, run_propainter_chunk
+from stream_copy import count_frames
 from film_defect_detectors import (
     DEFAULT_REGISTRY as DETECTOR_REGISTRY,
     BENCHMARK_PRESETS,
@@ -498,8 +500,52 @@ def base_folder_for(source, values, root: Path | str | None = None):
     return folder_for(source, base_options(values), root=root)
 
 
-def output_for(source, values):
-    return rel(folder_for(source, values) / 'repaired.mkv') if source else ''
+def by_hand(source, values):
+    """Why the film takes its repair from this page, or '' if it is repaired by itself, in one go (dust_video.py).
+
+    That is so as long as nobody has painted on the mask or chosen a repair of this page, and the detector is ARP's own.
+    """
+    selected = options(values)
+    if selected['detector'] != 'motion_check' or selected['repair'] not in dust_video.REPAIRS:
+        return 'detector'
+    if selected.get('edit_signature'):
+        return 'painted'
+    if not (chosen := values.get('adopted_report')):
+        return ''
+    report = folder_for(source, selected) / 'report.json'
+    return 'chosen' if report.is_file() and digest(report) == chosen else ''
+
+
+def output_for(source, values, profile='high'):
+    if not source:
+        return ''
+    if by_hand(source, values):
+        return rel(folder_for(source, values) / 'repaired.mkv')
+    return rel(dust_video.output_for(resolve(str(source)), options(values), profile))
+
+
+def command_for(source, values, profile='high'):
+    """Repair the film by itself."""
+    wanted = dust_video.parameters(options(values))
+    return [sys.executable, '-u', str(SCRIPTS / 'dust_video.py'), '--source', source, '--output', output_for(source, values, profile),
+            '--intermediate-profile', dust_video.canonical_profile(profile), *(str(part) for name, value in wanted.items() for part in ('--' + name, value))]
+
+
+def require_finished(source, values, profile='high'):
+    """The film as it was repaired by itself. It has to belong to this film and these settings."""
+    output = resolve(output_for(source, values, profile))
+    try:
+        made = json.loads(output.with_name(output.name + '.sig.json').read_text(encoding='utf-8'))
+        stat = resolve(str(source)).stat()
+        fits = (output.is_file() and dust_video.report_path(output).is_file() and made['tool'] == 'dust_video.py' and made['version'] == dust_video.VERSION
+                and resolve(made['source']).resolve() == resolve(str(source)).resolve()
+                and (made['source_fingerprint']['size'], made['source_fingerprint']['mtime_ns']) == (stat.st_size, stat.st_mtime_ns)
+                and made['parameters'] == dust_video.parameters(options(values)))
+    except (OSError, ValueError, KeyError, TypeError):
+        fits = False
+    if not fits:
+        raise ValueError('Run Dust & Scratches first.')
+    return output
 
 
 @contextmanager
@@ -623,15 +669,16 @@ def resolve_edit_signature(
 def _metadata_cached(path_text: str, _size: int, _mtime_ns: int, _ctime_ns: int) -> tuple[tuple[str, Any], ...]:
     ffprobe = str(Path(find_ffmpeg()).with_name('ffprobe.exe' if sys.platform == 'win32' else 'ffprobe'))
     d = json.loads(subprocess.check_output([ffprobe, '-v', 'error', '-select_streams', 'v:0',
-        '-count_frames', '-show_entries', 'stream=width,height,avg_frame_rate,nb_read_frames,pix_fmt,color_transfer,color_space,color_range,color_primaries', '-of', 'json', path_text], text=True))['streams'][0]
+        '-show_entries', 'stream=width,height,avg_frame_rate,pix_fmt,color_transfer,color_space,color_range,color_primaries', '-of', 'json', path_text], text=True))['streams'][0]
     from fractions import Fraction
     fps = Fraction(d['avg_frame_rate'])
-    if fps <= 0 or int(d['nb_read_frames']) < 1:
+    frames = count_frames(find_ffmpeg(), Path(path_text))
+    if fps <= 0 or frames < 1:
         raise ValueError('Invalid source cadence/frame count.')
     info = {
         'width': int(d['width']),
         'height': int(d['height']),
-        'frames': int(d['nb_read_frames']),
+        'frames': frames,
         'fps': str(fps),
         'pixel_format': d['pix_fmt'],
         'transfer': d.get('color_transfer', 'unknown'),
@@ -1209,12 +1256,32 @@ def matrix_state(app, original=False):
         result['dust_edits'] = dust_edits_info
     if not original:
         result['original'] = matrix_state(app, True)
+        result['by_itself'] = _by_itself(app, source)
     return result
+
+
+def _by_itself(app, source):
+    """Whether the film is repaired without this page, and whether that has been done."""
+    reason, found = '', {}
+    try:
+        values = app.settings.get('dust', {})
+        reason = by_hand(source, values) if source else ''
+        output = require_finished(source, values, app.working_format())
+        ready = not reason
+        if ready:
+            found = json.loads(dust_video.report_path(output).read_text(encoding='utf-8'))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        ready = False
+    return {'by_hand': reason, 'ready': ready, 'found': found}
 
 
 def review_pair(app, candidate):
     source = app.stabilized_source_for_downstream()
     output = resolve(candidate).resolve()
+    if output.parent == (ROOT/'intermediate/dust_repaired').resolve():
+        if output != require_finished(source, app.settings.get('dust', {}), app.working_format()).resolve():
+            raise ValueError('This repair was made with other settings.')
+        return resolve(source), output
     if output.name != 'repaired.mkv' or output.parent.parent != (ROOT/'intermediate/dust_scratches').resolve():
         raise ValueError('Only completed mask-gated Dust repairs may be compared.')
     report = json.loads((output.parent/'report.json').read_text(encoding='utf-8'))

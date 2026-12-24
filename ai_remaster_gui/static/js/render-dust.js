@@ -285,7 +285,7 @@ function dustActionState(result,busy=false,values=dustDraft || {},repairRequeste
   if(result?.repair_error) return {kind:'',label:'Repair unavailable',message:'The saved repair is missing or changed. Its mask is still usable. Existing files will not be overwritten.'};
   if(result?.repair_complete && !editsStaleForRepair) return {kind:'',label:'Repair ready',message:'Repair ready. Compare the result before explicitly using it for the pipeline.'};
   if(availableFrames) return {kind:'repair',label:values.detector==='dart' ? 'Compose masked repair' : 'Repair masked areas',message:editsStaleForRepair ? 'Human mask edits are active and differ from the saved repair. Run repair to compose updated masks and output.' : 'Saved mask ready for this repair. Processing starts only on request.'};
-  return {kind:'mask',label:values.detector==='dart' ? 'Calculate DART mask & restoration' : 'Calculate mask',message:'No mask for these settings. Calculate a mask first; no repair starts automatically.'};
+  return {kind:'mask',label:values.detector==='dart' ? 'Calculate DART mask & restoration' : 'Calculate mask',message:'No mask for these settings. Calculate one here to look at the finds, or run the whole film: ARP then finds, repairs and uses the result by itself.'};
 }
 
 function dustFieldHtml(field) {
@@ -895,7 +895,84 @@ function drawDust(st) {
   const inspector=host.querySelector('.comparison-inspector-content');if(inspector) inspector.scrollTop=scroll;
    const fineTuning=host.querySelector('.dust-fine-tuning');if(fineTuning) fineTuning.open=fineTuningOpen;
    if(focus) host.querySelector(`[data-dust="${focus}"]`)?.focus({preventScroll:true});
+   host.before(dustByItself());dustFoldWorkbench();
    status();
+}
+
+/* The repair that runs through the whole film by itself. The workbench below it is for single masks and repairs by hand. */
+let dustShown={source:'',frame:null,after:true},dustByHandOpen=false;
+const DUST_BY_HAND={
+  chosen:'The film uses the repair you chose below.',
+  painted:'You painted on the mask of this film, so ARP keeps to your mask and repairs the film step by step.',
+  detector:'With this detector or repair, ARP goes step by step and keeps masks and copies of every picture. For a whole film that takes many hours and a very large disk.',
+};
+
+function dustByItselfKey() {return JSON.stringify([state.dust_matrix?.by_itself,state.settings.global.dust,state.running,state.queue_running,dustInputBlocked()]);}
+
+function dustRefreshByItself() {
+  const panel=document.querySelector('.dust-by-itself');
+  if(!panel || panel.dataset.key===dustByItselfKey()) return;
+  panel.replaceWith(dustByItself());dustFoldWorkbench();
+}
+
+function dustFoldWorkbench() {
+  const host=document.querySelector('.dust-editor'),button=document.querySelector('[data-by-itself="open"]'),info=state.dust_matrix?.by_itself;
+  if(!host) return;
+  host.hidden=Boolean(info) && !info.by_hand && !dustByHandOpen;
+  if(button) {button.hidden=!info || Boolean(info.by_hand);button.setAttribute('aria-expanded',String(!host.hidden));}
+}
+
+function dustByItself() {
+  const {by_hand:hand='',ready=false,found={}}=state.dust_matrix?.by_itself || {},places=found.places || [];
+  const enabled=state.settings.global.dust==='true',busy=Boolean(state.running || state.queue_running);
+  const panel=document.createElement('section');panel.className='dust-by-itself';panel.setAttribute('aria-labelledby','dustByItselfTitle');panel.dataset.key=dustByItselfKey();
+  const message=!enabled ? 'Dust & Scratches is switched off for this film.' :
+    hand ? DUST_BY_HAND[hand] :
+    !ready ? 'ARP finds dust, blotches and scratches by itself, fills them from the neighbouring frames and uses the result. You do not have to do anything here.' :
+    places.length ? 'ARP has found and repaired the damage. The film uses this result.' : 'ARP found no damage in this film. It stays as it was.';
+  panel.innerHTML=`<h2 id="dustByItselfTitle">Automatic repair</h2><p>${esc(message)}</p>
+    ${ready ? `<p class="dust-by-itself-found"><span>Frames with dust: ${Number(found.dust || 0)}</span> <span>Frames with scratches: ${Number(found.scratches || 0)}</span></p>` : ''}
+    <div class="dust-by-itself-actions">
+      ${enabled && hand && hand!=='painted' ? `<button type="button" data-by-itself="use" ${busy ? 'disabled' : ''}>Use the automatic repair</button>` : ''}
+      ${enabled && !hand && !ready ? `<button type="button" class="primary" data-by-itself="run" ${busy || dustInputBlocked() ? 'disabled' : ''}>Repair the film now</button>` : ''}
+    </div>
+    ${enabled && ready && places.length ? `<figure class="dust-by-itself-picture"><figcaption>
+      <div class="dust-by-itself-actions" role="group" aria-label="Before and after">
+        <button type="button" data-by-itself="before" aria-pressed="${!dustShown.after}">Before</button><button type="button" data-by-itself="after" aria-pressed="${dustShown.after}">After</button>
+        <button type="button" data-by-itself="previous">Previous place</button><button type="button" data-by-itself="next">Next place</button>
+        <output data-by-itself="status" role="status"></output>
+      </div></figcaption><img data-by-itself="picture" alt=""></figure>` : ''}
+    <button type="button" data-by-itself="open">Check and change single places by hand</button>`;
+  const part=name=>panel.querySelector(`[data-by-itself="${name}"]`);
+  part('use')?.addEventListener('click',async()=>{
+    const result=await postJson('/api/settings',{stage:'dust',values:{preset:'motion_standard',detector:'motion_check',repair:'motion_fill',adopted_report:''}});
+    if(!result.ok) alert(result.error);
+    dustDraft=null;await refresh(true);
+  });
+  part('run')?.addEventListener('click',()=>runStage('dust'));
+  part('open').onclick=()=>{dustByHandOpen=!dustByHandOpen;dustFoldWorkbench();};
+  if(!part('picture')) return panel;
+  const source=state.dust_matrix.source;
+  if(dustShown.source!==source || !places.includes(dustShown.frame)) dustShown={source,frame:places[0],after:true};
+  let pictures=null,wanted=0;
+  const show=()=>{
+    if(pictures) part('picture').src=media(dustShown.after ? pictures.after : pictures.before);
+    for(const [name,on] of [['before',!dustShown.after],['after',dustShown.after]]) part(name).setAttribute('aria-pressed',String(on));
+  };
+  const load=async()=>{
+    const mine=++wanted;part('status').textContent=`Loading frame ${dustShown.frame+1} ...`;
+    try {
+      const data=await (await fetch(`/api/frame-inspector?stage=dust&frame=${dustShown.frame}`)).json();
+      if(mine!==wanted) return;
+      if(!data.ok) throw Error(data.error || 'The frame could not be read.');
+      pictures=data;show();part('status').textContent=`Frame ${dustShown.frame+1} of ${data.frames}`;
+    } catch(error) {if(mine===wanted) part('status').textContent=error.message;}
+  };
+  const go=step=>{dustShown.frame=places[(places.indexOf(dustShown.frame)+step+places.length)%places.length];void load();};
+  part('before').onclick=()=>{dustShown.after=false;show();};part('after').onclick=()=>{dustShown.after=true;show();};
+  part('previous').onclick=()=>go(-1);part('next').onclick=()=>go(1);
+  show();void load();
+  return panel;
 }
 function dustInspectMediaUrl(result, key, preferAutoProposal = false) {
   if (preferAutoProposal) {

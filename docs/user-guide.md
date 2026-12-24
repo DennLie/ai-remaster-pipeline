@@ -157,7 +157,7 @@ The line **Next** at the top of every page says what to do now, and its button d
 
 A source is one video, or a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TIFF or WebP). Set **Image sequence FPS** before choosing the images, or change it afterwards. Image sequences are sorted by filename, converted to a 10-bit lossless FFV1 working master and given a preview automatically.
 
-**Films from television, DVD or a phone.** Such files often hold half pictures (interlaced), film stretched to 30 pictures a second for NTSC, or pictures at an uneven pace. ARP checks this when you choose a film, says so on Overview and then works on a copy with whole pictures at an even pace. Film pictures come back without loss; from video cameras, the missing lines are calculated. Untick **Use the repaired copy** if you do not want that. The file you chose is never changed.
+**Films from television, DVD or a phone.** Such files often hold half pictures (interlaced), film stretched to 30 pictures a second for NTSC, or pictures at an uneven pace. ARP checks this when you choose a film, says so on Overview and then works on a copy with whole pictures at an even pace. Film pictures come back without loss; from video cameras, the missing lines are calculated. Films from a DVD or from television are also often stored squeezed, and only the player stretches them; the copy has their true shape, so that nobody ends up too thin or too wide. Untick **Use the repaired copy** if you do not want that. The file you chose is never changed.
 
 Working files go to `intermediate/`, shot lists to `manifests/` and finished films to `output/reassembled/`.
 
@@ -231,6 +231,24 @@ The `<master>.geometry/` folder retains each scene's local-motion analysis, raw 
 
 ### Dust & Scratches (experimental)
 
+Optional and off by default, after Stabilization. Switched on, it needs nothing from you: when you use **Next**, run
+everything or press **Repair the film now**, ARP goes through the film once, finds dust, blotches and running scratches
+and fills them from the neighbouring frames. It keeps only the repaired film, so this also works for a whole film in
+Full HD. Afterwards the page says how many frames had damage and shows the worst places of the film, **Before** and
+**After**.
+
+How it works: each frame is compared with its motion-aligned neighbours in the same shot. What is in one frame only and
+does not move with the picture is damage, and the neighbours show what belongs there. Where the motion cannot be followed,
+the frame stays as it is. Things that race past, sparks and rain can still be taken for dust in single frames, so look at
+some of the places.
+
+**Check and change single places by hand** opens the workbench. There you can look at the mask of every frame, paint on
+it, and try other detectors and repairs. As soon as you paint on the mask or choose a repair with **Use for pipeline**, the
+film goes that way instead: step by step, with masks and copies of every frame. That takes much longer and needs a very
+large disk, so it is meant for short pieces. **Use the automatic repair** at the top leads back.
+
+#### The workbench
+
 Under **Detection → Analysis input**, choose **Stage input** (default) or
 **Original input · no restoration**. Original analysis bypasses restoration
 stages but retains the selected source section. A prepared section may already
@@ -241,18 +259,12 @@ catalogue and source label, with exact stills and mask playback. They are
 analysis-only: switch back to Stage input for repair/adoption. Original masks
 are never silently mapped onto stabilised, cropped or resized stage images.
 
-Optional and off by default, after Stabilization. When you use **Next** or run
-everything, ARP finds the dust, repairs it and goes on with the result. To check the
-mask first, calculate and inspect it here, request the repair of the saved mask, then
-choose **Use for pipeline**. The default,
-**Recommended · Dust, blotches and scratches**, compares each frame with its
-motion-aligned neighbours in the same shot and follows running scratches over the
-shot. **Fill from neighbouring frames** then copies what those frames show at the
-marked place. Both work on any length and size of footage and leave a frame alone
-where its motion cannot be followed. Lines that may belong to the scene (a post, a
-door frame) appear only in the **Unclassified** channel; mark them by hand if they are
-scratches. Things that race past, sparks and rain can still be marked in single
-frames, so look through the mask before the repair. Other CPU options
+To repair by hand, calculate the mask and inspect it, request the repair of the saved
+mask, then choose **Use for pipeline**. The default detector,
+**Recommended · Dust, blotches and scratches**, and the repair **Fill from
+neighbouring frames** are the same ones that the automatic repair uses. Lines that may
+belong to the scene (a post, a door frame) appear only in the **Unclassified** channel;
+mark them by hand if they are scratches. Other CPU options
 are the unchanged legacy scratch detector, temporal dust proposals and
 experimental windowed Temporal Ridge; Telea is the classical repair control.
 ProPainter uses the same frozen CPU mask. DART is an optional ARP-managed, pinned

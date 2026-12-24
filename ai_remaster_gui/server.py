@@ -2057,7 +2057,17 @@ class PipelineApp:
         return result
 
     def dust_output(self):
-        return dust_stage.output_for(self.stabilized_source_for_downstream(), self.settings.get('dust', {}))
+        return dust_stage.output_for(self.stabilized_source_for_downstream(), self.settings.get('dust', {}), self.working_format())
+
+    def working_format(self) -> str:
+        return canonical_intermediate_profile(self.settings.get('cloud', {}).get('intermediate_format'))
+
+    def dust_by_hand(self) -> str:
+        """Why the film takes its dust repair from the Dust & Scratches page; empty if it is repaired by itself."""
+        try:
+            return dust_stage.by_hand(self.stabilized_source_for_downstream(), self.settings.get('dust', {}))
+        except ValueError:
+            return 'detector'
 
     def dust_source_for_downstream(self):
         if stage_plan.uses_stage_order(self.settings):
@@ -2232,8 +2242,17 @@ class PipelineApp:
             return str(exc)
         return ""
 
+    def _dust_stage_command(self, config, values):
+        source = self.stabilized_source_for_downstream()
+        if dust_stage.by_hand(source, values):
+            return self._dust_command(config, values)
+        return dust_stage.command_for(source, values, self.working_format())
+
     def validate_dust_adoption(self):
         source = self.stabilized_source_for_downstream()
+        if not self.dust_by_hand():
+            dust_stage.require_finished(source, self.settings.get('dust', {}), self.working_format())
+            return
         guard = is_true(self.settings.get('global', {}), 'commercial_model_guard')
         values, _ctx, _ignored = self._resolve_dust_edit_options(
             source,
@@ -2515,6 +2534,9 @@ class PipelineApp:
             current = 0
             total = 0
             is_repair = False
+            whole_film = re.findall(r"^Dust & Scratches: (\d+)%", log_text, re.MULTILINE)
+            if whole_film:
+                percent, label = min(99, int(whole_film[-1])), "Finding and repairing damage"
             for line in log_text.splitlines():
                 match = re.search(r"Dust (repair )?frame (\d+)/(\d+)", line)
                 if match:
@@ -3922,7 +3944,7 @@ class PipelineApp:
         Run Whole Remaster skips such a stage. Regenerate and Dry run always run when
         ``respect_run_flags`` is True; upstream readiness probes pass ``respect_run_flags=False``."""
         values = self.settings.get(stage_key, {})
-        if stage_key == 'dust':     # its command names a new file for stopping it each time, so a stamp never fits
+        if stage_key == 'dust' and self.dust_by_hand():     # its command names a new file for stopping it each time, so a stamp never fits
             return comparison_output_ready(self, 'dust')
         if respect_run_flags and (is_true(values, "force") or is_true(values, "dry_run")):
             return False
@@ -3952,7 +3974,7 @@ class PipelineApp:
             'enhancement': self._enhancement_command,
             "cleanup": self._cleanup_command,
             "stabilize": self._stabilize_command,
-            'dust': self._dust_command,
+            'dust': self._dust_stage_command,
             "detail": self._detail_command,
             scene_settings.KEY: self._scenes_command,
             "outpaint": self._outpaint_command,
@@ -4584,11 +4606,13 @@ class PipelineApp:
             if plan['problems']:return False,'Invalid pipeline bindings: '+plan['problems'][0]
             if stage_key not in plan['nodes']:return False,'This phase is disabled in the configured pipeline.'
             self.hydrate_pipeline_bindings()
-        if stage_key == 'dust':
+        if stage_key == 'dust' and self.dust_by_hand():
             try:
                 self.validate_dust_adoption()
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 return False, 'Calculate, inspect and adopt a matching Dust & Scratches repair first: ' + str(exc)
+        elif stage_key == 'dust' and self.cleanup_enabled() and is_true(self.settings.get('cleanup', {}), 'ai_descratch'):
+            return False, 'Disable legacy Clean Up AI DeScratch before running a second scratch repair.'
         problem = stage_issue(self.settings, stage_key) or disk_space.shortage(disk_space.TO_START)
         if problem:
             return False, problem
@@ -5606,7 +5630,7 @@ class PipelineApp:
                 self.log.append(f"{stage.title} is up to date (same inputs and settings as its last finished run); skipping it.")
             self.hydrate_stage_inputs(stage.key)
             return ""
-        if stage.key == "dust":
+        if stage.key == "dust" and self.dust_by_hand():
             return self.make_dust_repair()
         ok, message = self.run_stage(stage.key)
         if not ok:
@@ -6323,7 +6347,7 @@ def preprocessing_input_for(settings, stage_key=None):
             if key == 'cleanup':
                 return cleanup_output_for(current,values)
             if key == 'dust':
-                return dust_stage.output_for(current,values)
+                return dust_stage.output_for(current,values,canonical_intermediate_profile(profile))
             return outputs[key](current,values,profile)
         return stage_plan.input_chain(settings,stage_key,source,stage_plan.ordered_video_stages(settings,()),output)
     for key in preprocessing_order(settings):
@@ -6339,7 +6363,7 @@ def ordered_video_output(settings,key,source):
     values=settings.get(key,{})
     profile=settings.get('cloud',{}).get('intermediate_format','high')
     if key=='cleanup':return cleanup_output_for(source,values)
-    if key=='dust':return dust_stage.output_for(source,values)
+    if key=='dust':return dust_stage.output_for(source,values,canonical_intermediate_profile(profile))
     functions={'denoise':denoise_output_for,'deflicker':deflicker_stage.output_for,'enhancement':enhancement_stage.output_for,
         'stabilize':stabilize_output_for,'detail':detail_output_for}
     return functions[key](source,values,profile)
@@ -6412,7 +6436,8 @@ def restored_film_for_settings(settings: dict) -> str:
             settings.get("cloud", {}).get("intermediate_format", "high"),
         )
     if source_text and is_true(global_values, 'dust'):
-        source_text = dust_stage.output_for(source_text, settings.get('dust', {}))
+        source_text = dust_stage.output_for(source_text, settings.get('dust', {}),
+            canonical_intermediate_profile(settings.get('cloud', {}).get('intermediate_format')))
     if source_text and is_true(global_values, "detail"):
         source_text = detail_output_for(
             source_text, settings.get("detail", {}),
@@ -7197,7 +7222,7 @@ def update_outpaint_chunk(index: int, seed: str, prompt_suffix: str, custom_seco
 
 def remove_cached_file(path: Path) -> bool:
     removed = False
-    for candidate in (path, path.with_suffix(path.suffix + ".sig.json"), path.with_suffix(path.suffix + ".partial")):
+    for candidate in (path, path.with_suffix(path.suffix + ".sig.json"), path.with_suffix(path.suffix + ".partial"), path.with_suffix(".report.json")):
         try:
             if candidate.exists() and candidate.is_file():
                 candidate.unlink()

@@ -6,7 +6,10 @@ Everything is streamed: a few frames are held, never a whole shot.
 """
 from __future__ import annotations
 
+import os
+import threading
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
@@ -29,10 +32,44 @@ class Frame:
     starts_shot: bool = False
     repeats_previous: bool = False
     mask: np.ndarray | None = None
+    found: Any = None      # what a caller keeps with the frame
 
 
 # Scratch lines per frame: x at mid height and tilt per band as shares of the width, sign, certain.
 Lines = dict[int, list[tuple[float, float, int, bool]]]
+
+
+_one_thread = threading.Lock()
+_at_work = 0
+_threads_before = 0
+
+
+def side_by_side(work: Callable[..., Any], jobs: Iterable[tuple]) -> Iterator[Any]:
+    """The results in the order of the jobs, computed on several cores. Only a few pictures are held at a time.
+
+    OpenCV itself uses one thread meanwhile. Its motion search gives slightly different results with another number.
+    """
+    global _at_work, _threads_before
+    workers = max(1, min(8, (os.cpu_count() or 2) - 1))
+    with _one_thread:
+        if not _at_work:
+            _threads_before = cv2.getNumThreads()
+        _at_work += 1
+        cv2.setNumThreads(1)
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            running: deque = deque()
+            for job in jobs:
+                running.append(pool.submit(work, *job))
+                if len(running) > workers + 1:
+                    yield running.popleft().result()
+            while running:
+                yield running.popleft().result()
+    finally:
+        with _one_thread:
+            _at_work -= 1
+            if not _at_work:
+                cv2.setNumThreads(_threads_before)
 
 
 def _small(gray: np.ndarray, height: int) -> np.ndarray:
@@ -71,11 +108,14 @@ def shot_starts(images: Iterable[np.ndarray]) -> tuple[list[int], int]:
     return starts, count
 
 
-def load(images: Iterable[np.ndarray], masks: Iterable[np.ndarray] | None = None) -> Iterator[Frame]:
+def load(images: Iterable[Any], masks: Iterable[np.ndarray] | None = None, gray_of: Callable[[Any], np.ndarray] | None = None) -> Iterator[Frame]:
     previous: Frame | None = None
     masks = iter(masks) if masks is not None else None
     for image in images:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        if gray_of is not None:
+            gray = gray_of(image)
+        else:
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
         frame = Frame(image, gray, _small(gray, WORK_HEIGHT), thumbnail(gray))
         if masks is not None:
             frame.mask = next(masks)
@@ -157,16 +197,26 @@ class Aligner:
     """Bring two neighbouring frames onto the position of the current one."""
 
     def __init__(self) -> None:
-        self.flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+        self.own = threading.local()       # the search keeps notes; every thread needs one of its own
+        self.places: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
 
-    @staticmethod
-    def _warp(image: np.ndarray, field_: np.ndarray, interpolation: int = cv2.INTER_LINEAR) -> np.ndarray:
-        h, w = field_.shape[:2]
-        rows, cols = np.mgrid[0:h, 0:w].astype(np.float32)
+    def flow(self, here: np.ndarray, there: np.ndarray, preset: int = cv2.DISOPTICAL_FLOW_PRESET_MEDIUM) -> np.ndarray:
+        name = f"search{preset}"
+        if not hasattr(self.own, name):
+            setattr(self.own, name, cv2.DISOpticalFlow_create(preset))
+        return getattr(self.own, name).calc(here, there, None)
+
+    def _warp(self, image: np.ndarray, field_: np.ndarray, interpolation: int = cv2.INTER_LINEAR) -> np.ndarray:
+        shape = field_.shape[:2]
+        if shape not in self.places:
+            self.places[shape] = tuple(np.mgrid[0:shape[0], 0:shape[1]].astype(np.float32))
+        rows, cols = self.places[shape]
         return cv2.remap(image, cols + field_[..., 0], rows + field_[..., 1], interpolation, borderMode=cv2.BORDER_REPLICATE)
 
-    def fields(self, near: dict[int, Frame], pair: tuple[int, int]) -> tuple[np.ndarray, ...]:
-        """Displacement to each neighbour at full size, the motion's own error, and how far it leaves the camera's.
+    def measure(self, near: dict[int, Frame], pair: tuple[int, int]) -> tuple[np.ndarray, ...]:
+        """Displacement to each neighbour, the motion's own error, and how far it leaves the camera's.
+
+        Measured at WORK_HEIGHT, the displacement in pixels of the full size.
 
         The motion is measured between the neighbours, so damage on the current frame cannot disturb
         it. What is left over (gate weave, uneven speed) is corrected by a smooth field.
@@ -174,26 +224,34 @@ class Aligner:
         first, second = pair
         a, now, b = (near[key].small for key in (first, 0, second))
         a, now, b = (cv2.medianBlur(image, 3) for image in (a, now, b))
-        there = self.flow.calc(a, b, None)
-        error = np.abs(there + self._warp(self.flow.calc(b, a, None), there)).max(axis=2)
+        there = self.flow(a, b)
+        error = np.abs(there + self._warp(self.flow(b, a), there)).max(axis=2)
         error = cv2.medianBlur(np.clip(error * 32, 0, 255).astype(np.uint8), 31).astype(np.float32) / 32
         speed = cv2.GaussianBlur(there, (0, 0), 2) / (second - first)
         middle = (self._warp(a, speed * first).astype(np.float32) + self._warp(b, speed * second)) / 2
-        rest = _grid_median(self.flow.calc(now, np.clip(middle, 0, 255).astype(np.uint8), None))
+        # A smooth field is made of this one, for which the quick search is as good.
+        rest = _grid_median(self.flow(now, np.clip(middle, 0, 255).astype(np.uint8), cv2.DISOPTICAL_FLOW_PRESET_FAST))
         own = np.abs(speed - _grid_median(speed)).max(axis=2)
         h, w = near[0].gray.shape
         scale = np.array([w / now.shape[1], h / now.shape[0]], np.float32)
+        return (speed * first + rest) * scale, (speed * second + rest) * scale, error, own
 
-        def full(values: np.ndarray) -> np.ndarray:
-            return values if values.shape[:2] == (h, w) else cv2.resize(values, (w, h), interpolation=cv2.INTER_LINEAR)
-        return full((speed * first + rest) * scale), full((speed * second + rest) * scale), full(error), full(own)
+    @staticmethod
+    def full(values: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+        return values if values.shape[:2] == shape else cv2.resize(values, shape[::-1], interpolation=cv2.INTER_LINEAR)
+
+    def fields(self, near: dict[int, Frame], pair: tuple[int, int]) -> tuple[np.ndarray, ...]:
+        """What ``measure`` finds, at full size."""
+        return tuple(self.full(values, near[0].gray.shape) for values in self.measure(near, pair))
 
 
 def margin(radius: float, unit: float) -> int:
     return 2 * max(1, round(radius * unit)) + 1
 
 
-def find_dust(near: dict[int, Frame], aligner: Aligner, sensitivity: float = 0.65) -> tuple[np.ndarray, str]:
+def find_dust(
+    near: dict[int, Frame], aligner: Aligner, sensitivity: float = 0.65, measured: tuple[np.ndarray, ...] | None = None,
+) -> tuple[np.ndarray, str]:
     """Mask of damage that exists on this frame only, or an empty mask and the reason."""
     x = near[0].gray.astype(np.float32)
     h, w = x.shape
@@ -202,7 +260,7 @@ def find_dust(near: dict[int, Frame], aligner: Aligner, sensitivity: float = 0.6
     if pair is None or min(h, w) < 16:
         return empty, 'too few frames in this shot'
     unit = h / 480
-    to_a, to_b, error, own_motion = aligner.fields(near, pair)
+    to_a, to_b, error, own_motion = (aligner.full(values, (h, w)) for values in measured or aligner.measure(near, pair))
     a = aligner._warp(near[pair[0]].gray, to_a, cv2.INTER_CUBIC).astype(np.float32)
     b = aligner._warp(near[pair[1]].gray, to_b, cv2.INTER_CUBIC).astype(np.float32)
     light = [_grid_median(x - image) for image in (a, b)]     # flicker, flash or fade between the frames
@@ -210,7 +268,7 @@ def find_dust(near: dict[int, Frame], aligner: Aligner, sensitivity: float = 0.6
     b += light[1]
     rest = np.abs(x - (a + b) / 2)
     noise = np.maximum(1.4826 * _grid_median(rest), 1.0)
-    if float(np.median(noise)) > 14:
+    if float(np.median(noise[::8, ::8])) > 14:
         return empty, 'motion could not be followed'
 
     level = 1.65 - sensitivity
@@ -312,10 +370,12 @@ def _seen_elsewhere(near, pair, aligned, where, spot, x, light, unit) -> bool:
     ring /= max(float(ring.sum()), 1e-6)
     core = inside / max(float(inside.sum()), 1e-6)
     patch = view(x)
-    fill = (aligned[0] + aligned[1]) / 2
-    missing = (patch - view(fill)) ** 2
+
+    def middle(reach: float = 0) -> np.ndarray:
+        return (view(aligned[0], reach) + view(aligned[1], reach)) / 2
+    missing = (patch - middle()) ** 2
     # Uneven speed: the same thing a few pixels beside its expected place.
-    if float(lowest(view(fill, 6), whole).min()) < 0.45 * float((whole * whole * missing).sum()):
+    if float(lowest(middle(6), whole).min()) < 0.45 * float((whole * whole * missing).sum()):
         return True
     contrast = float((patch * core).sum() - (patch * ring).sum())
     reach, around = round(FAR * unit), round(40 * unit / shrink)
@@ -343,31 +403,40 @@ def _seen_elsewhere(near, pair, aligned, where, spot, x, light, unit) -> bool:
 
 def survey_scratches(images: Iterable[np.ndarray], progress: Callable[[int], Any] | None = None) -> Lines:
     """Follow narrow vertical lines through every shot and tell scratches from parts of the scene."""
+    def look(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, list]:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        work = _small(gray, WORK_HEIGHT)
+        return thumbnail(gray), work, _lines(work.astype(np.float32))
+
+    def with_shots() -> Iterator[tuple[bool, np.ndarray, list, tuple]]:
+        recent: deque[tuple[np.ndarray, list]] = deque(maxlen=LAG)
+        previous = None
+        for thumb, work, found in side_by_side(look, ((image,) for image in images)):
+            cut = previous is not None and not same_shot(previous, thumb)
+            if cut:
+                recent.clear()
+            yield cut, work, found, tuple(recent)
+            recent.append((work, found))
+            previous = thumb
+
+    def judge(cut: bool, work: np.ndarray, found: list, recent: tuple) -> tuple[bool, list[tuple]]:
+        return cut, [(*line, _evidence(line, work, recent)) for line in found]
+
     result: Lines = {}
     shot: list[list[tuple]] = []
-    recent: deque[tuple[np.ndarray, list]] = deque(maxlen=LAG)
-    begin = index = 0
-    previous = None
-    for image in images:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
-        thumb = thumbnail(gray)
-        if previous is not None and not same_shot(previous, thumb):
+    begin = 0
+    for index, (cut, lines) in enumerate(side_by_side(judge, with_shots())):
+        if cut:
             _follow(shot, begin, result)
             shot, begin = [], index
-            recent.clear()
-        work = _small(gray, WORK_HEIGHT)
-        found = _lines(work.astype(np.float32))
-        shot.append([(*line, _evidence(line, work, recent)) for line in found])
-        recent.append((work, found))
-        previous = thumb
-        index += 1
+        shot.append(lines)
         if progress is not None:
-            progress(index)
+            progress(index + 1)
     _follow(shot, begin, result)
     return result
 
 
-def _evidence(line: tuple[float, float, int], work: np.ndarray, recent: deque) -> bool | None:
+def _evidence(line: tuple[float, float, int], work: np.ndarray, recent: tuple) -> bool | None:
     """Does the picture on both sides move while the line stays, or the line wander over a still picture?
 
     A pole moves with the scene behind it. None means that nothing could be measured.
@@ -535,17 +604,18 @@ class Damage(NamedTuple):
 
 def find_damage(images: Iterable[np.ndarray], lines: Lines, sensitivity: float = 0.65) -> Iterator[Damage]:
     aligner = Aligner()
-    for index, near in windows(load(images)):
+
+    def look(index: int, near: dict[int, Frame]) -> Damage:
         dust, note = find_dust(near, aligner, sensitivity)
         sure, unsure = scratch_masks(near[0].gray, lines.get(index, []))
-        yield Damage(near[0].image, dust, sure, unsure, note, near[0].starts_shot)
+        return Damage(near[0].image, dust, sure, unsure, note, near[0].starts_shot)
+    yield from side_by_side(look, windows(load(images)))
 
 
 def repair(images: Iterable[np.ndarray], masks: Iterable[np.ndarray], radius: int = 3) -> Iterator[np.ndarray]:
     """Fill the masked areas from the neighbouring frames, and from the surroundings where those have nothing."""
     aligner = Aligner()
-    for _, near in windows(load(images, masks)):
-        yield _repair_frame(near, aligner, radius)
+    yield from side_by_side(_repair_frame, ((near, aligner, radius) for _, near in windows(load(images, masks))))
 
 
 def _repair_frame(near: dict[int, Frame], aligner: Aligner, radius: int) -> np.ndarray:

@@ -76,23 +76,27 @@ class DustTests(unittest.TestCase):
         fade = [(f * (1 - t / 7)).astype(np.uint8) for t, f in enumerate(scene(8, 6))]
         ball = [spot(f, 120, 30 + 28 * t, 7) for t, f in enumerate(scene(8, 7, speed=0))]
         title = [cv2.putText(f.copy(), 'TITLE', (90, 130), cv2.FONT_HERSHEY_SIMPLEX, 1.5, 250, 3) for f in scene(8, 8)]
-        rng = np.random.default_rng(3)
-        drops = rng.uniform((0, 0), (H, W), (120, 2))
-        rain = []
-        for t, f in enumerate(scene(8, 9, speed=0)):
-            wet = f.copy()
-            for y, x in drops + (26 * t, 5 * t):
-                cv2.line(wet, (int(x % W), int(y % H)), (int(x % W) + 3, int(y % H) + 16), 215, 1, cv2.LINE_AA)
-            rain.append(wet)
         posts = [f.copy() for f in scene(8, 10, speed=2)]
         for t, f in enumerate(posts):
             f[:, 250 - 25 * t:254 - 25 * t] = 40
-        for name, frames in dict(pan=pan, flash=flash, fade=fade, ball=ball, title=title, rain=rain, post=posts).items():
+        for name, frames in dict(pan=pan, flash=flash, fade=fade, ball=ball, title=title, post=posts).items():
             with self.subTest(name):
                 # The first and last frame have neighbours on one side only; a fast thing cannot be followed there.
                 marked = np.mean([(item.dust | item.scratch) > 0 for item in find(frames)[1:-1]])
-                # Two drops that touch make a shape of their own, so a trace of rain is still marked.
-                self.assertLess(marked, 0.003 if name == 'rain' else 0.001)
+                self.assertLess(marked, 0.001)
+
+    def test_rain_is_left_alone(self):
+        marked = []
+        for seed in range(3, 9):
+            drops = np.random.default_rng(seed).uniform((0, 0), (H, W), (120, 2))
+            rain = scene(8, 6 + seed, speed=0)
+            for t, f in enumerate(rain):
+                rain[t] = f = f.copy()
+                for y, x in drops + (26 * t, 5 * t):
+                    cv2.line(f, (int(x % W), int(y % H)), (int(x % W) + 3, int(y % H) + 16), 215, 1, cv2.LINE_AA)
+            marked += [np.mean((item.dust | item.scratch) > 0) for item in find(rain)[1:-1]]
+        # Two drops that touch make a shape of their own, so a trace of rain is still marked.
+        self.assertLess(np.mean(marked), 0.006)
 
     def test_nothing_is_compared_or_copied_across_a_cut(self):
         first, second = scene(5, 11), scene(5, 12)

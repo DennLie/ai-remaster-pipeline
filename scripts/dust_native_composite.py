@@ -26,6 +26,7 @@ try:
         RepairInclusionPolicy,
         UnsupportedPolicyError,
     )
+    from stream_copy import stream_format
 except ImportError:
     from scripts.film_defect_detectors import (
         DEFAULT_REGISTRY as DETECTOR_REGISTRY,
@@ -35,6 +36,7 @@ except ImportError:
         RepairInclusionPolicy,
         UnsupportedPolicyError,
     )
+    from scripts.stream_copy import stream_format
 
 
 
@@ -126,6 +128,7 @@ def compose(ffmpeg, source, patch, mask_path, output, meta):
         # an unwanted range/matrix conversion into otherwise identical samples.
         writer = process(['-n', '-f', 'rawvideo', '-pixel_format', fmt, '-video_size', f"{meta['width']}x{meta['height']}",
             '-framerate', meta['fps'], *colour, '-i', 'pipe:0', '-i', str(source), '-map', '0:v:0', '-map', '1:a?',
+            '-vf', 'setsar=' + stream_format(ffmpeg, source)[5].replace(':', '/'),
             '-c:v', 'ffv1', '-pix_fmt', fmt, *colour, '-c:a', 'copy', str(output)], stdin=subprocess.PIPE)
         capture = cv2.VideoCapture(str(mask_path))
         stack.callback(capture.release)

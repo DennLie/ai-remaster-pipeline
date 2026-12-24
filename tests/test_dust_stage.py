@@ -345,6 +345,7 @@ class DustTests(unittest.TestCase):
 
     def test_native_ten_bit_actual_composition_preserves_unselected_plane_samples(self):
         from dust_native_composite import plane_shapes,plane_masks,compose
+        from stream_copy import stream_format
         for fmt in ('yuv420p10le','yuv422p10le','yuv444p10le','gbrp10le','gray10le'):
             with self.subTest(fmt=fmt),tempfile.TemporaryDirectory() as td:
                 root=Path(td)
@@ -352,7 +353,7 @@ class DustTests(unittest.TestCase):
                 shapes=plane_shapes(meta)
                 planes=[(np.arange(h*w,dtype=np.uint16).reshape(h,w)%1024).astype('<u2') for h,w in shapes]
                 raw=b''.join(p.tobytes() for p in planes)
-                subprocess.run([dust.find_ffmpeg(),'-v','error','-f','rawvideo','-pixel_format',fmt,'-s','96x64','-r','12','-i','pipe:0','-c:v','ffv1',str(root/'source.mkv')],input=raw*3,check=True)
+                subprocess.run([dust.find_ffmpeg(),'-v','error','-f','rawvideo','-pixel_format',fmt,'-s','96x64','-r','12','-i','pipe:0','-vf','setsar=16/15','-c:v','ffv1',str(root/'source.mkv')],input=raw*3,check=True)
                 patch_writer=dust.Writer(root/'patch.mkv',meta)
                 mask_writer=dust.Writer(root/'mask.mkv',meta)
                 mask=np.zeros((64,96),np.uint8);mask[21:24,23:26]=255
@@ -360,6 +361,7 @@ class DustTests(unittest.TestCase):
                     patch_writer.write(np.full((64,96,3),200,np.uint8));mask_writer.write(cv2.cvtColor(mask,cv2.COLOR_GRAY2BGR))
                 patch_writer.close();mask_writer.close()
                 counts=compose(dust.find_ffmpeg(),root/'source.mkv',root/'patch.mkv',root/'mask.mkv',root/'output.mkv',meta)
+                self.assertEqual(stream_format(dust.find_ffmpeg(),root/'output.mkv')[5],'16:15')
                 self.assertEqual(dust.metadata(root/'output.mkv')['pixel_format'],fmt)
                 output=subprocess.check_output([dust.find_ffmpeg(),'-v','error','-i',str(root/'output.mkv'),'-pix_fmt',fmt,'-f','rawvideo','pipe:1'])
                 self.assertEqual(len(output),len(raw)*3)

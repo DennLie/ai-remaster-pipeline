@@ -6,12 +6,9 @@ Pictures are streamed, a few at a time; nothing is carried across a cut.
 """
 from __future__ import annotations
 
-import os
 import subprocess
 import threading
-from collections import deque
-from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -21,7 +18,7 @@ import cv2
 import numpy as np
 
 from common import ffprobe_for
-from film_motion_repair import Frame, same_shot, thumbnail, windows
+from film_motion_repair import Frame, same_shot, side_by_side, thumbnail, windows
 from intermediate_video import canonical_profile, codec_args, container_args
 from stream_copy import count_video_packets, require_frames
 
@@ -74,24 +71,6 @@ class Motion:
 
     def fetch(self, plane: np.ndarray, flow: np.ndarray, how: int = cv2.INTER_CUBIC) -> np.ndarray:
         return cv2.remap(plane, self.x + flow[..., 0], self.y + flow[..., 1], how, borderMode=cv2.BORDER_REPLICATE)
-
-
-def side_by_side(work: Callable[..., Any], jobs: Iterable[tuple]) -> Iterator[Any]:
-    """The results in the order of the jobs. Only a few pictures are held at a time."""
-    workers = max(1, min(8, (os.cpu_count() or 2) - 1))
-    threads = cv2.getNumThreads()
-    cv2.setNumThreads(1)
-    try:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            running: deque = deque()
-            for job in jobs:
-                running.append(pool.submit(work, *job))
-                if len(running) > workers + 1:
-                    yield running.popleft().result()
-            while running:
-                yield running.popleft().result()
-    finally:
-        cv2.setNumThreads(threads)
 
 
 # ------------------------------------------------------------------------------ how strong the noise is
@@ -499,35 +478,51 @@ def _write(ffmpeg: str, source: Path, target: Path, about: dict[str, Any], profi
     return count
 
 
-def clean_video(ffmpeg: str, source: Path, target: Path, *, work: str, preset: str = "balanced", profile: str = "high", label: str = "") -> int:
-    """Write the film without its noise (``work="noise"``) or its flicker (``work="flicker"``). Returns the number of pictures."""
-    about = _describe(ffmpeg, source)
-    width, height = int(about["width"]), int(about["height"])
-    rgb = str(about.get("pix_fmt", "")).startswith(("rgb", "bgr", "gbr", "argb", "abgr", "pal"))
-    matrix = ":out_color_matrix=smpte170m" if rgb else ""
-    names = {"colorspace": "smpte170m" if rgb else about.get("color_space"), "color_trc": about.get("color_transfer"), "color_primaries": about.get("color_primaries")}
-    tags = "".join(f":{key}={value}" for key, value in names.items() if _known(value) and value != "gbr")
-    expected = count_video_packets(ffmpeg, source)
-    passes = 2 if work == "flicker" else 1
+class Film:
+    """A film as pictures, and the way back into a film with the same shape, colours, timing and sound."""
 
-    def told(pictures: Iterable[Any], turn: int) -> Iterator[Any]:
+    def __init__(self, ffmpeg: str, source: Path):
+        self.ffmpeg, self.source, self.about = ffmpeg, source, _describe(ffmpeg, source)
+        self.width, self.height = int(self.about["width"]), int(self.about["height"])
+        rgb = str(self.about.get("pix_fmt", "")).startswith(("rgb", "bgr", "gbr", "argb", "abgr", "pal"))
+        self._matrix = ":out_color_matrix=smpte170m" if rgb else ""
+        names = {
+            "colorspace": "smpte170m" if rgb else self.about.get("color_space"),
+            "color_trc": self.about.get("color_transfer"), "color_primaries": self.about.get("color_primaries"),
+        }
+        self._tags = "".join(f":{key}={value}" for key, value in names.items() if _known(value) and value != "gbr")
+        self.expected = count_video_packets(ffmpeg, source)
+
+    def pictures(self, width: int | None = None, height: int | None = None) -> Iterator[Picture]:
+        return _read(self.ffmpeg, self.source, width or self.width, height or self.height, self._matrix)
+
+    def told(self, pictures: Iterable[Any], label: str, first: float, last: float) -> Iterator[Any]:
+        """The same pictures, with the progress from ``first`` to ``last`` percent printed as they pass."""
         shown = -1
         for number, picture in enumerate(pictures):
-            percent = min(99, int(100 * (turn + number / max(1, expected)) / passes))
+            percent = min(99, int(first + (last - first) * number / max(1, self.expected)))
             if label and percent > shown:
                 shown = percent
                 print(f"{label}: {percent}%", flush=True)
             yield picture
 
-    film = _read(ffmpeg, source, width, height, matrix)
+    def write(self, target: Path, profile: str, pictures: Iterable[Picture]) -> int:
+        return _write(self.ffmpeg, self.source, target, self.about, canonical_profile(profile), self._tags, pictures)
+
+
+def clean_video(ffmpeg: str, source: Path, target: Path, *, work: str, preset: str = "balanced", profile: str = "high", label: str = "") -> int:
+    """Write the film without its noise (``work="noise"``) or its flicker (``work="flicker"``). Returns the number of pictures."""
+    film = Film(ffmpeg, source)
     if work == "noise":
-        result = denoise(told(film, 0), height, width, preset)
+        result = denoise(film.told(film.pictures(), label, 0, 100), film.height, film.width, preset)
     elif work == "flicker":
-        low = min(270, height)
-        factors = follow_light(told(_read(ffmpeg, source, max(16, round(width * low / height)), low, matrix), 0))
-        result = side_by_side(even_light, ((picture, factors[min(number, len(factors) - 1)]) for number, picture in enumerate(told(film, 1))))
+        low = min(270, film.height)
+        small = film.pictures(max(16, round(film.width * low / film.height)), low)
+        factors = follow_light(film.told(small, label, 0, 50))
+        numbered = enumerate(film.told(film.pictures(), label, 50, 100))
+        result = side_by_side(even_light, ((picture, factors[min(number, len(factors) - 1)]) for number, picture in numbered))
     else:
         raise ValueError(f"Unknown work: {work}")
-    count = _write(ffmpeg, source, target, about, canonical_profile(profile), tags, result)
+    count = film.write(target, profile, result)
     require_frames(ffmpeg, target, count, "The cleaned film")
     return count

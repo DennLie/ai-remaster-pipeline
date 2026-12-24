@@ -130,7 +130,7 @@ async function _refreshInner(force = false) {
   }
   if (!force && isRestorationComparison() && document.querySelector('.denoise-workspace')) {
     updateDenoiseMatrixStatus();
-    if(active==='dust') dustUpdateStatus?.();
+    if(active==='dust') {dustUpdateStatus?.();dustRefreshByItself();}
     updateRunLogs();
     lastRenderSignature = sig;
     return;

@@ -1,0 +1,142 @@
+"""The repair that runs through a whole film by itself: in 10 bits, in colour, and nothing but the damage changes."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import dust_video
+import film_motion_repair as motion
+from common import find_ffmpeg
+from motion_clean import Picture
+from stream_copy import stream_format
+
+HEIGHT, WIDTH, COUNT = 240, 320, 12
+SPOTS = ((3, 60, 80, 4), (5, 150, 201, 13), (8, 111, 63, 6))
+FFMPEG = find_ffmpeg()
+
+
+def film(speed=3):
+    """A pan over a coloured, grainy background; brightness and colour are fractions of a level, as in 10 bits."""
+    rng = np.random.default_rng(4)
+
+    def surface(size, depth, blur):
+        plane = cv2.GaussianBlur(rng.normal(0, 1, size).astype(np.float32), (0, 0), blur)
+        return plane * (depth / plane.std())
+    wide = WIDTH + speed * COUNT + 20
+    light = np.clip(120 + surface((HEIGHT, wide), 26, 12) + surface((HEIGHT, wide), 10, 2), 25, 225)
+    colour = [128 + surface((HEIGHT // 2, wide // 2), 18, 8) for _ in range(2)]
+    # The pan moves by whole pixels of the colour, which has half the size.
+    return [Picture((light[:, 2 * (speed * t // 2):][:, :WIDTH] + rng.normal(0, 1.5, (HEIGHT, WIDTH))).astype(np.float32),
+                    [plane[:, speed * t // 2:][:, :WIDTH // 2].copy() for plane in colour]) for t in range(COUNT)]
+
+
+def damaged(clean):
+    """White and black spots without colour, and where they are."""
+    dirty, marks = [], []
+    for t, picture in enumerate(clean):
+        mark = np.zeros((HEIGHT, WIDTH), np.uint8)
+        for _, y, x, radius in (spot for spot in SPOTS if spot[0] == t):
+            cv2.circle(mark, (x, y), radius, 255, -1)
+        spot = mark > 0
+        half = mark.reshape(HEIGHT // 2, 2, WIDTH // 2, 2).max(axis=(1, 3)) > 0
+        dirty.append(Picture(np.where(spot, 225 if t != 8 else 24, picture.luma).astype(np.float32),
+                             [np.where(half, 128, plane).astype(np.float32) for plane in picture.chroma]))
+        marks.append((spot, half))
+    return dirty, marks
+
+
+def repaired(pictures, **more):
+    options = {"sensitivity": 0.65, "repair": "motion_fill", "grow": 0, "radius": 3, "count": dust_video.Count(), **more}
+    lines = motion.survey_scratches(dust_video.gray_of(picture) for picture in pictures)
+    return list(dust_video.repaired(iter(pictures), lines, **options)), options["count"]
+
+
+def error(one, other, where):
+    return float(np.sqrt(np.mean((one - other)[where] ** 2)))
+
+
+class RepairTests(unittest.TestCase):
+    def test_spots_go_in_brightness_and_colour_and_the_rest_keeps_its_bits(self):
+        clean = film()
+        dirty, marks = damaged(clean)
+        fixed, count = repaired(dirty)
+        self.assertEqual((count.dust, count.scratches), (3, 0))
+        for t in (3, 5, 8):
+            spot, half = marks[t]
+            self.assertLess(error(fixed[t].luma, clean[t].luma, spot), 7)
+            self.assertGreater(error(dirty[t].luma, clean[t].luma, spot), 60)
+            for index in (0, 1):
+                self.assertLess(error(fixed[t].chroma[index], clean[t].chroma[index], half), 0.4 * error(dirty[t].chroma[index], clean[t].chroma[index], half))
+            around = cv2.dilate(spot.astype(np.uint8), np.ones((15, 15))) == 0
+            np.testing.assert_array_equal(fixed[t].luma[around], dirty[t].luma[around])
+        for t in (0, 1, 6, 11):
+            np.testing.assert_array_equal(fixed[t].luma, dirty[t].luma)
+
+    def test_the_surroundings_fill_what_the_neighbours_cannot(self):
+        clean = film()
+        dirty, marks = damaged(clean)
+        by_surroundings, _ = repaired(dirty, repair="telea")
+        by_neighbours, _ = repaired(dirty)
+        spot = marks[5][0]
+        self.assertLess(error(by_surroundings[5].luma, clean[5].luma, spot), 0.5 * error(dirty[5].luma, clean[5].luma, spot))
+        self.assertLess(error(by_neighbours[5].luma, clean[5].luma, spot), 0.6 * error(by_surroundings[5].luma, clean[5].luma, spot))
+        alone, _ = repaired(dirty[3:4])
+        self.assertEqual(alone[0].luma.shape, (HEIGHT, WIDTH), "a single picture has no neighbours and is no error")
+
+    def test_a_film_without_colour_and_places_of_every_shape(self):
+        clean = film()
+        gray, _ = repaired([Picture(picture.luma) for picture in damaged(clean)[0]])
+        self.assertLess(error(gray[5].luma, clean[5].luma, damaged(clean)[1][5][0]), 7)
+        mask = np.zeros((101, 153), np.uint8)
+        mask[0, 0] = mask[100, 152] = mask[50, 70:75] = 255
+        seen = np.zeros_like(mask)
+        for rows, cols in dust_video.places(mask, 9):
+            seen[rows, cols] = 1
+        self.assertTrue(seen[mask > 0].all())
+        self.assertLess(seen.mean(), 0.7)
+        mask[::7, ::7] = 255
+        self.assertEqual(dust_video.places(mask, 9), [(slice(0, 101), slice(0, 153))])
+
+
+class FileTests(unittest.TestCase):
+    def test_a_whole_film_keeps_length_shape_sound_and_what_is_not_damaged(self):
+        with tempfile.TemporaryDirectory() as folder_text:
+            source, output = Path(folder_text) / "Fílm.mkv", Path(folder_text) / "made" / "result.mkv"
+            dirty, marks = damaged(film())
+            raw = b"".join(np.clip(plane * 4 + 0.5, 0, 1023).astype("<u2").tobytes() for picture in dirty for plane in (picture.luma, *picture.chroma))
+            subprocess.run([
+                FFMPEG, "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", f"{WIDTH}x{HEIGHT}", "-r", "24", "-i", "-",
+                "-f", "lavfi", "-i", "sine=duration=0.5", "-vf", "setsar=16/15", "-c:v", "ffv1", "-c:a", "flac", str(source),
+            ], input=raw, check=True)
+            command = [sys.executable, str(Path(dust_video.__file__)), "--source", str(source), "--output", str(output), "--intermediate-profile", "lossless"]
+            said = subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+            self.assertIn("Dust & Scratches: 0%", said)
+            self.assertIn("Repaired dust in 3 pictures", said)
+            self.assertEqual(stream_format(FFMPEG, output)[2:7], ("320", "240", "yuv420p10le", "16:15", "24/1"))
+
+            def picture(path, *more):
+                data = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), *more, "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+                return np.frombuffer(data, "<u2").reshape(COUNT, -1)
+            before, after = picture(source), picture(output)
+            for t in (0, 1, 2, 4, 6, 7, 9, 10, 11):
+                np.testing.assert_array_equal(before[t], after[t])
+            self.assertGreater(np.abs(before[5].astype(int) - after[5])[:HEIGHT * WIDTH].reshape(HEIGHT, WIDTH)[marks[5][0]].mean(), 100)
+            sound = [subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-map", "0:a", "-f", "md5", "-"], check=True, capture_output=True).stdout for path in (source, output)]
+            self.assertEqual(*sound)
+
+            made = json.loads(output.with_name("result.mkv.sig.json").read_text(encoding="utf-8"))
+            self.assertEqual(made["parameters"], {"sensitivity": 0.65, "repair": "motion_fill", "dilate": 0, "radius": 3})
+            again = subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+            self.assertIn('"reused": true', again)
+            self.assertNotIn("%", again)
+            self.assertEqual([path.name for path in output.parent.glob("*partial*")], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
