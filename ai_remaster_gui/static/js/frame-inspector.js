@@ -28,11 +28,11 @@ function frameInspectorHtml(stage) {
     <section class="fi-exact-workspace" data-fi-workspace hidden aria-label="Three exact stills">
       <div class="fi-exact-heading"><strong>Still comparison</strong><span>All three views show the same frame. The videos can still be played.</span></div>
       <div class="fi-diff-controls">
-        <label>Pixeldifferenz <select data-fi-diff-mode onchange="cleanupSetDifferenceMode(this.value)">
+        <label>Pixel difference <select data-fi-diff-mode onchange="cleanupSetDifferenceMode(this.value)">
           <option value="direction" ${cleanupDifferenceMode === 'direction' ? 'selected' : ''}>False color: brighter / darker</option>
           <option value="rgb" ${cleanupDifferenceMode === 'rgb' ? 'selected' : ''}>RGB: change of each colour channel</option>
         </select></label>
-        <label>Kontrast <select data-fi-diff-contrast onchange="cleanupSetDifferenceContrast(this.value)">
+        <label>Contrast <select data-fi-diff-contrast onchange="cleanupSetDifferenceContrast(this.value)">
           ${[8,32,64].map(n => `<option value="${n}" ${n === cleanupDifferenceContrast ? 'selected' : ''}>${n}× + gamma</option>`).join('')}
         </select></label>
         <small>Only this view is amplified, not the video or the measured values.</small>
@@ -133,7 +133,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
     status.textContent = `Loading frame ${requested+1} ...`;
     try {
       const response = await fetch('/api/frame-inspector?stage=' + encodeURIComponent(stage) + '&frame=' + requested);
-      if (!response.ok) throw new Error('Serverfehler ' + response.status);
+      if (!response.ok) throw new Error('Server error ' + response.status);
       const data = await response.json();
       if (!data.ok) throw new Error(data.error || 'The frame could not be read.');
       if (requestId !== epoch) return;
@@ -146,7 +146,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
         afterImage = document.createElement('img');
         beforeImage.className = 'fi-photo fi-photo-before';
         afterImage.className = 'fi-photo fi-photo-after';
-        beforeImage.alt = 'Originalframe'; afterImage.alt = 'Processed frame';
+        beforeImage.alt = 'Original frame'; afterImage.alt = 'Processed frame';
         if (stage === 'cleanup') {
           for (const image of [beforeImage,afterImage]) {
             image.tabIndex = 0;
@@ -351,7 +351,7 @@ function setupCleanupSourceInspector() {
     void (async () => {
       try {
         const response = await fetch('/api/frame-inspector?stage=cleanup_source&frame=' + requested);
-        if (!response.ok) throw new Error('Serverfehler ' + response.status);
+        if (!response.ok) throw new Error('Server error ' + response.status);
         const data = await response.json();
         if (!data.ok || !data.exact || !data.before) throw new Error(data.error || 'The frame of the original is not available.');
         const loaded = new Image();

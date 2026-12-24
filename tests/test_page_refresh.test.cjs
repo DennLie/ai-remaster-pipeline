@@ -14,7 +14,7 @@ function page(video) {
   });
   vm.runInContext(core,context);
   const states=[];
-  for(const name of ['captureScrollState','restoreScrollState','syncWorkflowOrderControls','drawNextStep','drawTabs','pruneSelected','notifyNewLogErrors','updateSystemStatus',
+  for(const name of ['captureScrollState','restoreScrollState','syncWorkflowOrderControls','drawNextStep','drawTabs','pruneSelected','drawRunFailure','updateSystemStatus',
     'updateOverviewDynamicStatus','updateOutpaintGuidePreviews','updateOutpaintRawPreviews','updateRunLogs','wireColourShotVideos']) context[name]=()=>{};
   Object.assign(context,{
     isEditingField:()=>false,stateUrl:()=>'',availableTabs:()=>['colour'],outpaintSectionWaiting:()=>false,isRestorationComparison:()=>false,

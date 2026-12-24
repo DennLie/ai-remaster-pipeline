@@ -263,7 +263,7 @@ def _run(app: Any, data: dict[str, Any]) -> None:
     with app.lock:
         if app.queue_running or (app.process and app.process.poll() is None):
             raise ValueError("Something is already running.")
-        app.queue_running, app.queue_stop = True, ""
+        app.queue_running, app.queue_stop, app.failed_run = True, "", {}
         app.film_run = {"position": 0, "total": len(order), "goal": data["goal"]}
 
     def work() -> None:
@@ -272,6 +272,7 @@ def _run(app: Any, data: dict[str, Any]) -> None:
                 if app.queue_stop or app.quitting:
                     break
                 app.film_run["position"] = position
+                known = app.failed_run
                 try:
                     if load()["current"] != film_id:
                         _show(app, film_id)
@@ -280,6 +281,8 @@ def _run(app: Any, data: dict[str, Any]) -> None:
                 except Exception as exc:  # the next film still gets its turn
                     problem = str(exc)
                     app.log.append(f"Film {position} of {len(order)} failed: {exc}")
+                if problem and not app.queue_stop and app.failed_run is known:
+                    app.note_failure("", problem, Path(_find(load(), film_id)["source"]).name)  # no step of the film began
                 if load()["current"] == film_id:
                     keep(app, problem)
                 else:

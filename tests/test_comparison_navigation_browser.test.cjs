@@ -16,7 +16,7 @@ function setup() {
     wireColourShotVideos(){},renderSignature:()=>'',outpaintVisualSignature:()=>'',
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../ai_remaster_gui/static/js/core.js'),'utf8'),context);
-  for(const name of ['drawTabs','pruneSelected','notifyNewLogErrors','updateSystemStatus','updateRunLogs','restoreScrollState']) context[name]=()=>{};
+  for(const name of ['drawTabs','pruneSelected','drawRunFailure','updateSystemStatus','updateRunLogs','restoreScrollState']) context[name]=()=>{};
   context.availableTabs=()=>['global','denoise','deflicker'];
   context.updateDenoiseMatrixStatus=()=>draws.push(vm.runInContext('state.marker',context));
   return {context,pending,draws,app,timers};

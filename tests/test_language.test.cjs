@@ -3,6 +3,7 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { HOLE, textsOfHtml, textsOfScript, textsOfPython } = require('./shown_texts.cjs');
 
 const gui = path.resolve(__dirname, '../ai_remaster_gui');
 const read = name => fs.readFileSync(path.join(gui, 'static/js', name), 'utf8');
@@ -20,7 +21,7 @@ function load({search = '', kept = null, browser = 'en-US'} = {}) {
   });
   context.window = context;
   vm.runInContext(`${read('german.js')}\n${read('language.js')}
-    Object.assign(globalThis, {german, GERMAN, translateNode, programLanguage});`, context);
+    Object.assign(globalThis, {german, GERMAN, GERMAN_PATTERNS, translateNode, programLanguage});`, context);
   return Object.assign(context, {asked});
 }
 
@@ -56,6 +57,14 @@ test('texts with numbers, names and several parts are translated', () => {
     'Nicht kommerziell erlaubt: das gewählte Verfahren bei Hochskalieren, Einfärben');
   assert.equal(german('HQDN3D · Balanced, not rendered'), 'HQDN3D · Ausgewogen, noch nicht berechnet');
   assert.equal(german('Motion check · dust, blotches and scratches · [Operational]'), 'Vergleich mit Nachbarbildern · Staub, Flecken und Kratzer · [einsatzbereit]');
+  assert.equal(german('Dust & Scratches stopped with an error'), '„Staub & Kratzer“ ist mit einem Fehler stehen geblieben');
+  assert.equal(german('The Kid.mkv: Colorization stopped with an error'), 'The Kid.mkv: „Einfärben“ ist mit einem Fehler stehen geblieben');
+  assert.equal(german('Scenes that could not be restored: 3, 7. All others are kept.'),
+    'Diese Szenen konnten nicht restauriert werden: 3, 7. Alle anderen bleiben erhalten.');
+  assert.equal(german('Run Light Deflicker first for the current pipeline bindings; old artifacts are not substituted.'), 'Mach zuerst „Flackern entfernen“.');
+  assert.equal(german('An error happened while trying to locate the file on the Hub and we cannot find the requested files in the local cache.'),
+    'Eine Modelldatei fehlt und konnte nicht aus dem Internet geladen werden. Prüf die Internetverbindung und versuch es noch einmal.');
+  assert.equal(german('Qwen-Image-2.1 (local, non-commercial) (not for commercial use)'), 'Qwen-Image-2.1 (nicht kommerziell)');
   assert.equal(german('Could not save project: disk full'), 'Das Projekt konnte nicht gespeichert werden: disk full');
 });
 
@@ -120,4 +129,67 @@ test('the German texts belong to texts that the program still shows', () => {
   // Some texts are put together from pieces and cannot be found as a whole.
   const gone = keys.filter(key => !program.includes(plain(key.replace(/~$/, ''))));
   assert.ok(gone.length < keys.length / 10, `changed in the program, but not in german.js:\n${gone.join('\n')}`);
+});
+
+/* Texts that stay as they are: names, short words that are the same in German, and examples of a path or a key. */
+const SAME = new Set(['ARP - AI Remaster Pipeline', 'AI Remaster Pipeline', 'FFMPEG MEDIAN', 'OK', 'Name:', 'Film:', 'Deutsch', 'English',
+  'CUDA GPU', 'Grounding DINO', 'Cutie', 'Qwen', 'Wan', 'OSI Masked LAB', 'LTX Colorizer', 'Deep Exemplar', 'CQ Enhancer', 'LTX 2.5 CQ Enhancer',
+  'ComfyUI', 'FFmpeg Median', 'DIS Flow', 'Florence-2', 'Apache-2.0 / BSD-3-Clause', 'ORIGINAL', 'Original', 'Audio', 'Pause', 'Status', 'Zoom', 'Name*:',
+  'manifests/color_bible.db', 'EU-RO-1', 'sk-...', 'path/to/comfy.log']);
+/* Parts of a longer text that is translated as a whole, or with both of its values. */
+const PARTS = new RegExp(['H3 keeps a guide as painted', 'Qualitative estimate, not a benchmark', '^colour references$', ' Frame Masks$', '^Effort ',
+  '^(?:mask-gated dust repair|stabilization zoom|enhancement and deblurring)$', 'The height of the bars is relative'].join('|'));
+/* Mistakes in the program itself, which no person can cause. */
+const OWN_MISTAKES = /Uint8Array|^Unsupported stroke tool|^(?:Decoded )?[Bb]itmask |bitmask decode/;
+/* Modules whose messages are about the inside of a file or a model, and one whose texts are only checked by a command. */
+const NOT_ON_PAGES = ['compliance', 'console_log', 'dust_e2_adapter', 'dust_mask_edits', 'image_segmenters', 'process_utils', 'rle_masks',
+  'runtime_settings', 'semantic_matching', 'video_segmenters'];
+
+test('every text that the program shows has a German one', () => {
+  const {german, GERMAN, GERMAN_PATTERNS} = load();
+  const patterns = GERMAN_PATTERNS.map(([pattern]) => pattern.source.replace(/\\(.)/g, '$1')).join('\n');
+  // An English word that is left over in the middle of a German text.
+  const english = /\b(?:the|this|that|these|is|are|and|or|of|to|for|with|from|not|be|by|it|your|you|first|before|after|when|which|cannot|could|has|have|its|only|each|every|failed|must)\b/i;
+  const translated = text => {
+    const result = german(text);
+    return (result !== text || Object.hasOwn(GERMAN, text)) && !english.test(result);
+  };
+  function isGerman(text) {
+    // "shot${count === 1 ? '' : 's'}": the end of a word, not a value.
+    const forms = ['', 's'].map(ending => text.replaceAll(new RegExp(`(?<=[a-z])${HOLE}(?![a-z])`, 'g'), ending));
+    for (const form of forms) {
+      for (const value of ['7', 'Colorization', 'film.mkv']) if (translated(form.replaceAll(HOLE, value))) return true;
+      // The end of a sentence, or a value of its own kind: then every piece must stand in the patterns.
+      if (/^[a-z.,]|\u0001/.test(form) && form.split(HOLE).map(piece => piece.replace(/^[\s.,;:]+|\s+$/g, '')).filter(piece => /[A-Za-z]{2}/.test(piece))
+        .every(piece => patterns.includes(piece))) return true;
+    }
+    return false;
+  }
+
+  const pages = {'index.html': textsOfHtml(fs.readFileSync(path.join(gui, 'static/index.html'), 'utf8').replace(/<!doctype html>/i, ''))};
+  for (const name of fs.readdirSync(path.join(gui, 'static/js'))) if (name !== 'german.js') pages[name] = textsOfScript(read(name));
+  // How much a method costs is only shown behind its explanation, which is translated as a whole.
+  pages['comparison-help.js'] = textsOfScript(read('comparison-help.js').replace(/const comparisonEffort = [^]*?\n\}\);/, ''));
+  for (const name of fs.readdirSync(gui).filter(name => name.endsWith('.py') && !NOT_ON_PAGES.includes(name.slice(0, -3))))
+    pages[name] = textsOfPython(fs.readFileSync(path.join(gui, name), 'utf8'));
+
+  const all = Object.values(pages).flat();
+  assert.ok(all.length > 3000, `only ${all.length} texts were found`);
+  // The page is watched for changes, so a German text comes by a second time.
+  const changing = all.flatMap(text => ['7', 'Colorization', 'film.mkv'].map(value => german(text.replaceAll(HOLE, value))))
+    .filter(text => german(text) !== text);
+  assert.deepEqual([...new Set(changing)], [], 'these change when they are translated again');
+  const missing = Object.entries(pages).flatMap(([name, texts]) => [...new Set(texts)]
+    .filter(text => !SAME.has(text) && !PARTS.test(text) && !OWN_MISTAKES.test(text) && !isGerman(text)
+      && !(name === 'models.py' && isGerman(`${text}:`)))  // the names of settings get their colon on the page
+    .map(text => `${name}: ${text.replaceAll(HOLE, '…')}`));
+  assert.deepEqual(missing, [], 'add them to german.js');
+});
+
+test('words that stand in the style sheets have a German one there', () => {
+  for (const name of fs.readdirSync(path.join(gui, 'static')).filter(name => name.endsWith('.css'))) {
+    const rules = [...fs.readFileSync(path.join(gui, 'static', name), 'utf8').matchAll(/([^{}]+)\{\s*content:\s*'[^'\\]*[A-Za-z][^']*'/g)].map(match => match[1].trim());
+    const german = rules.filter(selector => selector.includes(':lang(de)')).map(selector => selector.replace(':lang(de)', ''));
+    assert.deepEqual(rules.filter(selector => !selector.includes(':lang(de)') && !german.includes(selector)), []);
+  }
 });

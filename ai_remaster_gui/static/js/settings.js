@@ -258,7 +258,7 @@ function selectOpenAIModel(model) {
 }
 
 async function saveOpenAISettings() {
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'references',
     values: {
       openai_api_key: document.getElementById('openaiApiKey')?.value || '',
@@ -271,7 +271,7 @@ async function saveOpenAISettings() {
 }
 
 async function saveQwenEditSettings() {
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'references',
     values: {
       masked_workflow: document.getElementById('qwenMaskedWorkflow')?.value || '',
@@ -281,7 +281,7 @@ async function saveQwenEditSettings() {
 }
 
 async function saveCloudSettings() {
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'cloud',
     values: {
       runpod_api_key: document.getElementById('runpodApiKey')?.value || '',
@@ -300,7 +300,7 @@ async function saveCloudSettings() {
 }
 
 async function saveIntermediateSettings() {
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'cloud',
     values: {
       intermediate_format: document.getElementById('intermediateFormat')?.value || 'high',
