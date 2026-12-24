@@ -10,9 +10,11 @@ from __future__ import annotations
 import ctypes
 import os
 import threading
+from bisect import bisect_left
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from math import exp, factorial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
@@ -25,6 +27,8 @@ WORK_HEIGHT = 480    # motion and scratch lines are estimated at this height
 BANDS = 8            # a scratch is followed in this many horizontal bands
 PART = 3             # and it must run through that many of them without a gap
 LAG = 8              # frames over which a line is compared with the motion of the scene
+SHOTS = 6            # a line is looked for in that many shots before and after its own
+PLACES = np.arange(4, 317) / 320    # where it is looked for, as shares of the width
 
 
 @dataclass
@@ -551,9 +555,13 @@ def _fade(x: np.ndarray, *neighbour: np.ndarray) -> float:
 
 
 def _plainly(x, a, b, noise, followed, unit, level) -> tuple[np.ndarray, np.ndarray]:
-    """Where a picture leaves the range of two neighbours that agree with each other: far enough to be sure, and at all."""
-    outside = x - np.clip(x, np.minimum(a, b), np.maximum(a, b))
-    outside = np.abs(cv2.GaussianBlur(outside, (0, 0), 0.8 * max(1.0, unit / 2.25)))
+    """Where a picture leaves the range of two neighbours that agree with each other: far enough to be sure, and at all.
+
+    The letters of a title tremble in the gate. A fraction of a pixel makes a great difference at a steep edge, and that is nothing to be sure of.
+    """
+    lowest, highest, soft = np.minimum(a, b), np.maximum(a, b), 0.8 * max(1.0, unit / 2.25)
+    tremble = 0.4 * unit * cv2.morphologyEx(cv2.GaussianBlur((a + b) / 2, (0, 0), 0.8 * unit), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    outside, clearly = (np.abs(cv2.GaussianBlur(x - np.clip(x, lowest - room, highest + room), (0, 0), soft)) for room in (0, tremble))
     agree = cv2.GaussianBlur(np.abs(a - b), (0, 0), 1.5 * max(1.0, unit / 2.25)) < np.maximum(8, 3 * noise)
     # In an empty sky no motion can be measured. There it does not matter either: nothing is there that could have moved.
     box = (margin(14, unit),) * 2
@@ -561,7 +569,7 @@ def _plainly(x, a, b, noise, followed, unit, level) -> tuple[np.ndarray, np.ndar
     for image in (a, b):
         bare &= cv2.blur(image * image, box) - cv2.blur(image, box) ** 2 < np.maximum(8, 1.5 * noise) ** 2
     agree &= followed | bare
-    return agree & (outside > np.maximum(12, 4 * noise) * level), agree & (outside > np.maximum(5, 2 * noise) * level)
+    return agree & (clearly > np.maximum(12, 4 * noise) * level), agree & (outside > np.maximum(5, 2 * noise) * level)
 
 
 def _stands_out(spot: np.ndarray, rest: np.ndarray, still: np.ndarray, unit: float) -> bool:
@@ -686,11 +694,21 @@ def _shifted(aligned, spot: np.ndarray, x: np.ndarray, corner: tuple[int, int], 
             y0, x0 = y0 + corner[0], x0 + corner[1]
             here = x[y0:y0 + height, x0:x0 + width].astype(np.float32)
             misfits = [(weight * (here - image[y0:y0 + height, x0:x0 + width]) ** 2).sum() for image in aligned]
-            best = [cv2.matchTemplate(image[max(0, y0 - reach):y0 + height + reach, max(0, x0 - reach):x0 + width + reach].astype(np.float32),
-                                      here, cv2.TM_SQDIFF, mask=weight).min() / max(1.0, misfit) for image, misfit in zip(aligned, misfits)]
+            best = [_lowest(cv2.matchTemplate(image[max(0, y0 - reach):y0 + height + reach, max(0, x0 - reach):x0 + width + reach].astype(np.float32),
+                                              here, cv2.TM_SQDIFF, mask=weight)) / max(1.0, misfit) for image, misfit in zip(aligned, misfits)]
             before += float(sum(misfits))
             after += float(sum(misfits)) * float(max(best))
     return before > 0 and after < 0.55 * before
+
+
+def _lowest(misfits: np.ndarray) -> float:
+    """The lowest misfit, between the whole pixels too: half a pixel off, the edge of a letter fits nowhere."""
+    row, col = np.unravel_index(int(misfits.argmin()), misfits.shape)
+    lowest = least = float(misfits[row, col])
+    for line, at in ((misfits[:, col], row), (misfits[row], col)):
+        if 0 < at < len(line) - 1 and (bend := float(line[at - 1] - 2 * least + line[at + 1])) > 0:
+            lowest -= float(line[at + 1] - line[at - 1]) ** 2 / (8 * bend)
+    return max(0.0, lowest)
 
 
 def _ways(one: np.ndarray, other: np.ndarray, pair: tuple[int, int], room: float) -> np.ndarray:
@@ -705,38 +723,140 @@ def _ways(one: np.ndarray, other: np.ndarray, pair: tuple[int, int], room: float
 
 
 def survey_scratches(images: Iterable[np.ndarray], progress: Callable[[int], Any] | None = None) -> Lines:
-    """Follow narrow vertical lines through every shot and tell scratches from parts of the scene."""
+    """Follow narrow vertical lines through every shot and tell scratches from parts of the scene.
+
+    Where the scene is dark, foggy or in wild motion, one shot alone does not tell. The film runs on past the cut, and so does its scratch.
+    """
     def look(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, list]:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
         work = _small(gray, WORK_HEIGHT)
         return thumbnail(gray), work, _lines(work.astype(np.float32))
 
-    def with_shots() -> Iterator[tuple[bool, np.ndarray, list, tuple]]:
+    def with_shots() -> Iterator[tuple[bool, np.ndarray, np.ndarray, list, tuple]]:
         recent: deque[tuple[np.ndarray, list]] = deque(maxlen=LAG)
         previous = None
         for thumb, work, found in side_by_side(look, ((image,) for image in images)):
             cut = previous is not None and not same_shot(previous, thumb)
             if cut:
                 recent.clear()
-            yield cut, work, found, tuple(recent)
+            yield cut, thumb, work, found, tuple(recent)
             recent.append((work, found))
             previous = thumb
 
-    def judge(cut: bool, work: np.ndarray, found: list, recent: tuple) -> tuple[bool, int, list[tuple]]:
-        return cut, work.shape[1], [(*line, _evidence(line, work, recent), _own_way(line, work, recent)) for line in found]
+    def judge(cut: bool, thumb: np.ndarray, work: np.ndarray, found: list, recent: tuple) -> tuple[bool, np.ndarray, int, list[tuple]]:
+        return cut, thumb, work.shape[1], [(*line, _evidence(line, work, recent), _own_way(line, work, recent)) for line in found]
 
-    result: Lines = {}
+    shots: list[_Shot] = []
     shot: list[list[tuple]] = []
-    begin, width = 0, 640
-    for index, (cut, width, lines) in enumerate(side_by_side(judge, with_shots())):
+    begin, width, total = 0, 640, np.zeros(0)
+
+    def close() -> None:
+        if shot:
+            shots.append(_Shot(_follow(shot, begin, width), {sign: _lined(shot, sign) for sign in (1, -1)}, len(shot), total / len(shot)))
+    for index, (cut, thumb, width, lines) in enumerate(side_by_side(judge, with_shots())):
         if cut:
-            _follow(shot, begin, result, width)
+            close()
             shot, begin = [], index
+        total = total + thumb if shot else thumb.copy()
         shot.append(lines)
         if progress is not None:
             progress(index + 1)
-    _follow(shot, begin, result, width)
+    close()
+    proven = _run_on(shots)
+    result: Lines = {}
+    for own, places in zip(shots, proven):
+        for track in own.tracks:
+            sure = track.sure or not track.belongs and _is_at(track, places)
+            if sure or track.through and track.lasts:        # else it is part of a door or a window, most likely
+                for at, (x, tilt) in enumerate(zip(track.x, track.tilt)):
+                    result.setdefault(track.begin + at, []).append((float(x), float(tilt), track.sign, sure))
     return result
+
+
+class _Track(NamedTuple):
+    """A line in one shot, from ``begin`` on: where it is and how it leans in every picture, and what the shot tells of it."""
+    begin: int
+    x: np.ndarray
+    tilt: np.ndarray
+    place: float          # where it is seen, for most of the time
+    sign: int
+    lasts: bool
+    through: bool
+    sure: bool
+    belongs: bool
+
+
+class _Shot(NamedTuple):
+    tracks: list[_Track]
+    lined: dict[int, np.ndarray]    # for bright and for dark lines: at which of the places there is one again and again
+    length: int
+    look: np.ndarray                # small, what stands still in it
+
+
+def _place(line: tuple) -> float:
+    """Where a line is seen, as a share of the width."""
+    return line[0] + line[1] * (line[3] + line[4] + 1 - BANDS) / 2
+
+
+def _lined(shot: list, sign: int) -> np.ndarray:
+    seen = np.sort([_place(line) for lines in shot for line in lines if line[2] == sign])
+    return np.searchsorted(seen, PLACES + 0.006, "right") - np.searchsorted(seen, PLACES - 0.006) >= max(LAG, 0.15 * len(shot))
+
+
+def _is_at(track: _Track, places: list[tuple[float, int]]) -> bool:
+    """Is this one of the scratches at those places? A spoke of a wheel that turns, or an arm, stands there for a few pictures as well."""
+    return len(track.x) >= LAG and any(sign == track.sign and abs(place - track.place) <= 0.006 for place, sign in places)
+
+
+def _run_on(shots: list[_Shot]) -> list[list[tuple[float, int]]]:
+    """For every shot, the places and signs of the scratches that run through the film there.
+
+    What is proven for one shot holds for the shots around it too, as long as they show something else at that place.
+    """
+    long = [number for number, shot in enumerate(shots) if shot.length >= 2 * LAG]     # lightning looks like many short shots; they do not count
+    around = []
+    for number in range(len(shots)):
+        at = bisect_left(long, number)
+        around.append([other for other in long[max(0, at - SHOTS):at + SHOTS + 1] if other != number])
+    proven = [[(track.place, track.sign) for track in own.tracks if not track.belongs and _runs_on(track, own, [shots[other] for other in near])]
+              for own, near in zip(shots, around)]
+    return [places + [(place, sign) for other in near for place, sign in proven[other] if _alike_around(place, own.look, shots[other].look) < 0.4]
+            for own, near, places in zip(shots, around, proven)]
+
+
+def _runs_on(track: _Track, own: _Shot, others: list[_Shot]) -> bool:
+    """Do the shots around have a line at the same place, and so many of them that it cannot be chance?
+
+    A door is in its place again too when the film returns to a room. So every view counts once, however many shots show it, and the view
+    around the line itself does not count at all. Where houses, fences and windows give many lines, more views have to agree.
+    """
+    at = int(np.abs(PLACES - track.place).argmin())
+    views: list[tuple[np.ndarray, np.ndarray]] = []
+    for shot in others:
+        if _alike_around(track.place, own.look, shot.look) >= 0.4:
+            continue
+        lined = shot.lined[track.sign]
+        for number, (look, before) in enumerate(views):
+            if _alike_around(track.place, look, shot.look) >= 0.4:
+                views[number] = look, before | lined
+                break
+        else:
+            views.append((shot.look, lined))
+    hits, by_chance = sum(int(lined[at]) for _, lined in views), sum(float(lined.mean()) for _, lined in views)
+    if hits < 2:
+        return False
+    chance = 1 - sum(exp(-by_chance) * by_chance ** count / factorial(count) for count in range(hits))
+    tried = max(1.0, sum(float(lined.mean()) for lined in own.lined.values()) / 0.012)      # about as many lines as this shot has
+    return chance * tried < 0.01
+
+
+def _alike_around(x: float, one: np.ndarray, other: np.ndarray) -> float:
+    """How much the pictures are alike in the strip around ``x``: 1 is the same, 0 nothing in common, or nothing to see in one of them."""
+    w = one.shape[1]
+    strip = slice(max(0, round((x - 0.1) * w)), round((x + 0.1) * w) + 1)
+    one, other = (image[:, strip] - image[:, strip].mean() for image in (one, other))
+    contrast = float(one.std()), float(other.std())
+    return float((one * other).mean()) / (contrast[0] * contrast[1]) if min(contrast) > 3 else 0.0
 
 
 def _evidence(line: tuple[float, float, int], work: np.ndarray, recent: tuple) -> bool | None:
@@ -820,6 +940,12 @@ def _goes_its_own_way(ways: list[tuple[float, float] | None]) -> bool:
     """
     known = np.array([way for way in ways if way is not None])
     return len(known) >= max(4, 0.25 * len(ways)) and float(np.quantile(np.abs(known[:, 0] - known[:, 1]), 0.8)) > 0.5
+
+
+def _stands_still(ways: list[tuple[float, float] | None]) -> bool:
+    """Does nothing move but the line? A dress, a coat and a door that opens have such lines as well, and there are more of them than scratches."""
+    scene = [abs(way[1]) for way in ways if way is not None]
+    return bool(scene) and float(np.mean(scene)) < 0.35
 
 
 def _belongs(ways: list[tuple[float, float] | None]) -> bool:
@@ -918,11 +1044,12 @@ def _lines(gray: np.ndarray) -> list[tuple[float, float, int]]:
     return found
 
 
-def _follow(shot: list, begin: int, result: Lines, width: int) -> None:
-    """Link the lines of one shot over time and keep those that last."""
+def _follow(shot: list, begin: int, width: int) -> list[_Track]:
+    """Link the lines of one shot over time."""
     reach = max(0.004, 2 / width)
     tracks: list[dict[int, tuple]] = []
     active: list[dict[int, tuple]] = []
+    found = []
     for t, lines in enumerate(shot):
         active = [track for track in active if t - next(reversed(track)) <= 5]
         free = list(lines)
@@ -938,25 +1065,26 @@ def _follow(shot: list, begin: int, result: Lines, width: int) -> None:
             active.append(track)
     for track in tracks:
         times = np.array(list(track))
-        if len(times) < LAG or len(times) < 0.6 * (times[-1] - times[0] + 1):
+        share = len(times) / (times[-1] - times[0] + 1)
+        if len(times) < 3 or share < 0.4:
             continue
+        lasts = len(times) >= LAG and share >= 0.6
         evidence = [line[6] for line in track.values() if line[6] is not None]
         through = np.median([line[5] for line in track.values()]) >= 0.6 * BANDS
         sure = through and sum(evidence) >= max(3, 0.25 * len(evidence))
         ways = [track[t][7] if t in track else None for t in range(times[0], times[-1] + 1)]
-        sure = (sure and _goes_its_own_way(ways) and not _belongs(ways)) or _trembles(ways)
-        if not sure and not through:
-            continue        # part of a door or a window, most likely
+        belongs = _belongs(ways)
+        sure = lasts and not _stands_still(ways) and ((sure and _goes_its_own_way(ways) and not belongs) or _trembles(ways))
         # In one picture a short piece gives a poor slant; over some pictures it hardly changes.
         slants = np.array([line[1] for line in track.values()])
         slants = np.array([np.median(slants[max(0, at - 4):at + 5]) for at in range(len(slants))])
         middles = np.array([(line[3] + line[4] + 1 - BANDS) / 2 for line in track.values()])
-        places = np.array([line[0] + line[1] * middle for line, middle in zip(track.values(), middles)])
+        places = np.array([_place(line) for line in track.values()])
         span = np.arange(times[0], times[-1] + 1)
         x = np.interp(span, times, places - slants * middles)
         tilt = np.interp(span, times, slants)
-        for t, position, slope in zip(span, x, tilt):
-            result.setdefault(begin + int(t), []).append((float(position), float(slope), track[int(times[0])][2], sure))
+        found.append(_Track(begin + int(times[0]), x, tilt, float(np.median(places)), track[int(times[0])][2], lasts, bool(through), bool(sure), belongs))
+    return found
 
 
 def scratch_masks(gray: np.ndarray, lines: list[tuple[float, float, int, bool]]) -> tuple[np.ndarray, np.ndarray]:

@@ -185,6 +185,37 @@ class ScratchTests(unittest.TestCase):
         self.assertFalse(any(item.scratch.any() for item in find(frames)))
 
 
+    def test_a_line_that_swings_before_a_still_scene_is_not_certain(self):
+        """The seam of a coat or the edge of a door that opens. In a film of the 1920s, 20 of 22 lines in still scenes were such."""
+        sway = np.random.default_rng(26).normal(0, 0.8, 24)
+        found = find(self.line(scene(24, 26, speed=0), lambda t: 200 + sway[t]))
+        self.assertFalse(any(item.scratch.any() for item in found))
+        moving = find(self.line(scene(24, 26, speed=1), lambda t: 200 + sway[t]))
+        self.assertTrue(any(item.scratch.any() for item in moving))
+
+    def test_a_scratch_that_runs_on_past_the_cuts_is_told_from_the_door_of_a_room(self):
+        """Fog, darkness or a title give no hold for telling one from the other. The shots around do."""
+        def shot(seed, line, count=20):
+            rng = np.random.default_rng(seed)
+            back = texture(seed)[:H, :W]
+            back[:] = cv2.GaussianBlur(back, (0, 0), 14)
+            frames = [np.clip(back + rng.normal(0, 1.5, (H, W)), 0, 255).astype(np.uint8) for _ in range(count)]
+            return self.line(frames, lambda t: line, 200) if line else frames
+
+        def certain(*shots):
+            lines = motion.survey_scratches(frame for shot_ in shots for frame in shot_)
+            return [any(line[3] for line in lines.get(20 * at + 10, [])) for at in range(len(shots))]
+        fog = [shot(seed, 150) for seed in (81, 82, 83)]
+        self.assertEqual(certain(*fog), [True] * 3)
+        self.assertEqual(certain(fog[0], shot(82, 0), fog[2]), [False] * 3)           # once more may be chance
+        turning = shot(82, 0)
+        for frame in turning[9:12]:
+            frame[:, 150:152] = 200
+        self.assertEqual(certain(fog[0], turning, fog[1], fog[2]), [True, False, True, True])    # the spoke of a wheel that turns
+        room, outside = shot(84, 150), shot(85, 0)
+        self.assertEqual(certain(room, outside, room, outside, room), [False] * 5)    # the door of a room that the film returns to
+
+
 class WornFilmTests(unittest.TestCase):
     """What a film from the 1920s shows: damage everywhere, much of it faint."""
 

@@ -101,10 +101,98 @@ class RepairTests(unittest.TestCase):
         plane, everywhere = was.copy(), (slice(0, HEIGHT), slice(0, WIDTH))
         dust_video._from_around(plane, everywhere, line, 3)
         self.assertGreater(plane[100:140, 108:110].mean(), 60)
-        dust_video._without_line(plane, was, everywhere, line)
+        dust_video._without_line(plane, was, everywhere, line, np.zeros_like(line))
         self.assertLess(abs(float(plane[100:140, 109:111].mean()) - 30), 12)
         self.assertGreater(plane[100:140, 107].mean(), 190)
         self.assertLess(abs(float(plane[:60, 108:111].mean()) - 30), 2)
+
+    def test_what_moves_behind_a_scratch_stays_and_a_blotch_on_the_scratch_goes(self):
+        """The scratch hides nothing for good. A face behind it must not be patched together from the pictures before and after."""
+        rng, clean, dirty = np.random.default_rng(12), [], []
+        marks = np.zeros((COUNT, HEIGHT, WIDTH), bool)
+        for t in range(COUNT):
+            light = np.full((HEIGHT, WIDTH), 60, np.float32)
+            head = 160 + round(9 * np.sin(0.3 * t)), 110 + round(6 * np.cos(0.36 * t))
+            cv2.ellipse(light, head, (46, 60), 0, 0, 360, 190, -1, cv2.LINE_AA)
+            for side in (-18, 18):
+                cv2.circle(light, (head[0] + side, head[1] - 14), 7, 50, -1, cv2.LINE_AA)
+            cv2.line(light, (head[0] - 20, head[1] + 28), (head[0] + 20, head[1] + 24), 70, 5, cv2.LINE_AA)
+            light = cv2.GaussianBlur(light, (0, 0), 1) + rng.normal(0, 1.5, light.shape).astype(np.float32)
+            worn = light.copy()
+            worn[:, 158:161] = 8 + (worn[:, 158:161] - 8) * 0.6
+            if t == 6:
+                cv2.circle(worn, (159, 212), 8, 20, -1)
+            clean.append(light)
+            dirty.append(Picture(worn, []))
+            marks[t, :, 158:161] = True
+        lines = {t: [(159 / WIDTH, 0.0, -1, True)] for t in range(COUNT)}
+        fixed = list(dust_video.repaired(iter(dirty), lines, sensitivity=0.65, repair="motion_fill", grow=0, radius=3, count=dust_video.Count()))
+        off = np.abs(np.array([picture.luma for picture in fixed]) - np.array(clean))
+        self.assertLess(off[1:-1][marks[1:-1]].mean(), 3)
+        self.assertLess(np.mean(off[1:-1][marks[1:-1]] > 30), 0.03)
+        self.assertLess(off[6, 204:221, 151:168].mean(), 6)
+
+    def test_a_line_along_a_door_post_is_left_alone(self):
+        """Such lines do get taken for a scratch. The post must not become as bright as the wall beside it."""
+        rng = np.random.default_rng(31)
+        room = np.full((HEIGHT, WIDTH), 150, np.float32)
+        room[:, 160:190] = 30
+        room[90:120, 130:165] = 215            # a lamp before it
+        film = [room + rng.normal(0, 1.5, room.shape).astype(np.float32) for _ in range(COUNT)]
+        lines = {t: [(161 / WIDTH, 0.0, -1, True)] for t in range(COUNT)}
+        fixed = list(dust_video.repaired((Picture(luma.copy(), []) for luma in film), lines, sensitivity=0.65, repair="motion_fill", grow=0,
+                                         radius=3, count=dust_video.Count()))
+        self.assertLess(max(np.abs(cv2.blur(after.luma - before, (3, 3))).max() for after, before in zip(fixed, film)), 12)
+
+    def test_a_letter_that_a_scratch_crosses_stays(self):
+        rng, clean, dirty = np.random.default_rng(32), [], []
+        card = np.full((HEIGHT, WIDTH), 24, np.uint8)
+        for row in range(5):
+            cv2.putText(card, "ITALIC HILL", (70, 40 + 42 * row), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 200, 4, cv2.LINE_AA)
+        for t in range(COUNT):
+            clean.append((card + rng.normal(0, 1, card.shape)).astype(np.float32))
+            worn, at = clean[-1].copy(), 150 + t % 3
+            worn[:, at:at + 2] = 243 - (243 - worn[:, at:at + 2]) * 0.75
+            dirty.append(Picture(worn, []))
+        lines = {t: [((150.5 + t % 3) / WIDTH, 0.0, 1, True)] for t in range(COUNT)}
+        fixed = np.array([picture.luma for picture in dust_video.repaired(iter(dirty), lines, sensitivity=0.65, repair="motion_fill", grow=0,
+                                                                          radius=3, count=dust_video.Count())])
+        clean = np.array(clean)
+        self.assertLess(np.mean(fixed[clean > 150] < clean[clean > 150] - 50), 0.0005)
+        ground = np.zeros(clean.shape, bool)
+        ground[:, :, 148:156] = cv2.dilate(card, np.ones((5, 5)))[:, 148:156] < 40
+        self.assertLess(np.abs(fixed - clean)[ground].mean(), 5)
+
+    def test_the_letters_of_a_card_that_trembles_in_the_gate_stay_and_its_dirt_goes(self):
+        """In a real film the I of a title lost its upper half for some pictures: at a steep edge a third of a pixel looks like damage."""
+        card = np.zeros((4 * 240, 4 * 480), np.uint8)
+        for line, text in enumerate(("I sail to the coast", "of Guinea, not by", "choice but by need.")):
+            cv2.putText(card, text, (80, 260 + 240 * line), cv2.FONT_HERSHEY_SIMPLEX, 4.4, 255, 22, cv2.LINE_AA)
+        for far in (0.4, 1.4):
+            rng, clean, dirty = np.random.default_rng(7), [], []
+            for t in range(16):
+                moved = cv2.warpAffine(card, np.float32([[1, 0, 4 * far * (t % 2) + rng.normal(0, 0.2)], [0, 1, rng.normal(0, 0.2)]]), (4 * 480, 4 * 240))
+                picture = cv2.GaussianBlur(cv2.resize(moved, (480, 240), interpolation=cv2.INTER_AREA), (0, 0), 0.6).astype(np.float32)
+                clean.append(np.clip(16 + picture * 219 / 255 + rng.normal(0, 0.7, picture.shape), 16, 235).astype(np.float32))
+                dirty.append(clean[-1].copy())
+                if t % 5 == 2:
+                    cv2.circle(dirty[-1], (60 + 25 * t, 215), 4, 200, -1)
+            fixed, _ = repaired([Picture(luma, []) for luma in dirty])
+            clean, after = np.array(clean), np.array([picture.luma for picture in fixed])
+            with self.subTest(far):
+                self.assertEqual(np.count_nonzero((clean > 140) & (after < clean - 50)), 0)
+                self.assertLess(np.abs(after - clean)[np.array(dirty) != clean].mean(), 3)
+
+    def test_what_all_three_pictures_show_is_not_wiped_away(self):
+        was, now, spot = np.full((40, 80), 20, np.float32), np.full((40, 80), 20, np.float32), np.zeros((40, 80), bool)
+        for left in (10, 50):
+            spot[8:30, left:left + 6] = True
+        was[spot] = 220
+        there = was.copy()
+        there[:, 45:] = 20                      # the left one is a letter, the right one is dirt
+        stays = dust_video._seen_in_both(spot, was, now, [there + 4, there - 6])
+        np.testing.assert_array_equal(stays[:, :45], spot[:, :45])
+        self.assertFalse(stays[:, 45:].any())
 
     def test_a_neighbour_that_shows_something_else_is_not_copied(self):
         """An arm passes so fast that its motion cannot be followed: what the neighbours show there is no use for filling."""

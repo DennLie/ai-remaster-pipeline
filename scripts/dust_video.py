@@ -27,7 +27,7 @@ from intermediate_video import canonical_profile
 from motion_clean import Picture
 from stream_copy import require_frames
 
-VERSION = 8
+VERSION = 9
 REPAIRS = ("motion_fill", "telea")
 LABEL = "Dust & Scratches"
 WHITE = 235.0
@@ -171,10 +171,15 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
             for fill, spot in zip(fills, chosen):
                 luma[where][spot] = np.clip(fill[spot], 0, 255)
         left = mask & ~np.logical_or.reduce(chosen) if chosen else mask
-        line = left & (found.lines[where] > 0) if found.lines is not None else np.zeros(mask.shape, bool)
+        line = mask & (found.lines[where] > 0) if found.lines is not None else np.zeros(mask.shape, bool)
         _from_around(luma, where, left, radius)
+        if neighbours:
+            # Marked in all three pictures and the same in all of them: a letter that trembles in the gate, say, and no damage that comes and goes.
+            stays = _seen_in_both(left & ~line, picture.luma[where], luma[where], fills)
+            luma[where][stays] = picture.luma[where][stays]
+            mask &= ~stays
         if line.any():
-            _without_line(luma, picture.luma, where, line)
+            _without_line(luma, picture.luma, where, line, mask & ~line, fills if neighbours else [])
         for index, plane in enumerate(chroma):
             low = slice(rows.start // 2, (rows.stop + 1) // 2), slice(cols.start // 2, (cols.stop + 1) // 2)
             shape = plane[low].shape
@@ -194,6 +199,17 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
     return Picture(luma, chroma)
 
 
+def _seen_in_both(spot: np.ndarray, was: np.ndarray, now: np.ndarray, neighbours: list[np.ndarray]) -> np.ndarray:
+    """The places that both neighbours show as they were, and not at all as they have become."""
+    count, labels = cv2.connectedComponents(spot.astype(np.uint8), connectivity=8)
+    if count == 1:
+        return spot
+    changed, *apart = (np.bincount(labels.ravel(), np.abs(was - other).ravel(), count) for other in (now, *neighbours))
+    stays = np.maximum(*apart) < 0.3 * changed
+    stays[0] = False
+    return stays[labels]
+
+
 def _quarter(values: np.ndarray, shape: tuple[int, int], place: bool = True) -> np.ndarray:
     """At half the size; ``place`` says that the values are places, which are halved as well."""
     small = values[::2, ::2][:shape[0], :shape[1]]
@@ -206,25 +222,78 @@ def _from_around(plane: np.ndarray, where: tuple[slice, slice], spot: np.ndarray
         part[spot] = cv2.inpaint(part.copy(), spot.astype(np.uint8) * 255, radius, cv2.INPAINT_TELEA)[spot]
 
 
-def _without_line(plane: np.ndarray, was: np.ndarray, where: tuple[slice, slice], line: np.ndarray) -> None:
-    """Only take away what the scratch adds along its way: grain and detail under a thin scratch are still there."""
+def _without_line(plane: np.ndarray, was: np.ndarray, where: tuple[slice, slice], line: np.ndarray, dust: np.ndarray,
+                  neighbours: Iterable[np.ndarray] = ()) -> None:
+    """Give back what a scratch takes along its way: grain, faces and letters under a thin scratch are still there.
+
+    A dark scratch lets a share of the light through, a bright one a share of the darkness. That share hardly changes along the scratch,
+    so it is measured over many rows, and what the picture shows in one of them does not matter. Where little is left under the scratch,
+    or dust lies on it, the filling stays.
+    """
     unit = was.shape[0] / 480
-    length, beside = damage.margin(12, unit), np.ones((1, damage.margin(5, unit)), np.uint8)
-    weight = line.astype(np.float32)
-    added = cv2.blur((was[where] - plane[where]) * weight, (1, length)) / np.maximum(cv2.blur(weight, (1, length)), 1e-3)
-    # Where it runs along the edge of a letter or a post, the filling widens the edge. There it adds what it adds elsewhere.
-    along = cv2.blur(plane[where], (1, length // 2 | 1))
-    steep = (cv2.dilate(along, beside) - cv2.erode(along, beside) > 25).astype(np.uint8)
-    edge = line & (cv2.dilate(steep, np.ones((length, 1), np.uint8)) > 0)
-    if edge.any():
-        count, labels = cv2.connectedComponents(line.astype(np.uint8), connectivity=8)
-        for label in range(1, count):
-            own = labels == label
-            usual = 1.5 * float(np.median(added[own & ~edge])) if (own & ~edge).any() else 0.0
-            added[own & edge] = np.clip(added[own & edge], min(0.0, usual), max(0.0, usual))
-    # Where nothing is left under the scratch, the filling stays.
-    open_ = line & (np.abs(added) < 45)
-    plane[where][open_] = np.clip((was[where] - added)[open_], 0, 255)
+    part, flank, more = was[where], max(2, round(2 * unit)), max(1, round(unit))      # the line may be drawn a little beside the scratch
+    dust = cv2.morphologyEx(dust.astype(np.uint8), cv2.MORPH_OPEN, np.ones((damage.margin(3, unit),) * 2, np.uint8)) > 0
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(line.astype(np.uint8), connectivity=8)
+    for label in range(1, count):
+        left, top, width, height, _ = stats[label]
+        own = labels[top:top + height, left:left + width] == label
+        rows = np.flatnonzero(own.any(axis=1))
+        first, last = own[rows].argmax(axis=1), width - 1 - own[rows, ::-1].argmax(axis=1)
+        wide = int(np.median(last - first)) + 1 + 2 * more
+        rows, cols = (top + rows)[:, None], left + first[:, None] - more + np.arange(-flank, wide + flank)
+        if cols.min() < 0 or cols.max() >= part.shape[1]:
+            continue
+        strip, clean = part[rows, cols], ~dust[rows, cols].any(axis=1, keepdims=True)
+        cols = cols[:, flank:-flank]
+        beside = np.hstack((strip[:, :flank], strip[:, -flank:]))
+        sides = beside[:, :flank].mean(axis=1), beside[:, flank:].mean(axis=1)
+        base = np.linspace(*sides, wide + 2, axis=1)[:, 1:-1]
+        strip = strip[:, flank:-flank]
+        dark = np.median(strip - base, axis=0) < 0          # a bright scratch often runs close beside a dark one
+        light, usual = (np.maximum(np.where(dark, value - 8, WHITE + 8 - value), 1) for value in (strip, base))
+        # Along the edge of a letter or a post nobody knows how bright it would be. There it is the scratch it is above and below.
+        level = np.abs(sides[0] - sides[1])[:, None] < 20
+        weight = level & clean
+        if weight.any():
+            # The stem of a letter under the scratch is no part of it either. It takes far more than the scratch does in most rows.
+            most = (1 - light / usual).max(axis=1, keepdims=True)
+            weight &= most * usual.max(axis=1, keepdims=True) < np.median(most[weight]) * usual.max(axis=1, keepdims=True) + 60
+        weight = weight.astype(np.float32)
+
+        def along(values: np.ndarray, sigma: float) -> np.ndarray:
+            return cv2.GaussianBlur((weight * values).astype(np.float32), (1, 0), 0.1, sigmaY=sigma * unit, borderType=cv2.BORDER_REPLICATE)
+        # Where only a few rows tell, it is what the whole line shows. Where the whole line has only a few, in foam or along the edge of
+        # a door post, nothing is known.
+        told = min(float(weight.sum()) / unit / 35, float(level.mean()) / 0.4)
+        rest = 0.1 * np.average(usual ** 2, axis=0, weights=weight[:, 0] + 1e-6) + 1
+        whole = ((weight * usual * light).sum(axis=0) + 1) / ((weight * usual * usual).sum(axis=0) + 1)
+        through = np.clip((along(usual * light, 30) + rest * whole) / (along(usual * usual, 30) + rest), 0, 1)
+        # It is not quite straight and not everywhere as deep. But foam, a fold or a post that it crosses must not count as a part of it.
+        taken = cv2.dilate(1 - through, np.ones((1, 3), np.uint8))
+        most = 1.3 * np.minimum(taken, 1.3 * np.quantile(taken, 0.75, axis=0)) + 0.03
+        share = np.clip((along(usual * light, 6) + rest * through) / (along(usual * usual, 6) + rest), np.maximum(1 - most, 0.05), 1)
+        back = light / share
+        back = np.where(dark, back + 8, WHITE + 8 - back)
+        room = 0.3 * most * usual
+        back += np.clip(along(base - back, 3) / np.maximum(along(np.ones_like(base), 3), 0.1), -room, room)
+        # Nothing under it is much brighter or darker than what is around it, or what the neighbours show there.
+        near, others = np.ones((damage.margin(9, unit), 1), np.uint8), [fill[rows, cols] for fill in neighbours]
+        shown = np.stack((strip, *others))
+        highest = np.maximum(cv2.dilate(beside.max(axis=1, keepdims=True), near), shown.max(axis=0))
+        lowest = np.minimum(cv2.erode(beside.min(axis=1, keepdims=True), near), shown.min(axis=0))
+        back = np.clip(back, lowest - 5, highest + 5)
+        # What stands out even now is a part of the picture, a letter perhaps, if a neighbour shows it too. Otherwise it is dirt.
+        known = np.minimum.reduce([np.abs(back - base), *(np.abs(back - other) for other in others)]) < 45
+        trust = np.clip((share - 0.25) / 0.25, 0, 1) * (clean & (known | ~level))
+        fill = plane[where][rows, cols]
+        better = trust * back + (1 - trust) * fill
+        if told < 1:
+            # Then only what sets it apart from the filling on the whole goes, and no more of it than where it does tell.
+            added = cv2.blur(strip - fill, (1, damage.margin(12, unit)))
+            usual = 1.5 * np.median(added[level[:, 0]], axis=0) if level.any() else np.zeros(wide)
+            careful = np.where(clean, strip - np.clip(added, np.minimum(usual, 0), np.maximum(usual, 0)), fill)
+            better = careful + max(2 * told - 1, 0) * (better - careful)
+        plane[where][rows, cols] = np.clip(better, 0, 255)
 
 
 def repaired(pictures: Iterable[Picture], lines: damage.Lines, *, sensitivity: float, repair: str, grow: int, radius: int, count: Count, pixels: int = 0) -> Iterator[Picture]:

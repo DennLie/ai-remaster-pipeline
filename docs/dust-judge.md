@@ -23,11 +23,27 @@ What either of them finds is dropped again when it
   in these pictures. That is a ball or a hat that is thrown: it gets too far for its motion to be measured, and it bounces and turns,
 - is one of many that move, such as rain, snow or leaves.
 
-A running scratch is found separately: it lasts for many pictures and moves against the scene. In a still scene a line that
-stays exactly as still as the scene is taken for a part of it, a door frame for example.
+The letters of a title tremble in the gate by a fraction of a pixel. At their steep edges that looks like damage, so the plain rule
+only is sure of what goes beyond such a trembling. What all three pictures show at a place is never filled from its surroundings.
+
+A running scratch is found separately. There are two ways to be certain of it:
+
+- In its own shot it lasts for many pictures and moves against the scene. That needs a scene that moves: where nothing moves but the
+  line, it can as well be the fold of a dress or the edge of a door that opens, and it stays uncertain.
+- In fog, darkness, wild water or on a title one shot alone does not tell. But the film runs on past the cut, and so does its scratch.
+  A line is certain if the six shots before and after it show one at the same place more often than chance explains (less than 1 in 100,
+  for all lines of a shot together). A room that the film returns to counts only once, and the view around the line itself not at all,
+  because there the same door is in its place again. What is proven for one shot holds for the shots around it as well. A line of fewer
+  than eight pictures does not count: it can be the spoke of a wheel that turns.
 
 Before a neighbour fills a damaged place, ARP checks that it shows the same scene around that place. Where it does not, the
 surroundings in the same picture fill it.
+
+A thin scratch hides nothing for good: a dark one lets a share of the light through, a bright one a share of the darkness. ARP
+measures that share along the scratch and gives back what is under it, so that a face or a hand behind the scratch is not patched together
+from other pictures. Only where less than about a third is left does a neighbour or the surroundings fill it. The share is measured where
+the picture is as bright on the left of the scratch as on its right. Along the edge of a door post, or in foam and leaves, there are too few
+such rows; there only little is taken away, so that the post stays a post.
 
 ## Training data and rights
 
@@ -58,6 +74,19 @@ Twelve pieces of real films of the 1920s (six of *Robinson Crusoe*, six of *Neig
 place, for the largest changes. In most of them several times as many places are repaired as before. The old finder also took
 a door frame and a tie in *Neighbors* for running scratches; the new one does not.
 
+Letters and running scratches were measured on two minutes of *Robinson Crusoe* (2398 pictures). Of 2.2 million bright points of its titles
+479 were lost before and 33 are now, with nearly the same dirt left (31 % against 29 %). Certain scratches went from 466 to 2000 lines
+in pictures; in *Neighbors* (22278 pictures) not one came in addition, and 20 of the 22 that were certain before, nearly all of them
+folds and door posts, are not any more. Scratches drawn into real pictures of both films (mean error in grey levels, thin dark, deep dark, bright):
+
+| scene | before | now |
+| --- | --- | --- |
+| storm, people on deck | 11.6 / 20.2 / 11.2 | 6.7 / 8.7 / 6.3 |
+| storm, sea and sky | 6.2 / 7.0 / 4.4 | 4.6 / 7.0 / 4.1 |
+| cabin | 7.8 / 8.2 / 5.3 | 7.6 / 9.3 / 5.9 |
+| man at a window | 24.4 / 51.9 / 22.1 | 22.4 / 33.3 / 18.2 |
+| surf | 9.8 / 16.2 / 8.4 | 7.2 / 9.2 / 7.1 |
+
 ## Limits
 
 - In a fast scene a small part of something that moves can still be taken for dust in a single picture: a strand of hair, a
@@ -71,6 +100,9 @@ a door frame and a tie in *Neighbors* for running scratches; the new one does no
 - A thrown thing that has a like one in only one of the neighbours, as it comes into view or flies out, is still taken for dust.
 - Large blotches right beside a fast movement are left alone on purpose, because a missing hand is worse than a spot.
 - Faint, fine, short streaks in a bright sky partly remain.
+- A scratch that wanders sideways by more than about four pixels of 640 from shot to shot is not recognised by its place, and a scratch in a
+  scene where nothing moves is left alone unless the shots around it show it.
+- Where a scratch crosses spray, a shirt collar or the edge of a sail, a few pixels can come out too bright or too dark for a picture.
 - Badly rubbed film keeps many of its torn scratches. Two more rounds of training on such film found three and a half times as many
   damaged points there, but in *Neighbors* that network also filled the light between walking legs and wiped away a hand and an arm.
   The benches above did not show it. It was shipped for an hour and taken back: a missing hand is worse than a scratch.
