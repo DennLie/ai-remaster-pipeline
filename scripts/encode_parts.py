@@ -12,10 +12,11 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
-from common import ffprobe_for
+from common import end_process, ffprobe_for
 from intermediate_video import KEYFRAME_EVERY
 from stream_copy import count_video_packets
 
@@ -102,7 +103,11 @@ def write_in_parts(
             return False
         return count_video_packets(ffmpeg, output) == sum(counts)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        for _attempt in range(20):
+            shutil.rmtree(folder, ignore_errors=True)
+            if not folder.exists():
+                break
+            time.sleep(0.1)  # Windows, for a moment after FFmpeg has ended
 
 
 def _begin(ffmpeg: str, path: Path) -> float:
@@ -125,7 +130,7 @@ def _run(ffmpeg: str, jobs: list[list[str]], told: Callable[[int, str, str], boo
     def end_all(problem: str) -> None:
         problems.append(problem)
         for process in processes:
-            process.kill()
+            end_process(process)
 
     def follow(number: int, options: list[str]) -> None:
         said: list[str] = []
@@ -136,7 +141,7 @@ def _run(ffmpeg: str, jobs: list[list[str]], told: Callable[[int, str, str], boo
         processes.append(process)
         running.add(process)
         if problems or stopped():
-            process.kill()
+            end_process(process)
         assert process.stdout is not None
         for line in process.stdout:
             key, sign, value = line.strip().partition("=")

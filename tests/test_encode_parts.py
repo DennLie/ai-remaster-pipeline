@@ -94,7 +94,7 @@ class WrittenInPartsTests(unittest.TestCase):
                 film = self.film(300, *(["-vf", "settb=1/120,setpts=6*N,fps=24"] if repair.startswith("once") else []), name=name)
                 copy, encoders = self.copy(film, source_frames=repair, **section)
                 self.assertEqual(encoders, 4)
-                parts = copy.rename(self.folder / "parts.mkv")
+                parts = copy.replace(self.folder / "parts.mkv")
                 with mock.patch.object(encode_parts, "starts_of", return_value=[0]):
                     single, encoders = self.copy(film, source_frames=repair, **section)
                 self.assertEqual(encoders, 1)

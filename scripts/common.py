@@ -265,6 +265,21 @@ def is_windows() -> bool:
     return os.name == "nt"
 
 
+def end_process(process: subprocess.Popen) -> None:
+    """End a program at once, with all that it has started.
+
+    On Windows, FFmpeg from Chocolatey or Scoop is a small program that starts the real one, which would go on alone.
+    """
+    if process.poll() is not None:
+        return
+    if is_windows() and subprocess.run(
+        ["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ).returncode == 0:
+        return
+    process.kill()
+
+
 def ffprobe_for(ffmpeg: str) -> str:
     path = Path(ffmpeg)
     return str(path.with_name("ffprobe.exe")) if path.suffix.lower() == ".exe" else "ffprobe"

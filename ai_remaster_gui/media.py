@@ -35,7 +35,7 @@ _valid_section_clips: set[tuple[str, int, int, float]] = set()
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import artifact_ids as aid  # noqa: E402
-from common import picture_frames  # noqa: E402
+from common import delete_with_retry, end_process, picture_frames  # noqa: E402
 from encode_parts import write_in_parts  # noqa: E402
 from outpaint_geometry import crop_box, source_envelope_size, source_placement  # noqa: E402
 from intermediate_video import audio_codec_args as intermediate_audio_codec_args  # noqa: E402
@@ -1075,8 +1075,7 @@ def stop_source_section_trims() -> None:
     with _section_jobs_lock:
         processes = list(_section_processes)
     for process in processes:
-        if process.poll() is None:
-            process.kill()
+        end_process(process)
 
 def _end_source_section_trims() -> None:
     """A trim left running after ARP quits would hold the source open and leave unfinished files behind."""
@@ -1167,7 +1166,7 @@ def trim_source_section(
         ):
             write_in_one_go([ffmpeg, *given, "-map", "0:v:0", "-map", "0:a?", "-vf", chain, *codec, *finish, str(partial)], lambda seconds: report(seconds / duration), stopped)
     except BaseException:
-        partial.unlink(missing_ok=True)
+        delete_with_retry(partial)
         raise
     partial.replace(output)
     if progress:
@@ -1191,7 +1190,7 @@ def write_in_one_go(command: list[str], progress: Callable[[float], None], stopp
     with _section_jobs_lock:
         _section_processes.add(process)
     if stopped():
-        process.kill()
+        end_process(process)
     errors: list[str] = []
     try:
         assert process.stdout is not None
