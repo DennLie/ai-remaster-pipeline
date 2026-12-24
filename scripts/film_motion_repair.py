@@ -379,6 +379,7 @@ def find_dust(
         return _rushes(box, spot, own_motion, None if one_sided else unlike, error, unit)
     dust = _without_scene(chance > sure, (chance > sure / 2) | edge, elsewhere, rushes, unit)
     dust |= _without_scene(strong, weak, elsewhere, rushes, unit, lambda where, spot: _stands_out(spot, rest[where], still[where], unit))
+    _fill_holes(dust, np.maximum(as_it_was, differs) > np.maximum(10, 3 * noise), margin(2, unit))
     if np.count_nonzero(dust) > 0.05 * h * w:
         return empty, 'too much of the frame differs from its neighbours'
     grow = max(1, round(unit))
@@ -422,6 +423,20 @@ def _without_scene(strong: np.ndarray, weak: np.ndarray, elsewhere: Callable[...
         crowded = (close(moving) >= np.maximum(3, close(keep))) & (stats[keep, 4] < 6 * np.median(stats[moving, 4]))
         keep[np.flatnonzero(keep)[crowded]] = False
     return keep[labels]
+
+
+def _fill_holes(dust: np.ndarray, off: np.ndarray, bay: int) -> None:
+    """In the middle of a blotch the motion is least known. What damage encloses is damage too if it is ``off`` as well."""
+    if not dust.any():
+        return
+    dust |= off & (cv2.morphologyEx(dust.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((bay, bay), np.uint8)) > 0)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((~dust).astype(np.uint8), connectivity=4)
+    for label in np.flatnonzero(stats[:, 4] < np.count_nonzero(dust)):
+        left, top, width, height = stats[label, :4]
+        where = slice(top, top + height), slice(left, left + width)
+        hole = labels[where] == label
+        if label and 0 < left and 0 < top and left + width < dust.shape[1] and top + height < dust.shape[0] and off[where][hole].mean() > 0.5:
+            dust[where] |= hole
 
 
 def _rushes(box: tuple[int, int, int, int], spot: np.ndarray, own_motion: np.ndarray, unlike: np.ndarray | None, error: np.ndarray,

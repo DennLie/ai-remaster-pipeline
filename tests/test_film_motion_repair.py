@@ -264,6 +264,16 @@ class WornFilmTests(unittest.TestCase):
         self.assertLess(np.mean([item.scratch[:, :150].mean() / 255 for item in found]), 0.001)
 
 
+    def test_a_hole_in_a_blotch_belongs_to_it_and_what_a_hair_encloses_does_not(self):
+        dust, off = np.zeros((H, W), bool), np.zeros((H, W), bool)
+        dust[50:80, 50:80] = off[50:80, 50:80] = True
+        dust[60:68, 60:68] = False
+        dust[150:180, 150:180] = off[150:180, 150:180] = True       # a hair that lies in a ring
+        dust[152:178, 152:178] = off[152:178, 152:178] = False
+        motion._fill_holes(dust, off, 5)
+        self.assertTrue(dust[50:80, 50:80].all())
+        self.assertFalse(dust[152:178, 152:178].any())
+
     def test_a_waving_hand_is_told_from_a_blotch(self):
         still, quick = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
         quick[90:120, 100:130] = 8

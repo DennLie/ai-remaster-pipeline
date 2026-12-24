@@ -121,11 +121,26 @@ class RepairTests(unittest.TestCase):
         fixed = dust_video.mend(near, "motion_fill", 3)
         self.assertLess(error(fixed.luma, clean[5].luma, mark > 0), 25)
 
-    def test_beside_a_black_bar_nothing_black_is_copied_into_the_picture(self):
-        clean = film(speed=0)
-        for picture in clean:
-            picture.luma[:, :40] = 16
-        self.assertEqual(dust_video._inside_bars(clean[0].luma), (40, 0, WIDTH - 1, HEIGHT - 1))
+    def test_beside_black_bars_the_picture_trembles_and_the_repair_stays_clean(self):
+        """The bars do not tremble. Neither may they be copied into the picture nor count when the brightness is matched."""
+        rng, wide = np.random.default_rng(8), film(speed=0)
+        clean, dirty = [], []
+        for t, picture in enumerate(wide):
+            across = 40 + 2 * int(rng.integers(-1, 2))
+            luma = np.full((HEIGHT, WIDTH), 16, np.float32)
+            luma[:, 40:280] = picture.luma[:, across:across + 240]
+            clean.append(Picture(luma, picture.chroma))
+            dirty.append(Picture(luma.copy(), picture.chroma))
+        spots = ((4, 60, 41), (5, 150, 276), (7, 100, 46), (8, 180, 270))
+        for t, y, x in spots:
+            dirty[t].luma[y - 6:y + 7, max(40, x - 5):min(280, x + 6)] = 225
+        fixed, count = repaired(dirty)
+        self.assertGreaterEqual(count.dust, 4)
+        for t, y, x in spots:
+            near = (slice(y - 20, y + 21), slice(max(40, x - 20), min(280, x + 21)))
+            self.assertLess(np.abs(fixed[t].luma[near] - clean[t].luma[near]).mean(), 4)
+            self.assertGreater(fixed[t].luma[near].min(), clean[t].luma[near].min() - 25)
+            np.testing.assert_array_equal(fixed[t].luma[:, :40], 16)
 
     def test_a_film_without_colour_and_places_of_every_shape(self):
         clean = film()

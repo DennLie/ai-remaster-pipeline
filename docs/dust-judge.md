@@ -59,7 +59,8 @@ a door frame and a tie in *Neighbors* for running scratches; the new one does no
 
 - In a fast scene a small part of something that moves can still be taken for dust in a single picture: a strand of hair, a
   crease in a pair of trousers, a corner of a collar. Among the sixty largest changes in 600 pictures of *Neighbors* about
-  seven were such places.
+  seven were such places. Asking whether a neighbour shows a like thing a little farther away does not help: on worn film
+  that is so for about half of the true blotches too, because the next picture has blotches of its own.
 - Large blotches right beside a fast movement are left alone on purpose, because a missing hand is worse than a spot.
 - Faint, fine, short streaks in a bright sky partly remain.
 - Full HD takes about half a second for a picture on four cores, about 2.3 times as long as before.

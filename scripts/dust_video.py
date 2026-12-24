@@ -27,7 +27,7 @@ from intermediate_video import canonical_profile
 from motion_clean import Picture
 from stream_copy import require_frames
 
-VERSION = 2
+VERSION = 3
 REPAIRS = ("motion_fill", "telea")
 LABEL = "Dust & Scratches"
 WHITE = 235.0
@@ -140,9 +140,12 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
     close = (damage.margin(8, h / 480),) * 2
     neighbours = [near[key] for key in found.pair] if found.pair and repair == "motion_fill" else []
     fields = [damage.Aligner.full(values, (h, w)) for values in found.fields] if neighbours else []
+    from_left, from_top, to_right, to_bottom = _inside_bars(picture.luma)
+    bars = [_inside_bars(frame.image.luma) for frame in neighbours]
     for rows, cols in places(found.mask, size // 2 + 2):
-        # Colour has half the size; an even start keeps both planes on the same places.
-        rows, cols = slice(rows.start & ~1, rows.stop), slice(cols.start & ~1, cols.stop)
+        # Colour has half the size; an even start keeps both planes on the same places. Black bars have no part in it.
+        rows = slice(max(rows.start & ~1, (from_top + 1) & ~1), min(rows.stop, to_bottom + 1))
+        cols = slice(max(cols.start & ~1, (from_left + 1) & ~1), min(cols.stop, to_right + 1))
         where = rows, cols
         mask = found.mask[where] > 0
         if not mask.any():
@@ -152,9 +155,8 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
         if neighbours:
             y, x = np.mgrid[rows, cols].astype(np.float32)
             fills, usable = [], []
-            for frame, to in zip(neighbours, fields):
-                first, top, last, bottom = _inside_bars(frame.image.luma)
-                maps.append((np.clip(x + to[where][..., 0], first, last), np.clip(y + to[where][..., 1], top, bottom)))
+            for frame, to, (first, highest, last, lowest) in zip(neighbours, fields, bars):
+                maps.append((np.clip(x + to[where][..., 0], first, last), np.clip(y + to[where][..., 1], highest, lowest)))
                 hurt = _fetch(frame.found.halo, *maps[-1], cv2.INTER_LINEAR) > 0 if frame.found.halo is not None else np.zeros(mask.shape, bool)
                 seen.append((~mask & ~hurt).astype(np.float32))
                 fill, weight = _filling(picture.luma, frame.image.luma, where, *maps[-1], seen[-1], size)
