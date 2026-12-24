@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import artifact_ids as aid
-from common import ROOT, file_fingerprint, format_time, resolve_path, root_relative, safe_stem, resumable_output, signature_path, write_signature
+from common import ROOT, file_fingerprint, format_time, picture_frames, resolve_path, root_relative, safe_stem, resumable_output, signature_path, write_signature
 from reference_sets import additional_references
 
 DEFAULT_REFERENCE_ROOT = ROOT / 'intermediate' / 'outpainted_references'
@@ -70,6 +70,7 @@ def probe_video(path: Path) -> VideoInfo:
     cap.release()
     if frame_count <= 0 or width <= 0 or height <= 0:
         raise RuntimeError(f'Could not read video metadata: {path}')
+    frame_count = picture_frames(path, fps, frame_count)
     return VideoInfo(width, height, fps, frame_count, frame_count / fps)
 
 def frame_hist(gray):
@@ -517,7 +518,8 @@ def cuts_still_fit(manifest,source_path,info,args):
     source,_fields,rows=read_manifest(manifest)
     if not rows or not source or not same_film(resolve_path(source).resolve(),source_path.resolve()): return False
     spans=manifest_reference_rows(rows,info.fps)
-    if not spans or max(row.end_frame for row in spans)!=info.frame_count: return False
+    # Lists from before ARP left the sound out of the count may name up to two pictures that do not exist.
+    if not spans or not 0<=max(row.end_frame for row in spans)-info.frame_count<=2: return False
     try: stored=json.loads(signature_path(manifest).read_text(encoding='utf-8-sig'))
     except (OSError,ValueError): return True
     now=json.loads(json.dumps({k:getattr(args,k) for k in DETECTION_ARGS}))

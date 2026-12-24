@@ -1,8 +1,10 @@
 """Shot boundaries must sit exactly on hard cuts and still catch real dissolves."""
 from __future__ import annotations
 
+import csv
 import io
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import generate_references as shots  # noqa: E402
+from common import find_ffmpeg  # noqa: E402
 from reference_sets import additional_references, append_reference_item  # noqa: E402
 
 FPS = 24.0
@@ -167,6 +170,26 @@ class ShotListTests(unittest.TestCase):
         self.assertEqual(ours.read_bytes(), b"coloured by hand")
         ours.write_bytes(b"new")
         self.assertEqual(theirs.read_bytes(), b"coloured by hand")
+
+    def test_sound_that_goes_on_longer_adds_no_picture(self) -> None:
+        film = self.dir / "film.mkv"
+        subprocess.run([
+            find_ffmpeg(), "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=2", "-f", "lavfi", "-i", "sine=duration=2.08",
+            "-c:v", "ffv1", "-c:a", "flac", str(film),
+        ], check=True)
+        self.assertEqual(shots.probe_video(film).frame_count, 48)
+        self.detect(film)
+        manifest = self.dir / "film.csv"
+        written = manifest.read_text(encoding="utf-8")
+        self.assertEqual([row["end_frame"] for row in csv.DictReader(written.splitlines()[1:])], ["48"])
+        # Lists from before counted the sound as well. Their edits stay.
+        source, _fields, rows = shots.read_manifest(manifest)
+        rows[-1]["end_frame"] = "50"
+        args = SimpleNamespace(**{name: None for name in shots.DETECTION_ARGS})
+        with mock.patch.object(shots, "read_manifest", return_value=(source, [], rows)), mock.patch.object(shots, "signature_path", return_value=self.dir / "none"):
+            self.assertTrue(shots.cuts_still_fit(manifest, film, shots.probe_video(film), args))
+            rows[-1]["end_frame"] = "47"
+            self.assertFalse(shots.cuts_still_fit(manifest, film, shots.probe_video(film), args))
 
     def test_the_list_stays_when_single_scenes_of_the_film_are_exchanged(self) -> None:
         film = self.film("film.avi", 1, 2)
