@@ -173,6 +173,17 @@ class AdviceTests(SceneCase):
         self.apply()
         self.assertEqual(self.scenes().settings, {100: {"denoise": {"mode": "skip"}}})
 
+    def test_a_film_without_a_repair_step_waits_for_the_judgement(self) -> None:
+        self.assertEqual(scene_advice.waiting(self.settings), "search")
+        self.found({}, {})
+        self.assertEqual(scene_advice.waiting(self.settings), "")
+        self.found({"noise": 5.0}, {"noise": 5.0})
+        self.assertEqual(scene_advice.waiting(self.settings), "set_up")
+        self.settings["global"]["stabilize"] = "true"
+        self.assertEqual(scene_advice.waiting(self.settings), "")
+        self.settings["global"].update(stabilize="false", source="")
+        self.assertEqual(scene_advice.waiting(self.settings), "")
+
     def test_steps_that_were_switched_on_keep_their_settings(self) -> None:
         self.switch_on(denoise={"method": "nlmeans", "preset": "gentle"})
         self.found({}, {"noise": 5.0}, {})

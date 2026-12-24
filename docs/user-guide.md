@@ -195,11 +195,13 @@ The guard checks which model is selected, not the content of the file on disk, a
 
 ## Tabs
 
-The pages stand in five groups: **Film** (Overview), **Repair the film** (Single Scenes, the repair steps that are switched on, Outpainting), **Colours** (Shot Detection to Recomposition), **Finished film** (Output, the soundtrack, Upscaling) and **Settings** (Settings, Cached Files, System & info). The second row shows the pages of the chosen group, on a phone as a menu. A yellow dot marks what is still to be done.
+The pages stand in five groups: **Film** (Overview), **Repair the film** (Single Scenes, the repair steps that are switched on, Outpainting), **Colours** (Shot Detection to Recomposition), **Finished film** (Output, the soundtrack, Upscaling) and **Settings** (Settings, Cached Files, System & info). The second row shows the pages of the chosen group, on a phone as a menu; a group with one page has none. A yellow dot marks what is still to be done.
 
 ### Overview
 
-Choose the source, see its media info, mark the part you want and choose the stages.
+From top to bottom: the film, the stages it needs, the list of your films, and the project file. **Work on a part of the film only** opens the marks for a start and an end. The size, codec and sound of the file stand there with the advanced settings.
+
+While no repair stage is switched on and nothing has been made yet, the **Next** line offers **Let ARP judge the film…** first. **Go on without repairs** leaves that out.
 
 **Films and scenes.** ARP can hold several films, clips and scenes at once. **Add films or clips…** adds files, **Add another scene of this film** adds a second part of the open one. Click a name to open it; each keeps its own settings and shot list. Tick the ones you want, then use **Prepare selected**, decide on the colours of each film, and use **Finish selected**. A film that fails does not stop the others. **Remove** takes a film out of the list and deletes no file. Results are stored under the name of the film file, so two different films must not have the same file name.
 

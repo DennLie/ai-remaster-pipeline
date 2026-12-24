@@ -26,6 +26,10 @@ def parse_duration(value: str | None) -> float | None:
     except ValueError:
         return None
 
+class NoDialog(RuntimeError):
+    """This computer has no program that shows a window for choosing files."""
+
+
 def browse_path(kind: str, current: str = "") -> str:
     initial = browse_initial_path(kind, current)
     if os.name == "nt":
@@ -286,7 +290,7 @@ def browse_path_linux(kind: str, initial: Path) -> str:
         return browse_path_zenity(kind, initial)
     if shutil.which("kdialog"):
         return browse_path_kdialog(kind, initial)
-    raise RuntimeError("No native file picker found. Install zenity or kdialog, or paste the path into the field.")
+    raise NoDialog("No native file picker found. Install zenity or kdialog, or paste the path into the field.")
 
 
 def browse_source_paths_linux(initial: Path) -> list[str]:

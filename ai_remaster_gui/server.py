@@ -88,7 +88,7 @@ from . import stabilization as stabilization_stage
 from . import dust as dust_stage
 from . import stage_plan
 from . import film_output
-from . import scene_settings
+from . import scene_advice, scene_settings
 from . import scenes_api
 from .dust_mask_edits import (
     DUST_MASKS_REL_DIR,
@@ -2961,6 +2961,7 @@ class PipelineApp:
                 "blocked_choices": blocked_choices(settings_snapshot),
                 "blocked_stages": [stage.title for stage in self.active_stages() if stage_issue(settings_snapshot, stage.key)],
                 "color_bible_waiting": color_bible_waiting(settings_snapshot) if self.colorize_enabled() else {},
+                "film_advice": scene_advice.waiting(settings_snapshot),
                 "progress": progress_rows,
                 "phase_progress": self.phase_progress(progress_rows),
                 "expected_outputs": {stage.key: self.expected_outputs(stage.key) for stage in (*self.active_stages(), output_stage())},

@@ -66,6 +66,20 @@ test('a page gets no button that opens it',()=>{
   assert.equal(on('dust',{phase_progress:{stages:[stage('dust',0)]}}).skip,'');
 });
 
+test('a film without any repair is judged first, and that can be left out',()=>{
+  const fresh={phase_progress:{stages:[stage('shots',0),stage('colour',0)]}},on=(name,changes)=>context.nextStepOn(name,{...film,...fresh,...changes});
+  const judge=on('global',{film_advice:'search'});
+  assert.equal(judge.act,"selectTab('scenes')");assert.equal(judge.skip,'Go on without repairs');assert.equal(judge.skipAct,"runFilms('prepare',true)");
+  assert.deepEqual([...judge.then],['Shot Detection','colour']);
+  assert.equal(on('scenes',{film_advice:'search'}).act,'findScenes()');
+  assert.equal(on('scenes',{film_advice:'set_up'}).act,"changeScenes('suggest')");
+  // Without any step the way out is to choose steps, not to go on.
+  assert.equal(on('scenes',{film_advice:'search',phase_progress:{stages:[]}}).skipAct,"selectTab('global')");
+  // Work that has begun is not held up, and neither is a film whose advice was followed.
+  assert.match(on('global',{film_advice:'search',phase_progress:{stages:[stage('shots'),stage('colour',0)]}}).text,/^Carry the colours/);
+  assert.match(on('global',{film_advice:''}).text,/^Find the shots/);
+});
+
 function page(state,{answer='go',active='recomp'}={}) {
   const calls=[],asked=[];
   const here=vm.createContext({state,active,esc:String,stage:key=>state.stages.find(item=>item.key===key),alert:text=>calls.push(['alert',text]),

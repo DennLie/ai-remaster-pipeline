@@ -52,6 +52,13 @@ test('five groups stand above the pages of the chosen one',()=>{
  assert.deepEqual(navigation({keys:ALL,active:'cache'}).pages,['settings','cache','system']);
 });
 
+test('a group with one page does not name it a second time',()=>{
+ const one=navigation({keys:['dust','shots','references','colour','recomp'],active:'output'}).html;
+ assert.doesNotMatch(one,/tab-pages/);assert.match(one,/<label class="tab-menu" hidden>/);
+ assert.doesNotMatch(navigation({keys:ALL}).html,/tab-pages/);
+ assert.match(navigation({keys:ALL,active:'output'}).html,/<div class="tab-pages">/);
+});
+
 test('the pages of a group keep the order of the run, and every page belongs to a group',()=>{
  assert.deepEqual(navigation({keys:['dust','denoise','outpaint','shots'],active:'denoise'}).pages,['scenes','dust','denoise','outpaint']);
  const models=fs.readFileSync(path.join(__dirname,'../ai_remaster_gui/models.py'),'utf8');

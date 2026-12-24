@@ -15,7 +15,7 @@ from pathlib import Path
 from . import disk_space, repeated_pictures, source_frames, state
 from .cache import human_size
 from .config import ASPECT_PREVIEW_DIR, FILE_PREVIEW_DIR, IMAGE_EXTS, MEDIA_CLIP_DIR, PREVIEW_DIR, ROOT, SCRIPTS, SOURCE_PLAYBACK_DIR, VIDEO_EXTS
-from .file_dialogs import browse_path, parse_duration
+from .file_dialogs import NoDialog, browse_path, parse_duration
 from .paths import even_int, format_timecode, is_unfinished_media_artifact, parse_aspect, rel, resolve, resolve_video_source, safe_stem
 from .process_utils import format_duration
 from .project_io import source_analysis_key, source_signature
@@ -898,7 +898,10 @@ def export_media_file(path_text: str) -> dict[str, str]:
     if not source.exists() or not source.is_file():
         raise FileNotFoundError(source)
 
-    target_text = browse_path("save_image" if source.suffix.lower() in IMAGE_EXTS else "save", str(source))
+    try:
+        target_text = browse_path("save_image" if source.suffix.lower() in IMAGE_EXTS else "save", str(source))
+    except NoDialog:
+        raise NoDialog(f"This computer cannot open a window for saving. The file is here, copy it from there: {source.resolve()}") from None
     if not target_text:
         return {"saved": ""}
     target = resolve(target_text)

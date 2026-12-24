@@ -26,19 +26,10 @@ function drawGlobal() {
 
   document.getElementById('app').innerHTML = `
     <section class="card">
-        <div class="global-top project-workspace-header">
-          <div class="project-intro"><img class="project-mark" src="/media?path=assets/branding/arp-app-icon-192.png" alt=""><h1>Projects</h1><p>Everything is kept on its own. A project file is for moving a film to another computer, or for a backup.</p></div>
-          <div class="project-buttons" role="group" aria-label="Project actions">
-            <button type="button" onclick="saveProjectAs()">Create project…</button>
-            <button type="button" onclick="loadProject()">Open project…</button>
-            <button type="button" onclick="saveProject()">Save</button>
-            <button type="button" onclick="clearOverview()">Reset settings…</button>
-          </div>
-        </div>
-      <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
+      <h1>${source ? 'Your film' : 'Choose a film'}</h1>
       ${overviewSourcePicker(source, global)}
       ${sourceAnalysisHtml(analysis)}
-      ${overviewSectionPicker(global, source, state.source_playback || source)}
+      ${source ? overviewSectionPicker(global, source, state.source_playback || source) : ''}
       <div class="overview-workflow-layout workflow-tiles">
       <div class="workflow-paired-head">
         <div><h2>Processing stages</h2><p>Choose what this film needs. ARP works from top to bottom.</p>
@@ -62,6 +53,17 @@ function drawGlobal() {
       </div>
       ${noProcessing ? '<div class="inline-warning"><strong>No processing stages selected.</strong> Choose at least one workflow step, otherwise Run Whole Remaster has nothing to do.</div>' : ''}
       </div>
+      <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
+      <details class="project-files">
+        <summary>Project file</summary>
+        <p>Everything is kept on its own. A project file is for moving a film to another computer, or for a backup.</p>
+        <div class="actions" role="group" aria-label="Project actions">
+          <button type="button" onclick="saveProjectAs()">Create project…</button>
+          <button type="button" onclick="loadProject()">Open project…</button>
+          <button type="button" onclick="saveProject()">Save</button>
+          <button type="button" onclick="clearOverview()">Reset settings…</button>
+        </div>
+      </details>
     </section>
   `;
 
@@ -261,7 +263,7 @@ function overviewSourcePicker(source, global) {
     ? `<p class="source-sequence-summary"><strong>${sequence.count} images</strong> (${esc((sequence.formats || []).join(', '))}), naturally sorted from <span title="${esc(sequence.first || '')}">${esc(shortName(sequence.first))}</span> to <span title="${esc(sequence.last || '')}">${esc(shortName(sequence.last))}</span>.</p>`
     : '';
   return `
-    <label>Source material</label>
+    <label for="globalSource">File</label>
     <div class="field-row">
       <input id="globalSource" value="${esc(source)}">
       <button type="button" onclick="browseGlobalSource()">Browse…</button>
@@ -302,6 +304,13 @@ function overviewFilmstripInner() {
   return thumbs ? `<div class="source-samples"><h3>Source samples</h3><p>Stills from the source for a quick visual check. Not restored outputs.</p><div class="source-sample-images">${thumbs}</div></div>` : '';
 }
 
+// The size of the picture, the codec and the like are of no use to most people. That a film has pictures stored in halves is.
+function overviewSourceInfoHtml() {
+  return `${sourceFramesHtml()}<div class="expert-only">${sourceInfoHtml(state.source_info || {})}</div>`;
+}
+
+let sectionShown = false;   // opened by hand; a chosen part is always shown
+
 function overviewSectionPicker(global, source, playbackSource) {
   const start = Number(global.section_start || 0);
   const duration = parseDuration((state.source_info && state.source_info.duration) || '0');
@@ -315,8 +324,10 @@ function overviewSectionPicker(global, source, playbackSource) {
       <div class="overview-source-layout">
       ${source ? `<video id="sourceSectionVideo" class="section-video" src="${media(playbackSource)}" controls preload="metadata"></video>` : ''}
       <div id="overviewFilmstrip">${source ? overviewFilmstripInner() : ''}</div>
-      <div id="overviewSourceInfo">${source ? sourceInfoHtml(state.source_info || {}) + sourceFramesHtml() : ''}</div>
+      <div id="overviewSourceInfo">${source ? overviewSourceInfoHtml() : ''}</div>
       </div>
+      <details class="section-part" ontoggle="sectionShown=this.open" ${sectionShown || start > 0 || Number(global.section_end) > 0 ? 'open' : ''}>
+      <summary>Work on a part of the film only</summary>
       <div class="editor-controls">
         <div>
           <label>Start: <span id="sectionStartLabel">${formatSeconds(start)}</span></label>
@@ -341,6 +352,7 @@ function overviewSectionPicker(global, source, playbackSource) {
         <button type="button" onclick="useWholeFilm()">Use the whole film</button>
         <span id="sectionUse">${esc(sectionUseText(start, end, duration))}</span>
       </div>
+      </details>
     </div>
   `;
 }

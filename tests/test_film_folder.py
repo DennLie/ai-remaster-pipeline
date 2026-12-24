@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from ai_remaster_gui import file_dialogs, http_handler
+from ai_remaster_gui import file_dialogs, http_handler, media
 
 
 class FilmFolderTests(unittest.TestCase):
@@ -60,6 +60,14 @@ class FilmFolderTests(unittest.TestCase):
     def test_a_file_manager_that_stays_open_is_no_problem(self) -> None:
         self.opener.wait.side_effect = subprocess.TimeoutExpired("xdg-open", 5)
         self.open_on("posix", "linux")
+
+    def test_a_computer_without_a_save_window_says_where_the_file_is(self) -> None:
+        with patch.object(file_dialogs.os, "name", "posix"), patch.object(file_dialogs.sys, "platform", "linux"), \
+                patch.object(file_dialogs.shutil, "which", return_value=None), patch.object(file_dialogs, "last_browse_dir", return_value=None), \
+                self.assertRaises(file_dialogs.NoDialog) as refused:
+            media.export_media_file(str(self.film))
+        self.assertIn(str(self.film), str(refused.exception))
+        self.assertNotIn("into the field", str(refused.exception))
 
     def test_the_page_cannot_name_a_folder(self) -> None:
         handler = http_handler.Handler.__new__(http_handler.Handler)

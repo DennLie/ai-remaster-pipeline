@@ -31,6 +31,16 @@ function nextStep(now) {
       button: 'Use permitted methods', act: 'usePermittedMethods()', warning: true,
     };
   }
+  if (now.film_advice && !stages.some(item => item.percent > 0)) {
+    // Nothing has been done yet and no repair is switched on. What the film needs is found out first, and can be left out.
+    const found = now.film_advice === 'set_up', plain = nextStep({ ...now, film_advice: '' });
+    return {
+      text: found ? 'Switch on the repairs that the film needs' : 'Find out which repairs the film needs', then: stages.map(item => item.stage),
+      button: found ? 'Show what ARP found' : 'Let ARP judge the film…', act: "selectTab('scenes')",
+      there: found ? { button: 'Set it up like this', act: "changeScenes('suggest')" } : { button: 'Find scenes', act: 'findScenes()' },
+      skip: stages.length ? 'Go on without repairs' : plain.button, skipAct: plain.act,
+    };
+  }
   const [next, ...later] = stages.filter(item => item.percent < 100);
   if (!next) {
     return stages.length

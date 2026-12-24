@@ -114,6 +114,17 @@ def state(settings: scene_settings.Settings, scenes: scene_settings.SceneList, t
     }
 
 
+def waiting(settings: scene_settings.Settings) -> str:
+    """What a film without any repair step waits for: "search" to be judged, "set_up" to have the advice followed, or "" for nothing."""
+    if not settings.get("global", {}).get("source") or any(stage_plan.flag(settings, step) for step in stage_plan.VIDEO_STAGES):
+        return ""
+    scenes = scene_settings.load(settings)
+    if scenes is None or not levels(scenes):
+        return "search"
+    changes = open_changes(settings, scenes)
+    return "set_up" if changes["film"] or changes["scenes"] else ""
+
+
 def apply(app: Any) -> None:
     """Set the film and its scenes up as suggested."""
     scenes = scene_settings.load(app.settings)
