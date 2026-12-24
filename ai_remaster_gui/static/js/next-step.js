@@ -135,6 +135,37 @@ async function sayRefusal(key, result) {
   return page ? selectTab(step.key) : runStage(step.key);
 }
 
+/* What is missing for a run is said before it begins, in one list. True if it may begin. */
+async function readyToStart(run) {
+  const { missing = [], begins = true } = await postJson('/api/start-check', run);
+  if (!missing.length) return true;
+  const stops = missing.some(item => item.stops);
+  const start = !stops ? 'Go on' : run.stage || !begins ? '' : 'Start all the same';
+  const answer = await choiceDialog({
+    title: stops ? 'Something is still missing' : 'Before it starts',
+    message: start && stops ? 'ARP can begin, but it stops at the step for which something is missing.' : '',
+    html: missingHtml(missing),
+    choices: [
+      ...(start ? [{ label: start, value: '', className: stops ? '' : 'primary', default: !stops }] : []),
+      { label: start ? 'Cancel' : 'Close', value: null, default: stops },
+    ],
+  });
+  if (answer) selectTab(answer);
+  return answer === '';
+}
+
+function missingHtml(missing) {
+  const pages = { settings: 'Settings', cache: 'Cached Files', output: 'Output' };
+  return `<ul class="missing-list">${missing.map(item => `
+    <li class="${item.stops ? 'stops' : ''}">
+      <strong>${esc(item.what)}</strong>
+      <ul>${item.steps.map(({ step, size }) => `<li><span>${esc(step)}</span>${size ? ` <small>${esc(`about ${size} GB`)}</small>` : ''}</li>`).join('')}</ul>
+      <p>${esc(item.do)}</p>
+      ${item.names ? `<p class="expert-only field-help" translate="no">${esc(item.names)}</p>` : ''}
+      ${item.page && item.page !== active ? `<button type="button" data-choice="${esc(item.page)}">${esc(`Go to ${pages[item.page] || stage(item.page)?.title || item.page}`)}</button>` : ''}
+    </li>`).join('')}</ul>`;
+}
+
 async function usePermittedMethods() {
   const result = await postJson('/api/use-permitted-methods', {});
   if (!result.ok) return alert(result.error);

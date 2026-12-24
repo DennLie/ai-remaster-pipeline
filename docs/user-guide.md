@@ -161,6 +161,8 @@ A source is one video, or a numbered image sequence (PNG, BMP, JPG/JPEG, DPX, TI
 
 Working files go to `intermediate/`, shot lists to `manifests/` and finished films to `output/reassembled/`, or to `output/finished/` for a film that was only restored.
 
+**Before a run begins,** ARP looks at the steps that are switched on and not finished, and says in one list what is missing for them: ComfyUI that is not installed or busy, AI models that have to be downloaded (with their size, if it is known), too little room on the disk, a key or a licence, or no NVIDIA graphics card. Each point says what helps. If a run can begin and only a later step lacks something, **Start all the same** does what is possible. ARP looks only at this computer for that, not at the internet. If several films are chosen, the list is about the film on screen; what stops another one is written beside it.
+
 **Stopping and continuing.** You can stop at any time and start again later. Every stage remembers the settings and inputs it was made with, keeps what still fits and makes the rest again. **Force** on a stage makes everything of it again.
 
 **Disk space.** ARP does not start a stage with less than 5 GB free, and stops a running one below 1 GB, before files are damaged. What was finished stays.

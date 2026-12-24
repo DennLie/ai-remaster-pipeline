@@ -12,7 +12,8 @@ async function saveOrSay(path, payload) {
   return Boolean(result?.ok);
 }
 
-function choiceDialog({ title, message, choices }) {
+/* html stands between the message and the buttons. A button in it with data-choice answers as well. */
+function choiceDialog({ title, message, choices, html = '' }) {
   return new Promise(resolve => {
     const existing = document.getElementById('choiceDialogModal');
     if (existing) existing.remove();
@@ -27,6 +28,7 @@ function choiceDialog({ title, message, choices }) {
           <strong id="choiceDialogTitle"></strong>
         </div>
         <p id="choiceDialogMessage" class="choice-dialog-message"></p>
+        ${html}
         <div id="choiceDialogButtons" class="choice-dialog-buttons"></div>
       </div>
     `;
@@ -53,6 +55,7 @@ function choiceDialog({ title, message, choices }) {
       buttons.appendChild(button);
     });
 
+    modal.querySelectorAll('[data-choice]').forEach(button => { button.onclick = () => finish(button.dataset.choice); });
     modal.querySelector('.image-modal-backdrop').onclick = () => finish(null);
     document.addEventListener('keydown', onKeyDown);
     document.body.appendChild(modal);
@@ -2104,6 +2107,7 @@ async function runStage(key) {
   }
   if (!(await confirmOverwrite(key))) return;
 
+  if (!await readyToStart({ stage: key })) return;
   const result = await postJson('/api/run', { stage: key });
   if (!result.ok) await sayRefusal(key, result);
   setTimeout(() => refresh(true), 500);
@@ -2147,6 +2151,7 @@ function releaseFinalOutputVideos() {
 async function runAll() {
   // An existing shot list may still fit after an outpaint tweak; let the user keep it, and
   // with it the reference images, so Colorization reuses both on the new outpainted clip.
+  if (!await readyToStart({ goal: 'finish' })) return;
   let keepShots = false;
   if (state.stages.some(st => st.key === 'shots')) {
     const existing = await api('/api/existing-shot-list');

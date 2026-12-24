@@ -71,8 +71,10 @@ async function changeFilms(action, data = {}) {
   lastRenderSignature = renderSignature();
 }
 
-function runFilms(goal, onlyThis = false) {
+async function runFilms(goal, onlyThis = false) {
   const { rows = [] } = state.films || {};
   const ids = rows.filter(film => (onlyThis ? film.current : !filmsOff.has(film.id) && !film.missing)).map(film => film.id);
+  // The others are looked at when their turn comes; what stops one is written beside it.
+  if (rows.some(film => film.current && ids.includes(film.id)) && !await readyToStart({ goal })) return;
   return changeFilms('run', { goal, ids });
 }

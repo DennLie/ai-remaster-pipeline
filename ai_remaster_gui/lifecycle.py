@@ -140,6 +140,26 @@ def ensure_comfy_available_for_stage(stage_title: str) -> tuple[bool, str]:
     startup_log(message)
     return False, message
 
+def comfy_missing() -> tuple[str, str] | tuple[()]:
+    """Why ComfyUI cannot be used and ARP cannot start it either, and what helps. Empty if it can. Starts nothing."""
+    config = current_config()
+    url = config.get("comfy_url", "http://127.0.0.1:8188")
+    instances = discover_comfy_instances(url)
+    if len(instances) > 1:
+        return "ComfyUI is running more than once", "Close all of its windows but one."
+    if instances:
+        busy = comfy_busy_message(url, comfy_queue(url))
+        return ("ComfyUI is busy with something else", "Wait until it has finished, or close it. ARP starts it again when it is needed.") if busy else ()
+    if STARTED_COMFY_PROCESS and STARTED_COMFY_PROCESS.poll() is None:
+        return ()
+    if urlparse(url).hostname not in {"127.0.0.1", "localhost", "::1", None}:
+        return "ComfyUI does not answer", f"It runs on another computer ({url}). Start it there."
+    if not (Path(config.get("comfy_dir", str(ROOT / "tools" / "comfyui"))) / "main.py").is_file():
+        return "ComfyUI is not installed", "This program does the work of the large AI models. Run the installation of ARP again and choose ComfyUI there, or switch these steps off."
+    if os.environ.get("AI_REMASTER_NO_COMFY_AUTOSTART") == "1":
+        return "ComfyUI is not running", "Start it, then try again."
+    return ()
+
 def startup_log(message: str) -> None:
     app = globals().get("APP")
     if app is not None:

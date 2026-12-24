@@ -1723,3 +1723,13 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .scene-check { display:flex; align-items:center; gap:8px; margin:0; }
 .scene-check input { width:auto; margin:0; }
 @media (max-width:1000px) { .scene-columns { grid-template-columns:minmax(0,1fr); } .scene-panel { position:static; max-height:none; } }
+
+/* What is missing for a run, in the question before it begins. */
+.choice-dialog-panel { max-height: 92vh; overflow: auto; }
+.missing-list { display: grid; gap: 10px; margin: 0 0 16px; padding: 0; list-style: none; }
+.missing-list > li { padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid #44a995; border-radius: 6px; background: #11181d; }
+.missing-list > li.stops { border-left-color: #e0a63a; }
+.missing-list ul { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+.missing-list small { color: var(--text); }
+.missing-list p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.missing-list button { margin-top: 8px; }

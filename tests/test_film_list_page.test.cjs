@@ -20,9 +20,12 @@ test('two lines for the same part are pointed out',()=>{
 });
 test('only the chosen films run, and nothing can change meanwhile',async()=>{
   const context=setup({rows:[film('a',{current:true}),film('b'),film('c')],run:{}});
-  const sent=[];Object.assign(context,{document:{getElementById:()=>null},postJson:async(url,data)=>{sent.push([url,data]);return {ok:false,error:''};},alert(){}});
+  const sent=[],checked=[];let ready=true;
+  Object.assign(context,{document:{getElementById:()=>null},postJson:async(url,data)=>{sent.push([url,data]);return {ok:false,error:''};},alert(){},readyToStart:async run=>{checked.push(run.goal);return ready;}});
   context.includeFilm('b',false);await context.runFilms('finish');await context.runFilms('prepare',true);
   assert.deepEqual(JSON.parse(JSON.stringify(sent)),[['/api/films/run',{goal:'finish',ids:['a','c']}],['/api/films/run',{goal:'prepare',ids:['a']}]]);
+  // Something is missing for the film on screen, and the person does not want to begin.
+  assert.deepEqual(checked,['finish','prepare']);ready=false;await context.runFilms('finish',true);assert.equal(sent.length,2);
   context.state.queue_running=true;
   assert.equal((context.filmListHtml().match(/<button/g)||[]).length,(context.filmListHtml().match(/<button[^>]*disabled/g)||[]).length);
 });

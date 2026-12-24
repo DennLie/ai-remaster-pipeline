@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from pathlib import Path
 
 from .paths import ROOT
 
@@ -10,13 +11,19 @@ TO_START = 5.0  # gigabytes that must be free before a step begins
 TO_CONTINUE = 1.0
 
 
+def free(path: Path) -> float | None:
+    """Gigabytes that are free where this file or folder is, or would be made."""
+    place = next((folder for folder in (path, *path.parents) if folder.exists()), ROOT)
+    try:
+        return shutil.disk_usage(place).free / 1e9
+    except OSError:
+        return None
+
+
 def shortage(needed: float) -> str:
     """Empty, or why there is not enough room on the drive that holds the working files."""
     folder = ROOT / "intermediate"
-    try:
-        free = shutil.disk_usage(folder if folder.exists() else ROOT).free / 1e9
-    except OSError:
+    left = free(folder)
+    if left is None or left >= needed:
         return ""
-    if free >= needed:
-        return ""
-    return f"The disk is almost full: {free:.1f} GB are left where ARP keeps its working files ({folder}). Make room, for example on Cached Files."
+    return f"The disk is almost full: {left:.1f} GB are left where ARP keeps its working files ({folder}). Make room, for example on Cached Files."

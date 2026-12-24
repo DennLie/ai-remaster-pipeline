@@ -90,6 +90,7 @@ from . import stage_plan
 from . import film_output
 from . import scene_advice, scene_settings
 from . import scenes_api
+from . import start_check
 from .dust_mask_edits import (
     DUST_MASKS_REL_DIR,
     EDIT_SCHEMA_VERSION,
@@ -4677,6 +4678,19 @@ class PipelineApp:
         by_hand = row["key"] == "dust" and bool(self.dust_by_hand())
         return MissingStep(reason if by_hand and reason else f"Run {row['stage']} first.", row["key"], by_hand)
 
+    def missing_for(self, run: Mapping[str, Any]) -> dict[str, Any]:
+        return start_check.missing(self, run)
+
+    def waits_for_consent(self, stage_key: str) -> bool:
+        """Whether run_stage would first open the page on which the licence of a model is accepted."""
+        values = self.settings.get(stage_key, {})
+        if stage_key == "outpaint" and values.get("outpaint_model") not in {"oumoumad", "wanvace", "h3"}:
+            return not resolve_comfy_model_path(Path(comfy_dir_for(current_config())), OUTPAINT_LORA_DESTINATION).exists() and not outpaint_handoff_marker_path().exists()
+        if stage_key == "audio" and is_true(values, "create_music", "true"):
+            checkpoint = values.get("music_checkpoint", STABLE_AUDIO_DEFAULT_CHECKPOINT)
+            return not stable_audio_checkpoint_path(checkpoint).exists() and not stable_audio_handoff_marker_path(checkpoint).exists()
+        return False
+
     def run_stage(self, stage_key: str) -> tuple[bool, str]:
         if self.quitting:
             return False, "ARP is shutting down."
@@ -4844,17 +4858,7 @@ class PipelineApp:
             except (ValueError, OSError, TypeError) as exc:
                 return False, str(exc)
         uses_runpod = stage_uses_runpod(stage_key, values)
-        needs_comfy = not uses_runpod and (
-            stage_key in {"outpaint", "audio"}
-            or (stage_key == "colour" and values.get("method", "osi_masked_lab") not in {"openai", "cmnet2", "osi_masked_lab"})
-            or (stage_key == "cleanup" and is_true(values, "dearchive", "true"))
-            or (
-                stage_key == "references"
-                and values.get("method", "qwen") not in {"openai", "ddcolor"}
-                and values.get("reference_runner", "guided_only") != "ddcolor_only"
-            )
-            or stage_key == "upscale"
-        )
+        needs_comfy = start_check.needs_comfy(stage_key, values)
         if uses_runpod and not self.settings.get("cloud", {}).get("runpod_api_key", "").strip():
             return False, "Add your RunPod API key in Settings before selecting RunPod compute."
         if needs_comfy:
