@@ -63,6 +63,30 @@ test('source samples live beside the video before the unchanged section controls
  assert.match(html,/value="1"/);assert.match(html,/value="7"/);
  assert.doesNotMatch(context.overviewSectionPicker({},'',''),/<video|class="source-samples"/);
 });
+test('the film comes first, then the steps, the list of films and the project file',()=>{
+ const context=setup(),app={},parts={app};
+ context.document={getElementById:id=>parts[id] ||= {addEventListener(){},closest:()=>null},querySelector:()=>null,addEventListener(){}};
+ Object.assign(context,{media:String,parseDuration:()=>12,formatSeconds:String,advancedShown:()=>false,filmListHtml:()=>'[films]',saveGlobal(){},saveGlobalPipelineOptions(){},saveGlobalSection(){}});
+ context.state.settings.global.source='input/film.mkv';
+ context.state.source_info={resolution:'640x480',audio:'aac'};
+ context.state.source_frames={texts:['Half pictures.'],on:true};
+ context.drawGlobal();
+ const at=[/<h1>Your film/,/id="globalSource"/,/id="sourceSectionVideo"/,/<summary>Work on a part of the film only/,/id="sectionStart"/,/<h2>Processing stages/,/\[films\]/,/<summary>Project file/,/saveProjectAs/].map(part=>app.innerHTML.search(part));
+ assert.ok(at.every(place=>place>0));assert.deepEqual(at,[...at].sort((a,b)=>a-b));
+ assert.equal(app.innerHTML.split('<h1').length,2);
+ // The numbers of the file are for experts. That half pictures are put together concerns everyone.
+ assert.match(app.innerHTML,/<div class="expert-only"><details class="source-metadata">/);
+ assert.ok(app.innerHTML.search('Half pictures')<app.innerHTML.search('source-metadata'));
+ context.state.settings.global.source='';context.drawGlobal();
+ assert.match(app.innerHTML,/<h1>Choose a film/);assert.doesNotMatch(app.innerHTML,/sectionStart/);
+});
+test('the part of the film is folded away until one is chosen',()=>{
+ const context=setup();Object.assign(context,{media:String,parseDuration:()=>12,formatSeconds:String});
+ const fold=global=>context.overviewSectionPicker(global,'a.mp4','a.mp4').match(/<details class="section-part"[^>]*>/)[0];
+ assert.doesNotMatch(fold({}),/ open/);assert.doesNotMatch(fold({section_start:'0',section_end:''}),/ open/);
+ assert.match(fold({section_start:'2',section_end:'5'}),/ open/);
+ vm.runInContext('sectionShown=true',context);assert.match(fold({}),/ open/);
+});
 test('source metadata keeps every supported value and moves into the shared source layout',()=>{
  const context=setup();context.media=String;context.parseDuration=()=>12;context.formatSeconds=String;
  context.state.source_info={resolution:'960x720',aspect:'1.333:1',duration:'0:02',frame_rate:'30 fps',frames:'72',video_codec:'ffv1',pixel_format:'yuv420p',colour:'bt470bg / tv',audio:'none',container:'matroska',overall_bitrate:'47 Mbps',video_bitrate:'46 Mbps',size:'13 MB',codec_note:'<unsafe> "note"'};

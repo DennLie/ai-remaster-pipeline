@@ -9,6 +9,7 @@ from typing import Any
 
 from . import scene_advice, scene_settings
 from .config import ROOT
+from .manifests import read_manifest
 from .media import extract_video_frame_at_frame, pipeline_source_text
 from .models import STAGES
 from .paths import rel, resolve, resolve_video_source
@@ -17,6 +18,8 @@ PICTURES = ROOT / ".cache" / "scenes" / "pictures"
 MOST_PICTURES = 60  # in one answer
 
 TITLES = {**{stage.key: stage.title for stage in STAGES}, "detail": "Detail Enhancement (legacy)"}
+SHOT_SEARCH = {"sample_seconds": 0.0, "shot_threshold": 0.075, "min_shot_seconds": 1.0}  # as the search for scenes does it
+LONG_SCENE = 8.0        # seconds after which Shot Detection may divide a scene (--anchor-min-seconds)
 
 
 def _output(settings: scene_settings.Settings, step: str, source: str) -> str:
@@ -60,6 +63,39 @@ def state(app: Any) -> dict[str, Any]:
     }
 
 
+def cuts_for_shots(settings: scene_settings.Settings) -> str:
+    """The list of scenes that Shot Detection takes over, or "" if it searches for itself: without such a list, with search settings of its own, or to make everything again."""
+    values = settings.get("shots", {})
+    if scene_settings.load(settings) is None or "true" in (values.get("force"), values.get("dry_run")) or values.get("compute") == "runpod":
+        return ""
+    try:
+        if any(float(values.get(name) or usual) != usual for name, usual in SHOT_SEARCH.items()):
+            return ""
+    except ValueError:
+        return ""
+    return rel(scene_settings.file_for(settings))
+
+
+def shots_state(settings: scene_settings.Settings, shot_list: str) -> dict[str, Any]:
+    """How the shots of the film agree with its single scenes.
+
+    Shot Detection divides a long scene where its picture has changed. A cut that follows sooner is a difference."""
+    scenes = scene_settings.load(settings)
+    if scenes is None:
+        return {}
+    rows = read_manifest(resolve(shot_list)) if shot_list else []
+    try:
+        starts, end = sorted(int(row["start_frame"]) for row in rows), int(rows[-1]["end_frame"]) if rows else scenes.frames
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if abs(end - scenes.frames) > 1:
+        return {}
+    known = set(scenes.starts)
+    more = [start - before for before, start in zip(starts, starts[1:]) if start not in known]
+    different = len(known - set(starts)) + sum(length < LONG_SCENE * scenes.fps for length in more) if rows else 0
+    return {"scenes": len(known), "taken": bool(cuts_for_shots(settings)), "found": bool(rows), "different": different, "divided": bool(more)}
+
+
 def pictures(app: Any, starts: list[int]) -> dict[int, str]:
     """A still from the middle of each of these scenes."""
     scenes = scene_settings.load(app.settings)
@@ -95,6 +131,21 @@ def _find(app: Any, _data: dict[str, Any]) -> None:
     _start(app, "The search for scenes", "find")
 
 
+def _to_shots(app: Any, _data: dict[str, Any]) -> None:
+    """Divide the shot list like the scenes. Shots that begin and end as before keep their coloured stills."""
+    if getattr(app, "queue_running", False):
+        raise ValueError("ARP is working on the film. Try again when it has finished.")
+    if scene_settings.load(app.settings) is None:
+        raise ValueError("Find the scenes of the film first.")
+    film = app.settings.get("shots", {}).get("outpainted_video", "")
+    if not film or not resolve(film).is_file():
+        raise ValueError(app.missing_step("shots", "Run Shot Detection first."))
+    command = [*app.local_command_for("shots", run_flags=False), "--cuts-from", rel(scene_settings.file_for(app.settings)), "--take-cuts"]
+    ok, message = app.start_background_command("Shot Detection", command, stage_key="shots")
+    if not ok:
+        raise ValueError(message)
+
+
 def _try(app: Any, data: dict[str, Any]) -> None:
     changed = scene_settings.changed(app.settings)
     content = _trial(app, [start for start in _starts(data) if start in changed])
@@ -121,6 +172,7 @@ ACTIONS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "find": _find,
     "try": _try,
     "suggest": _suggest,
+    "to-shots": _to_shots,
     "choose": _changing(lambda settings, data: scene_settings.choose(
         settings, _starts(data), str(data.get("step", "")), str(data.get("mode", "")), data.get("values"))),
     "reset": _changing(lambda settings, data: scene_settings.reset(settings, _starts(data))),

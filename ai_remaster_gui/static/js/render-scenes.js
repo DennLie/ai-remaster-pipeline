@@ -7,7 +7,8 @@ let scenePage = 0, sceneFilter = '', scenesFilm = '';
 
 const SCENE_FINDINGS = { noise: 'Noise', flicker: 'Flicker', weave: 'Weave', dust: 'Dust', scratches: 'Scratches' };
 
-const sceneList = () => state.scenes || { starts: [], steps: [], settings: {}, changed: [], tried: {} };
+// Another page comes without them. Pictures that were asked for here can still arrive then.
+const sceneList = () => (state.scenes?.starts ? state.scenes : { starts: [], steps: [], settings: {}, changed: [], tried: {} });
 
 function sceneEnd(start) {
   const { starts, frames } = sceneList();

@@ -196,6 +196,7 @@ function renderSignature() {
     aspect_preview: state.aspect_preview,
     custom_outpaint_mask: state.custom_outpaint_mask,
     shot_views: state.shot_views,
+    shot_scenes: state.shot_scenes,
     outpaint_chunks: state.outpaint_chunks,
     audio_stems: state.audio_stems,
     cache: state.cache,
@@ -309,7 +310,7 @@ function updateOverviewDynamicStatus() {
   drawFilmList();
   if (infoEl) {
     const open = infoEl.querySelector('details')?.open;
-    infoEl.innerHTML = sourceInfoHtml(state.source_info || {}) + sourceFramesHtml();
+    infoEl.innerHTML = overviewSourceInfoHtml();
     if (open) infoEl.querySelector('details').open = true;
   }
   updateOverviewSectionControlsFromState();
@@ -546,7 +547,7 @@ function drawTabs() {
   const focused = place.contains?.(document.activeElement) ? document.activeElement.dataset.tab : '';
   place.innerHTML = `
     <div class="tab-groups">${PAGE_GROUPS.map(groupButton).join('')}</div>
-    <div class="tab-pages">${pages.map(pageButton).join('')}</div>
+    ${pages.length > 1 ? `<div class="tab-pages">${pages.map(pageButton).join('')}</div>` : ''}
     <label class="tab-menu" ${pages.length > 1 ? '' : 'hidden'}><span class="sr-only">Page</span><select data-tab="menu" onchange="selectTab(this.value)">
       ${pages.map(page => `<option value="${page}" ${page === active ? 'selected' : ''}>${name(page)}${open.has(page) ? ' · still to do' : ''}</option>`).join('')}
     </select></label>`;

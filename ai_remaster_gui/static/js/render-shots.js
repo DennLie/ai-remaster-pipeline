@@ -2,9 +2,31 @@ function drawShots() {
   drawShotStage({
     key: 'shots',
     heading: 'Shots',
-    runLabel: 'Run Shot Detection',
+    runLabel: state.shot_scenes?.taken && !state.shot_scenes.found ? 'Take over the scenes' : 'Run Shot Detection',
     outputLimit: null,
   });
+}
+
+/* The page "Single Scenes" has divided the film already, and a person may have corrected it there. */
+function shotScenesHtml() {
+  const { scenes, taken, found, different, divided } = state.shot_scenes || {};
+  if (!scenes) return '';
+  if (found && !different) return divided
+    ? '<p class="field-help">The film is divided here as on the page “Single Scenes”. Long scenes are divided further, so that every part gets a still that suits it.</p>'
+    : '<p class="field-help">The film is divided here as on the page “Single Scenes”.</p>';
+  if (!found) return `<p class="field-help">${taken ? `The page “Single Scenes” has found ${scenes} scenes in this film already. They are taken over, not searched for again.` : 'Shot Detection has settings of its own here, so it searches for the scenes again.'}</p>`;
+  return `
+    <div class="inline-note">
+      <p>${esc(`The film is divided differently here than on the page “Single Scenes”, at ${different} ${different === 1 ? 'place' : 'places'}.`)}</p>
+      <button type="button" onclick="takeScenesOver()" ${state.running || state.queue_running ? 'disabled' : ''}>Divide the film like there</button>
+      <p class="field-help">Scenes that begin and end as before keep their coloured still. What you divided or joined on this page is lost.</p>
+    </div>`;
+}
+
+async function takeScenesOver() {
+  const result = await postJson('/api/scenes/to-shots', {});
+  if (!result.ok) return alert(result.error);
+  await refresh(true);
 }
 
 function drawReferences() {
@@ -56,6 +78,7 @@ function drawShotStage({ key, heading, runLabel, outputLimit, afterRender }) {
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
         ${stageActionsHtml(key, runLabel)}
+        ${key === 'shots' ? shotScenesHtml() : ''}
         ${fields(true)}
         ${key === 'references' ? renderDdcolorEnvStatusHtml(s) : ''}
         ${key === 'references' ? referenceGenerationOptionsHtml(s) : ''}

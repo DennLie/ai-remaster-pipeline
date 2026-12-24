@@ -10,7 +10,7 @@ function filmPartText(film) {
 function filmStatusText(film, run, rows = []) {
   if (film.missing) return 'File not found';
   if (rows.some(other => other !== film && other.source === film.source && other.start === film.start && other.end === film.end)) {
-    return film.current ? 'Mark the start and end of this scene below' : 'Same part as another line';
+    return film.current ? 'Mark the start and end of this scene at the film above' : 'Same part as another line';
   }
   if (film.current && run.total) return 'Running';
   if (film.note) return film.note;
@@ -60,6 +60,7 @@ function includeFilm(id, on) {
 }
 
 async function changeFilms(action, data = {}) {
+  if (action === 'add-part') sectionShown = true;
   const result = await postJson(`/api/films/${action}`, data);
   if (!result.ok) return alert(result.error);
   selected = {};
@@ -70,8 +71,10 @@ async function changeFilms(action, data = {}) {
   lastRenderSignature = renderSignature();
 }
 
-function runFilms(goal, onlyThis = false) {
+async function runFilms(goal, onlyThis = false) {
   const { rows = [] } = state.films || {};
   const ids = rows.filter(film => (onlyThis ? film.current : !filmsOff.has(film.id) && !film.missing)).map(film => film.id);
+  // The others are looked at when their turn comes; what stops one is written beside it.
+  if (rows.some(film => film.current && ids.includes(film.id)) && !await readyToStart({ goal })) return;
   return changeFilms('run', { goal, ids });
 }

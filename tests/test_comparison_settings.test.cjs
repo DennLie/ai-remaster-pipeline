@@ -3,7 +3,7 @@ const read=name=>fs.readFileSync(path.join(__dirname,'../ai_remaster_gui/static/
 
 test('runStage never requests rendering after failed settings persistence',async()=>{
   const calls=[];
-  const context=vm.createContext({active:'deflicker',saveStage:async()=>false,postJson:async()=>{calls.push('run');return {ok:true}},confirmOverwrite:async()=>true,setTimeout(){}});
+  const context=vm.createContext({active:'deflicker',saveStage:async()=>false,postJson:async()=>{calls.push('run');return {ok:true}},readyToStart:async()=>true,confirmOverwrite:async()=>true,setTimeout(){}});
   vm.runInContext('async function runStage('+read('actions.js').split('async function runStage(')[1].split('\nasync function generateUpscalePreview')[0],context);
   await context.runStage('deflicker');assert.deepEqual(calls,[]);
   // The fields of the open page are not settings of another step, so nothing is saved for it.

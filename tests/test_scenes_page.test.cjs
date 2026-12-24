@@ -92,6 +92,10 @@ test('a tried scene stands beside the film, in the same pictures',()=>{
   assert.match(html,/path=done\.mkv&(amp;)?clip_start=1&(amp;)?clip_end=2/);assert.match(html,/path=piece\.mkv&(amp;)?clip_start=0&(amp;)?clip_end=1/);
   assert.match(html,/Like the film</);assert.match(html,/Play both together/);
 });
+test('pictures that arrive after another page was opened do no harm',()=>{
+  const {context}=setup();vm.runInContext('state.scenes={}',context);
+  assert.doesNotThrow(()=>context.sceneEnd(24));assert.doesNotThrow(()=>context.shownScenes());
+});
 test('a scene is split only inside itself',()=>{
   const {context,places,sent,said}=setup();places.sceneBefore={currentTime:0};
   context.splitScene(24);assert.equal(said.length,1);places.sceneBefore.currentTime=0.5;context.splitScene(24);

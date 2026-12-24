@@ -322,3 +322,12 @@ html:has(.comparison-workbench) { scroll-padding-bottom:calc(75px + env(safe-are
   font-variant-numeric: tabular-nums;
 }
 [data-stabilization-footprint] img:not([hidden]) { display: block; }
+
+/* On a phone the bar begins with the position, one picture back, play and one picture on. The rest follows when it is moved sideways. */
+@media(max-width:600px) {
+  .comparison-transport-strip { padding-inline:10px; }
+  .comparison-transport-strip .denoise-compare-transport { display:contents; }
+  .comparison-transport-strip .denoise-compare-transport button { flex:none; order:-2; }
+  .comparison-transport-strip .denoise-compare-transport button:is(:first-child,:last-child) { order:-1; }
+  .comparison-transport-strip .denoise-compare-position { order:-3; flex:1 0 170px; min-width:170px; flex-direction:column; gap:0; }
+}

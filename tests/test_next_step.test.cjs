@@ -66,6 +66,20 @@ test('a page gets no button that opens it',()=>{
   assert.equal(on('dust',{phase_progress:{stages:[stage('dust',0)]}}).skip,'');
 });
 
+test('a film without any repair is judged first, and that can be left out',()=>{
+  const fresh={phase_progress:{stages:[stage('shots',0),stage('colour',0)]}},on=(name,changes)=>context.nextStepOn(name,{...film,...fresh,...changes});
+  const judge=on('global',{film_advice:'search'});
+  assert.equal(judge.act,"selectTab('scenes')");assert.equal(judge.skip,'Go on without repairs');assert.equal(judge.skipAct,"runFilms('prepare',true)");
+  assert.deepEqual([...judge.then],['Shot Detection','colour']);
+  assert.equal(on('scenes',{film_advice:'search'}).act,'findScenes()');
+  assert.equal(on('scenes',{film_advice:'set_up'}).act,"changeScenes('suggest')");
+  // Without any step the way out is to choose steps, not to go on.
+  assert.equal(on('scenes',{film_advice:'search',phase_progress:{stages:[]}}).skipAct,"selectTab('global')");
+  // Work that has begun is not held up, and neither is a film whose advice was followed.
+  assert.match(on('global',{film_advice:'search',phase_progress:{stages:[stage('shots'),stage('colour',0)]}}).text,/^Carry the colours/);
+  assert.match(on('global',{film_advice:''}).text,/^Find the shots/);
+});
+
 function page(state,{answer='go',active='recomp'}={}) {
   const calls=[],asked=[];
   const here=vm.createContext({state,active,esc:String,stage:key=>state.stages.find(item=>item.key===key),alert:text=>calls.push(['alert',text]),
@@ -87,6 +101,24 @@ test('a refusal offers the step that has to come first',async()=>{
   assert.deepEqual((await refuse({needs:'dust',by_hand:true},{active:'dust'})).calls,[['alert','Run Dust & Scratches first.']]);
   assert.deepEqual((await refuse({needs:'',message:'The disk is full'})).calls,[['alert','The disk is full']]);
   assert.deepEqual((await refuse({needs:''},{},{blocked_stages:['Recomposition']})).calls,[['/api/use-permitted-methods']]);
+});
+test('what is missing is said in one list before a run begins',async()=>{
+  const item=(what,more)=>({what,do:'Do this.',page:'',stops:true,names:'',steps:[{step:'Upscaling',size:0}],...more});
+  const ask=async(run,reply,answer)=>{const it=page(waiting,{answer});it.here.postJson=async(url,data)=>{it.calls.push([url,data]);return reply;};it.ready=await it.here.readyToStart(run);return it;};
+  const labels=it=>[...it.asked[0].choices.map(choice=>choice.label)];
+  const all={goal:'finish'},download=item('Models',{stops:false,steps:[{step:'Outpainting',size:19},{step:'Upscaling',size:0}],names:'a.gguf'}),comfy=item('ComfyUI is <not> installed',{page:'settings'});
+  const fine=await ask(all,{ok:true,missing:[],begins:true});
+  assert.equal(fine.ready,true);assert.equal(fine.asked.length,0);assert.deepEqual(JSON.parse(JSON.stringify(fine.calls)),[['/api/start-check',all]]);
+  assert.equal((await ask(all,{ok:false,error:'x'})).ready,true);          // the run has checks of its own
+  const load=await ask(all,{missing:[download],begins:true},'');
+  assert.equal(load.ready,true);assert.deepEqual(labels(load),['Go on','Cancel']);assert.equal(load.asked[0].choices[0].default,true);
+  assert.match(load.asked[0].html,/Outpainting<\/span> <small>about 19 GB<[\s\S]*Upscaling<\/span><\/li>[\s\S]*expert-only[^>]*>a\.gguf/);
+  const later=await ask(all,{missing:[comfy,download],begins:true},null);
+  assert.equal(later.ready,false);assert.deepEqual(labels(later),['Start all the same','Cancel']);assert.match(later.asked[0].message,/^ARP can begin/);
+  assert.deepEqual(labels(await ask(all,{missing:[comfy],begins:false},null)),['Close']);
+  assert.deepEqual(labels(await ask({stage:'upscale'},{missing:[comfy],begins:true},null)),['Close']);
+  const go=await ask(all,{missing:[comfy],begins:true},'settings');
+  assert.equal(go.ready,false);assert.deepEqual(go.calls.at(-1),['open','settings']);assert.match(go.asked[0].html,/data-choice="settings">Go to Settings</);
 });
 test('a page that has to wait has the button for the first open step before it',()=>{
   assert.match(page(waiting).here.earlierStepHtml('recomp','other'),/Run Dust & Scratches first\.<[^]*onclick="runStage\('dust'\)" >Run Dust & Scratches</);

@@ -31,6 +31,16 @@ function nextStep(now) {
       button: 'Use permitted methods', act: 'usePermittedMethods()', warning: true,
     };
   }
+  if (now.film_advice && !stages.some(item => item.percent > 0)) {
+    // Nothing has been done yet and no repair is switched on. What the film needs is found out first, and can be left out.
+    const found = now.film_advice === 'set_up', plain = nextStep({ ...now, film_advice: '' });
+    return {
+      text: found ? 'Switch on the repairs that the film needs' : 'Find out which repairs the film needs', then: stages.map(item => item.stage),
+      button: found ? 'Show what ARP found' : 'Let ARP judge the film…', act: "selectTab('scenes')",
+      there: found ? { button: 'Set it up like this', act: "changeScenes('suggest')" } : { button: 'Find scenes', act: 'findScenes()' },
+      skip: stages.length ? 'Go on without repairs' : plain.button, skipAct: plain.act,
+    };
+  }
   const [next, ...later] = stages.filter(item => item.percent < 100);
   if (!next) {
     return stages.length
@@ -123,6 +133,37 @@ async function sayRefusal(key, result) {
   if (!go) return;
   if (!step) return usePermittedMethods();
   return page ? selectTab(step.key) : runStage(step.key);
+}
+
+/* What is missing for a run is said before it begins, in one list. True if it may begin. */
+async function readyToStart(run) {
+  const { missing = [], begins = true } = await postJson('/api/start-check', run);
+  if (!missing.length) return true;
+  const stops = missing.some(item => item.stops);
+  const start = !stops ? 'Go on' : run.stage || !begins ? '' : 'Start all the same';
+  const answer = await choiceDialog({
+    title: stops ? 'Something is still missing' : 'Before it starts',
+    message: start && stops ? 'ARP can begin, but it stops at the step for which something is missing.' : '',
+    html: missingHtml(missing),
+    choices: [
+      ...(start ? [{ label: start, value: '', className: stops ? '' : 'primary', default: !stops }] : []),
+      { label: start ? 'Cancel' : 'Close', value: null, default: stops },
+    ],
+  });
+  if (answer) selectTab(answer);
+  return answer === '';
+}
+
+function missingHtml(missing) {
+  const pages = { settings: 'Settings', cache: 'Cached Files', output: 'Output' };
+  return `<ul class="missing-list">${missing.map(item => `
+    <li class="${item.stops ? 'stops' : ''}">
+      <strong>${esc(item.what)}</strong>
+      <ul>${item.steps.map(({ step, size }) => `<li><span>${esc(step)}</span>${size ? ` <small>${esc(`about ${size} GB`)}</small>` : ''}</li>`).join('')}</ul>
+      <p>${esc(item.do)}</p>
+      ${item.names ? `<p class="expert-only field-help" translate="no">${esc(item.names)}</p>` : ''}
+      ${item.page && item.page !== active ? `<button type="button" data-choice="${esc(item.page)}">${esc(`Go to ${pages[item.page] || stage(item.page)?.title || item.page}`)}</button>` : ''}
+    </li>`).join('')}</ul>`;
 }
 
 async function usePermittedMethods() {
