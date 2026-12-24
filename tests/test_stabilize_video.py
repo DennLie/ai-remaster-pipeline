@@ -21,7 +21,7 @@ from common import find_ffmpeg  # noqa: E402
 
 class StabilizeVideoTests(unittest.TestCase):
     def test_encoder_follows_global_intermediate_profile(self) -> None:
-        self.assertIn("libvpx-vp9", stabilize_video.encoder_args("high", "yuv420p"))
+        self.assertIn("yuv420p10le", stabilize_video.encoder_args("high", "yuv420p"))
         self.assertIn("ffv1", stabilize_video.encoder_args("lossless", "yuv422p10le"))
 
     def test_scene_ranges_are_preserved_in_signature(self) -> None:

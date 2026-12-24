@@ -50,7 +50,7 @@ DEFAULT_LTX25_NEGATIVE_PROMPT = (
 import film_format
 import film_subtitles
 from stream_copy import copy_head, copy_join, count_video_packets, in_working_colours, missing_frames, picture_seconds, require_frames
-from intermediate_video import codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, migrate_profile_name
+from intermediate_video import MODELS_READ, codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, migrate_profile_name
 
 UPSCALE_METHODS = {"flashvsr", "seedvr2", "ltx25", "ltx25cq"}
 # The CQ Enhancer restores at its working size; one of these then takes it to delivery size,
@@ -65,6 +65,11 @@ CURRENT_INTERMEDIATE_PROFILE = "high"
 
 def working_codec_args() -> list[str]:
     return intermediate_codec_args(CURRENT_INTERMEDIATE_PROFILE)
+
+
+def model_codec_args() -> list[str]:
+    """For the pieces that a model in ComfyUI is given."""
+    return intermediate_codec_args(CURRENT_INTERMEDIATE_PROFILE, MODELS_READ)
 
 
 def working_container_args(path: Path) -> list[str]:
@@ -1274,7 +1279,7 @@ def prepare_cq_working_frames(
     subprocess.run(
         [
             ffmpeg, "-y", "-i", str(video), "-vf", vf, "-an", "-r", f"{CQ_FPS:g}", "-fps_mode", "cfr",
-            "-frames:v", str(frames), *working_codec_args(), *working_container_args(partial), str(partial),
+            "-frames:v", str(frames), *model_codec_args(), *working_container_args(partial), str(partial),
         ],
         check=True,
     )
@@ -1295,7 +1300,7 @@ def concat_cq_working(ffmpeg: str, parts: list[Path], target: Path, frames: int)
         [
             ffmpeg, "-y", *inputs, "-filter_complex", f"{joined}concat=n={len(parts)}:v=1:a=0,setpts=N/({CQ_FPS:g}*TB),{store_colours(WORKING_COLOURS)}",
             "-an", "-r", f"{CQ_FPS:g}", "-fps_mode", "cfr", "-frames:v", str(frames),
-            *working_codec_args(), *working_container_args(partial), str(partial),
+            *model_codec_args(), *working_container_args(partial), str(partial),
         ],
         check=True,
     )
@@ -1487,7 +1492,7 @@ def prepare_cq_chunk(
             ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{CQ_FPS:g}", "-fps_mode", "cfr",
             # A retimed last frame keeps its source duration; cfr would pad it with a duplicate.
             "-frames:v", str(model_frames),
-            *working_codec_args(), *working_container_args(partial), str(partial),
+            *model_codec_args(), *working_container_args(partial), str(partial),
         ],
         check=True,
     )
@@ -2034,7 +2039,7 @@ def split_video_chunk(ffmpeg: str, source: Path, target: Path, start_frame: int,
         f"{fps:.8f}",
         "-fps_mode",
         "cfr",
-        *working_codec_args(),
+        *model_codec_args(),
         *working_container_args(partial),
         str(partial),
     ]
@@ -2069,7 +2074,7 @@ def prepare_ltx25_chunk(
     subprocess.run(
         [
             ffmpeg, "-y", "-i", str(source), "-vf", vf, "-an", "-r", f"{fps:.8f}",
-            "-fps_mode", "cfr", *working_codec_args(), *working_container_args(partial), str(partial),
+            "-fps_mode", "cfr", *model_codec_args(), *working_container_args(partial), str(partial),
         ],
         check=True,
     )
