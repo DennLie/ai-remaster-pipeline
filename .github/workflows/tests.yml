@@ -45,19 +45,6 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --disable-pip-version-check --quiet numpy opencv-contrib-python-headless pillow pyyaml scikit-image imageio-ffmpeg einops tqdm websockets httpx matplotlib huggingface_hub safetensors pytest pytest-timeout
-      - name: Probe AV1 (temporary)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          ffmpeg -hide_banner -encoders | grep -iE "av1|vp9" || true
-          for enc in "libsvtav1 -preset 8 -crf 14" "libaom-av1 -cpu-used 8 -row-mt 1 -tiles 2x2 -crf 14 -b:v 0 -usage realtime" "libvpx-vp9 -crf 18 -b:v 0 -deadline good -cpu-used 4 -row-mt 1 -tile-columns 2"; do
-            rm -f p.mkv; s=$(date +%s%N)
-            ffmpeg -y -v error -f lavfi -i "testsrc2=s=1920x1080:r=24:d=5,noise=alls=6:allf=t,format=yuv420p10le" -c:v $enc -g 48 p.mkv 2>/dev/null || { echo "no: $enc"; continue; }
-            echo "$enc: $(( ($(date +%s%N) - s) / 1000000 )) ms, $(stat -c %s p.mkv) bytes"
-            python -c "import cv2,time; t=time.time(); c=cv2.VideoCapture('p.mkv'); n=0; ok,f=c.read(); first=f.mean() if ok else None
-          while ok: n+=1; ok,f=c.read()
-          print(cv2.__version__, 'read', n, 'of 120 in', round(time.time()-t,1), 's, mean', first, c.getBackendName())" || true
-          done
       - name: Compile Python modules
         run: python -m compileall -q ai_remaster_gui scripts wrappers tests
       - name: Run Python tests
