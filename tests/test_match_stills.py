@@ -115,6 +115,16 @@ class MatchTests(unittest.TestCase):
             self.assertColour(path, slice(20, border - 20), GREEN)
             self.assertColour(path, slice(border + 20, 540), BROWN, within=8)
 
+    def test_the_still_that_the_others_confirm_leads_not_the_first_one(self) -> None:
+        # The model got the first still of the place wrong and the three later ones right.
+        paths = [still(self.folder / "a.png", ORANGE, ORANGE)]
+        paths += [still(self.folder / f"{name}.png", GREEN, BROWN, x=x) for name, x in (("b", 60), ("c", 120), ("d", 180))]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(match_new_stills(self.manifest(*paths), paths), 3)
+        for path, x in zip(paths, (0, 60, 120, 180)):
+            self.assertColour(path, slice(20, 480 - x), GREEN)
+            self.assertColour(path, slice(520 - x, 556), BROWN, within=8)
+
     def test_a_person_is_followed_through_the_film(self) -> None:
         # A small figure crosses a plain wall: the pictures alone share too little to find it again.
         figure = scenery(3)[60:180, 100:160]
@@ -138,6 +148,13 @@ class MatchTests(unittest.TestCase):
             match(new, [old], lambda first, second: greys[::-1])
         inside = np.median(new.lab[80:160, 266:306, 1:], axis=(0, 1))
         self.assertLess(float(np.hypot(*(inside - BLUE))), 8)
+
+    def test_a_person_is_followed_only_to_the_next_still_on_either_side(self) -> None:
+        stills = [Still(still(self.folder / f"{frame}.png", GREEN, BROWN), frame=frame) for frame in (10, 30, 40, 50, 70)]
+        new = stills.pop(2)
+        asked = []
+        match(new, stills, lambda _new, old: asked.append(old.frame) or [])
+        self.assertEqual(sorted(asked), [30, 50])
 
     def test_a_corrected_still_leads_the_others_and_each_of_them_can_be_reverted(self) -> None:
         paths = [still(self.folder / "a.png", ORANGE, BROWN), still(self.folder / "b.png", GREEN, BROWN, x=150), still(self.folder / "c.png", BLUE, BLUE, seed=8)]

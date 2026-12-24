@@ -380,7 +380,7 @@ class RecognitionTests(unittest.TestCase):
 
     def test_clothes_are_the_person_without_head_and_hands(self) -> None:
         [(word, mask)] = self.clothes()
-        self.assertEqual((word, len(self.asked)), ("clothes", 7))
+        self.assertEqual((word, len(self.asked)), ("clothes", 6))  # not the slow one that is needed only if the first outline fails
         self.assert_only_clothes(mask)
 
     def test_an_outline_beside_the_clothes_is_no_find(self) -> None:
@@ -448,6 +448,20 @@ class RecognitionTests(unittest.TestCase):
         backend._answers = answers
         [place] = backend.find_places(np.zeros((100, 200, 3), dtype=np.uint8), ["clothes"])
         self.assertEqual((place["box"], len(place["without"])), ([50.0, 10.0, 150.0, 90.0], 3))
+
+    def test_several_questions_about_a_picture_look_at_it_only_once(self) -> None:
+        torch = __import__("torch")
+        seen = []
+
+        def look(pictures, **_options):
+            seen.append(len(pictures))
+            return pictures * 2
+
+        once = image_segmenters._once_per_picture(look)
+        first, second = torch.zeros(3, 4, 4), torch.ones(3, 4, 4)
+        for asked in ([second] * 6, [first, second, first], [first]):
+            torch.testing.assert_close(once(torch.stack(asked)), torch.stack(asked) * 2)
+        self.assertEqual(seen, [1, 3, 1])
 
     def test_without_a_working_sam_the_first_model_draws_the_outlines(self) -> None:
         predictor = mock.Mock()

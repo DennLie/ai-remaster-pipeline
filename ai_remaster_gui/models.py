@@ -251,6 +251,7 @@ STAGES = (
             ("reference_runner", "Reference runner", "select:guided_only|auto|ddcolor_only", "guided_only"),
             ("ddcolor_model", "DDColor model", "select:piddnad/ddcolor_modelscope|piddnad/ddcolor_paper_tiny|piddnad/ddcolor_artistic", "piddnad/ddcolor_modelscope"),
             ("ddcolor_model_path", "DDColor custom checkpoint", "file", ""),
+            ("ddcolor_strength", "Colour strength (DDColor, %)", "range:0|150|5", "75"),
             ("further_stills", "More stills for shots with much movement (DDColor)", "checkbox", "true"),
             ("color_bible_db", "Color Bible DB override", "file", ""),
             ("film_id", "Color Bible Film ID override", "text", ""),

@@ -686,6 +686,8 @@ const GERMAN = {
   'Official piddnad/DDColor checkpoint~': 'Welche Fassung von DDColor die Farbbilder macht.',
   'DDColor custom checkpoint': 'Eigene DDColor-Modelldatei',
   'Optional local checkpoint override~': 'Eigene Modelldatei (.pth/.bin). Leer lassen, dann lädt ARP die gewählte Fassung selbst.',
+  'Colour strength (DDColor, %)': 'Farbstärke (DDColor, %)',
+  'How strong the colours are. 100~': 'Wie kräftig die Farben sind. 100 ist, was das Modell von selbst macht, und das ist etwa ein Drittel kräftiger als in einem echten Film. 0 ist schwarzweiß. Nach einer Änderung macht ARP die Farbbilder dieses Films neu, außer denen, die du bearbeitet oder ersetzt hast.',
   'More stills for shots with much movement (DDColor)': 'Mehr Farbbilder bei viel Bewegung (DDColor)',
   'A still can only colour what~': 'Ein Farbbild kann nur färben, was darauf zu sehen ist. Schwenkt die Kamera weiter, bekommt die Szene ein weiteres Farbbild, sobald ein Drittel des Bildes neu ist, höchstens acht. Sie übernehmen die Farben des ersten. Was du entfernst, kommt nicht wieder.',
   'Color Bible DB override': 'Andere Farb-Bibel-Datei',

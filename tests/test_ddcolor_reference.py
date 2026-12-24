@@ -418,6 +418,33 @@ class DDColorReferenceTests(unittest.TestCase):
             block(torch.randn(1, 4, 3, 3), torch.randn(1, 4, 6, 6))
         self.assertGreaterEqual(float(merged["x"].min()), 0.0)
 
+    def coloured_by(self, answer: tuple[float, float], picture: np.ndarray, **options: object) -> np.ndarray:
+        """The picture in CIE Lab, coloured by an official model that answers a and b everywhere."""
+        model = nn.Module()
+        model._is_official_ddcolor = True
+        model.forward = lambda given: torch.tensor(answer).view(1, 2, 1, 1).expand(1, 2, *given.shape[2:])
+        weights = self.tmp_dir / "weights.pth"
+        weights.write_bytes(b"any")
+        rgb = colorize_frame(picture, weights, device="cpu", model=model, **options)
+        return cv2.cvtColor(rgb.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+
+    def test_strength_scales_the_colours_and_borders_and_shadows_stay_neutral(self):
+        picture = np.zeros((90, 160), dtype=np.uint8)
+        picture[:, 20:140] = 120
+        picture[60:, 20:140] = 12
+        full, half = self.coloured_by((30.0, 40.0), picture), self.coloured_by((30.0, 40.0), picture, strength=0.5)
+        np.testing.assert_allclose(np.median(full[:60, 20:140, 1:], axis=(0, 1)), (30, 40), atol=1)
+        np.testing.assert_allclose(np.median(half[:60, 20:140, 1:], axis=(0, 1)), (15, 20), atol=1)
+        for coloured in (full, half):
+            self.assertLess(float(np.abs(coloured[:, :20, 1:]).max()), 0.5, "the border is no part of the picture")
+            self.assertLess(float(np.linalg.norm(coloured[60:, 20:140, 1:], axis=2).max()), 10, "a shadow this dark has little colour")
+            np.testing.assert_allclose(coloured[:60, 20:140, 0], full[:60, 20:140, 0], atol=0.5)
+
+    def test_a_text_card_stays_black_and_white(self):
+        card = np.full((480, 640), 25, dtype=np.uint8)
+        cv2.putText(card, "Driven off their course", (90, 230), cv2.FONT_HERSHEY_DUPLEX, 1.0, 220, 1, cv2.LINE_AA)
+        self.assertLess(float(np.abs(self.coloured_by((30.0, 40.0), card)[..., 1:]).max()), 0.5)
+
     def test_builtin_arch_wins_over_installed_ddcolor_package(self):
         """Upstream's bare DDColor() has another size than the released weights and cannot load them."""
         path = self.tmp_dir / "official.pth"

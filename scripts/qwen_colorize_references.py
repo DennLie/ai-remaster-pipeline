@@ -14,7 +14,9 @@ from typing import Any
 from comfy_api import extract_output_files, free_comfy_models, node_by_id, queue_prompt, set_widget, wait_for_comfy, wait_for_prompt, widget_fallback_inputs, workflow_to_prompt, http_json
 from common import QWEN_IMAGE_EDIT_MODEL, ROOT, copy_to_comfy_input, file_fingerprint, load_local_config, newest_output, resolve_path, root_relative, resumable_output, write_signature
 from dependency_manager import ensure_ddcolor_model, ensure_qwen_image_edit_models
-from ddcolor_reference import DEFAULT_MODEL_PATH as DDCOLOR_DEFAULT_MODEL_PATH, colorize_reference_shot
+from ddcolor_reference import (
+    DEFAULT_MODEL_PATH as DDCOLOR_DEFAULT_MODEL_PATH, DEFAULT_STRENGTH as DDCOLOR_DEFAULT_STRENGTH, colorize_reference_shot,
+)
 from reference_sets import expanded_reference_rows
 
 DEFAULT_PROMPT = (
@@ -344,6 +346,7 @@ def signature(
         'gguf_model': getattr(args, 'gguf_model', None) if getattr(args, 'model_backend', 'gguf') == 'gguf' else None,
         **({'seed': args.seed} if getattr(args, 'seed', -1) >= 0 else {}),
         **({'reference_count': args.reference_count} if getattr(args, 'reference_count', 0) > 0 else {}),
+        **({'ddcolor_strength': args.ddcolor_strength} if getattr(args, 'ddcolor_strength', DDCOLOR_DEFAULT_STRENGTH) != DDCOLOR_DEFAULT_STRENGTH else {}),
     }
 
     legacy_metadata = {
@@ -811,6 +814,12 @@ def build_parser() -> argparse.ArgumentParser:
         help='Optional custom DDColor checkpoint path when runner routes a shot to DDColor.',
     )
     parser.add_argument(
+        '--ddcolor-strength',
+        type=float,
+        default=DDCOLOR_DEFAULT_STRENGTH,
+        help='How strong the colours of DDColor are: 1 is what the model answers (default: %(default)s).',
+    )
+    parser.add_argument(
         '--film-id',
         default=None,
         type=str,
@@ -1005,6 +1014,7 @@ def main_with_args(args: argparse.Namespace) -> int:
                         dry_run=args.dry_run,
                         seed=args.active_seed,
                         allow_builtin_arch=True,
+                        strength=args.ddcolor_strength,
                     )
                 except Exception as exc:
                     if effective_runner == 'auto':

@@ -176,6 +176,7 @@ from .references import (
     openai_reference_regeneration_command,
     previous_reference_count,
     qwen21_reference_args,
+    ddcolor_strength_args,
     reference_seed_args,
     qwen_reference_count,
     qwen21_reference_regeneration_command,
@@ -4383,6 +4384,7 @@ class PipelineApp:
             if values.get("limit") and str(values["limit"]).strip():
                 cmd.extend(["--limit", str(values["limit"]).strip()])
             cmd.extend(["--reference-runner", runner])
+            cmd.extend(ddcolor_strength_args(values))
             if values.get("further_stills") == "false":
                 cmd.append("--no-further-stills")
             if film_id:
@@ -4437,6 +4439,7 @@ class PipelineApp:
                 add(["--ddcolor-model", ddcolor_model])
             if ddcolor_model_path:
                 add(["--ddcolor-model-path", ddcolor_model_path])
+            add(ddcolor_strength_args(values, "--ddcolor-strength"))
             if film_id:
                 cmd.extend(["--film-id", film_id])
             if color_bible_db:

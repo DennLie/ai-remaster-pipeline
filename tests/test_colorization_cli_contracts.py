@@ -56,6 +56,10 @@ class ColorizationCliContractsTests(unittest.TestCase):
         cmd_dd = app_inst._references_command({}, {"method": "ddcolor", "manifest": "m.csv", "further_stills": "false"})
         self.assertFalse(ddcolor_reference.build_parser().parse_args(cmd_dd[3:]).further_stills)
 
+        self.assertEqual(dd_args.colour_strength, 0.75)
+        cmd_dd = app_inst._references_command({}, {"method": "ddcolor", "manifest": "m.csv", "ddcolor_strength": "100"})
+        self.assertEqual(ddcolor_reference.build_parser().parse_args(cmd_dd[3:]).colour_strength, 1.0)
+
         # 2. qwen 2511 command
         with mock.patch("ai_remaster_gui.server.qwen_workflow_for", return_value="workflows/qwen.json"):
             cmd_qwen = app_inst._references_command(
@@ -70,6 +74,10 @@ class ColorizationCliContractsTests(unittest.TestCase):
         self.assertTrue(qwen_args.force)
         self.assertEqual(qwen_args.reference_runner, "guided_only")
         self.assertEqual(qwen_args.film_id, "film_abc")
+
+        with mock.patch("ai_remaster_gui.server.qwen_workflow_for", return_value="workflows/qwen.json"):
+            cmd_qwen = app_inst._references_command({}, {"method": "qwen", "manifest": "m.csv", "reference_runner": "auto", "ddcolor_strength": "60"})
+        self.assertEqual(qwen_colorize_references.build_parser().parse_args(cmd_qwen[3:]).ddcolor_strength, 0.6)
 
         # 3. qwen 21 command
         cmd_q21 = app_inst._references_command(

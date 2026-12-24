@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import find_ffmpeg, frame_range_input, resolve_path  # noqa: E402
 from reference_sets import reference_items  # noqa: E402
+from still_content import shadow_limit  # noqa: E402
 
 from ai_remaster_gui.manifests import read_manifest_details  # noqa: E402
 
@@ -33,6 +34,7 @@ FOLLOW_FRAMES = 120  # a person is followed through at most this many frames
 NEAR_STILLS = 40  # stills of other shots that are compared, the nearest ones first
 MIN_SHARED = 0.04  # share of the picture that two stills must have in common
 MIN_POINTS = 25
+SAME_COLOUR = 12.0  # distance of a and b up to which two stills agree
 
 
 @dataclass(eq=False)
@@ -74,7 +76,8 @@ class Still:
     def save(self, path: Path) -> None:
         picture = self.picture
         height, width = picture.shape[:2]
-        picture[..., 1:] += cv2.resize(self.change, (width, height), interpolation=cv2.INTER_CUBIC)
+        chroma = picture[..., 1:] + cv2.resize(self.change, (width, height), interpolation=cv2.INTER_CUBIC)
+        picture[..., 1:] = chroma * shadow_limit(picture[..., 0], chroma)[..., None]
         rgb = np.clip(cv2.cvtColor(picture, cv2.COLOR_LAB2BGR), 0, 1)
         part = path.with_name(f"{path.stem}.part.png")
         if not cv2.imwrite(str(part), np.round(rgb * 255).astype(np.uint8)):
@@ -196,11 +199,16 @@ def match(new: Still, others: Iterable[Still], frames_between=None) -> float:
     """Give ``new`` the colours of ``others``. Answers the share of the picture that they have in common."""
     best = np.zeros(new.grey.shape, dtype=np.float32)
     wanted = np.zeros((*new.grey.shape, 2), dtype=np.float32)
+    others = list(others)
+    # Following is slow, and the next still on either side already has the colours of those behind it.
+    beside = [old for old in others if old.shot == new.shot and 0 < abs(old.frame - new.frame) <= FOLLOW_FRAMES]
+    sides = ([old for old in beside if old.frame < new.frame], [old for old in beside if old.frame > new.frame])
+    followed = {min(side, key=lambda old: abs(old.frame - new.frame)) for side in sides if side} if frames_between else set()
     for old in others:
         if old.grey.shape != new.grey.shape:
             continue
         found = _planes(new, old)
-        if frames_between and old.shot == new.shot and 0 < abs(old.frame - new.frame) <= FOLLOW_FRAMES:
+        if old in followed:
             frames = frames_between(new, old)
             if len(frames) > 1:
                 found.append(_followed(new, old, frames))
@@ -249,8 +257,43 @@ def film_frames(source: Path):
     return between
 
 
+def _agreement(first: Still, second: Still) -> float | None:
+    """How far two stills agree on the colours of what both show, 0 to 1. None: they show nothing in common."""
+    if first.grey.shape != second.grey.shape:
+        return None
+    best = np.zeros(first.grey.shape, dtype=np.float32)
+    alike = np.zeros(first.grey.shape, dtype=np.float32)
+    for x, y, sure in _planes(first, second):
+        apart = np.linalg.norm(_at(second.lab[..., 1:], x, y) - first.lab[..., 1:], axis=2)
+        better = sure > best
+        best[better], alike[better] = sure[better], np.exp(-((apart[better] / SAME_COLOUR) ** 2))
+    known = best > 0.5
+    return float(alike[known].sum() / known.size) if known.mean() >= MIN_SHARED else None
+
+
+def leaders_first(stills: list[Still]) -> tuple[list[Still], set[frozenset[Still]]]:
+    """The stills in the order in which they are to be matched, and the pairs that have nothing in common.
+
+    A model colours one still of a place well and the next one badly. The still whose colours most of the others
+    confirm goes first, so that they follow it, and not the one that happens to come first in the film.
+    """
+    support: dict[Still, float] = dict.fromkeys(stills, 0.0)
+    strangers: set[frozenset[Still]] = set()
+    in_film_order = sorted(stills, key=lambda still: still.frame)
+    for place, still in enumerate(in_film_order):
+        for other in in_film_order[place + 1:place + 1 + NEAR_STILLS // 2]:
+            agreement = _agreement(still, other)
+            if agreement is None:
+                strangers.add(frozenset((still, other)))
+            else:
+                support[still] += agreement
+                support[other] += agreement
+        still.forget()
+    return sorted(stills, key=lambda still: -support[still]), strangers
+
+
 def match_new_stills(manifest: Path, new_paths: Iterable[Path]) -> int:
-    """Match the stills that were just made to the ones that existed before, and to each other in film order."""
+    """Match the stills that were just made to the ones that existed before, and to each other."""
     source, _fields, rows = read_manifest_details(manifest)
     stills = stills_of(rows)
     waiting = {Path(path).resolve() for path in new_paths}
@@ -258,13 +301,14 @@ def match_new_stills(manifest: Path, new_paths: Iterable[Path]) -> int:
     film = resolve_path(source) if source else None
     between = film_frames(film) if film is not None and film.is_file() else None
     changed = 0
-    for still in stills:
-        if still.path not in waiting:
-            continue
+    order, strangers = leaders_first([still for still in stills if still.path in waiting])
+    for still in order:
         nearest = sorted(settled, key=lambda other: (other.shot != still.shot, abs(other.frame - still.frame)))
         for other in nearest[NEAR_STILLS:]:
             other.forget()
-        shared = match(still, nearest[:NEAR_STILLS], between)
+        # What lies far apart in one shot can still be followed through the pictures between.
+        related = [other for other in nearest[:NEAR_STILLS] if other.shot == still.shot or frozenset((still, other)) not in strangers]
+        shared = match(still, related, between)
         if shared:
             still.save(still.path)
             changed += 1

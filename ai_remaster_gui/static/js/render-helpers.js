@@ -150,6 +150,8 @@ const FIELD_DESCRIPTIONS = {
     'Official piddnad/DDColor checkpoint variant used when DDColor renders a keyframe still.',
   'references.ddcolor_model_path':
     'Optional local checkpoint override (.pth/.bin). Leave blank to auto-download the selected DDColor variant.',
+  'references.ddcolor_strength':
+    'How strong the colours are. 100 is what the model makes by itself, which is about a third stronger than in a real film. 0 is black and white. Changing it makes the stills of this film again, except those you edited or replaced.',
   'references.further_stills':
     'A still can only colour what it shows. Where the camera moves on, the shot gets another still as soon as a third of the picture is new, at most eight. They take over the colours of the first one. Stills you remove do not come back.',
   'references.color_bible_db':

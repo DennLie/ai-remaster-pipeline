@@ -28,7 +28,7 @@ import importlib.util
 import json
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -343,6 +343,28 @@ _PEOPLE = ("person", "man", "woman", "boy", "girl")
 _OUTLINE, _WHERE = "<REFERRING_EXPRESSION_SEGMENTATION>", "<OPEN_VOCABULARY_DETECTION>"
 
 
+def _once_per_picture(look: Callable[..., Any]) -> Callable[..., Any]:
+    """Several questions about one picture come as a batch of equal pictures. Looking at it takes most of the time,
+    so the model looks once and every question gets that answer."""
+
+    def repeated(answer: Any, times: int) -> Any:
+        if hasattr(answer, "expand"):
+            return answer.expand(times, *answer.shape[1:])
+        if isinstance(answer, Mapping):
+            for key, value in answer.items():
+                answer[key] = repeated(value, times)
+            return answer
+        return tuple(repeated(value, times) for value in answer) if isinstance(answer, tuple) else answer
+
+    def forward(pictures: Any, *args: Any, **kwargs: Any) -> Any:
+        times = len(pictures)
+        if times < 2 or not bool((pictures[1:] == pictures[:1]).all()):
+            return look(pictures, *args, **kwargs)
+        return repeated(look(pictures[:1], *args, **kwargs), times)
+
+    return forward
+
+
 class Florence2ImageSegmenter(BaseImageSegmenter):
     """Microsoft Florence-2 referring-expression image segmentation adapter (MIT)."""
 
@@ -378,6 +400,9 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
             model_id = str(self.checkpoint_path or "microsoft/Florence-2-large")
             processor = transformers_mod.AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
             model = transformers_mod.AutoModelForCausalLM.from_pretrained(model_id, trust_remote_code=True)
+        looks = getattr(getattr(model, "model", None), "vision_tower", None)
+        if looks is not None:
+            looks.forward = _once_per_picture(looks.forward)
         dev = self._resolve_device()
         if hasattr(model, "to"):
             model = model.to(dev)
@@ -533,21 +558,24 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
         an outline counts only if a face is in it. Where nothing fits, the result is empty.
         """
         height, width = person.shape[:2]
-        corners = zip(box, (left, top) * 2, (width, height) * 2)
-        place = "".join(f"<loc_{min(999, max(0, int((value - start) / size * 1000)))}>" for value, start, size in corners)
-        questions = [
-            (_OUTLINE, "person"), ("<REGION_TO_SEGMENTATION>", place), (_OUTLINE, "head"), (_OUTLINE, "hands"),
-            (_WHERE, "clothing"), (_WHERE, "human face"),
-        ]
+        questions = [(_OUTLINE, "person"), (_OUTLINE, "head"), (_OUTLINE, "hands"), (_WHERE, "clothing"), (_WHERE, "human face")]
         answers = [answer[task] for answer, (task, _text) in zip(self._answers([(person, *question) for question in questions]), questions)]
-        outlines, (head, hands) = ([_filled(answer["polygons"], person.shape[:2]) for answer in part] for part in (answers[:2], answers[2:4]))
+        whole, head, hands = (_filled(answer["polygons"], person.shape[:2]) for answer in answers[:3])
         boxes = np.zeros((height, width), dtype=np.uint8)
-        for x1, y1, x2, y2 in answers[4]["bboxes"]:
+        for x1, y1, x2, y2 in answers[3]["bboxes"]:
             if (x2 - x1) * (y2 - y1) > 0.1 * height * width:
                 boxes[max(0, int(y1)):int(y2), max(0, int(x1)):int(x2)] = 255
-        faces = [(int((y1 + y2) / 2), int((x1 + x2) / 2)) for x1, y1, x2, y2 in answers[5]["bboxes"]]
+        faces = [(int((y1 + y2) / 2), int((x1 + x2) / 2)) for x1, y1, x2, y2 in answers[4]["bboxes"]]
         border = np.ones((2 * max(1, height // 100) + 1,) * 2, np.uint8)
-        for outline in outlines:
+
+        def outlines() -> Iterator[np.ndarray]:
+            yield whole
+            # The longest answer of all, so it is asked for only if the first outline is of no use.
+            corners = zip(box, (left, top) * 2, (width, height) * 2)
+            place = "".join(f"<loc_{min(999, max(0, int((value - start) / size * 1000)))}>" for value, start, size in corners)
+            yield self._outlined(person, "<REGION_TO_SEGMENTATION>", place)
+
+        for outline in outlines():
             clothes = cv2.bitwise_and(outline, boxes)
             if (clothes > 0).sum() < max(1.0, 0.35 * (boxes > 0).sum()) or (faces and not any(outline[face] for face in faces)):
                 continue

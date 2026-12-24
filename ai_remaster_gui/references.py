@@ -1122,6 +1122,15 @@ def color_bible_cli_args(values: dict[str, str] | None = None) -> list[str]:
     return args
 
 
+def ddcolor_strength_args(values: dict[str, str], option: str = "--colour-strength") -> list[str]:
+    """How strong DDColor's colours are to be. The preset adds nothing: it is the scripts' own."""
+    try:
+        percent = float(str(values.get("ddcolor_strength") or 75).strip())
+    except ValueError:
+        percent = 75.0
+    return [] if percent == 75 else [option, f"{min(150.0, max(0.0, percent)) / 100:g}"]
+
+
 def reference_seed_args(values: dict[str, str]) -> list[str]:
     """The Qwen sampler seed: -1 (or blank) is a new random seed every attempt, so regenerating
     a still gives a different take; a fixed number repeats a take. Random is the scripts' own
@@ -1201,6 +1210,7 @@ def ddcolor_reference_regeneration_command(manifest_text: str, index: int, refer
         cmd.extend(["--model-path", ddcolor_model_path])
     else:
         cmd.append("--auto-download")
+    cmd.extend(ddcolor_strength_args(values))
     seed_args = reference_seed_args(values)
     if seed_args:
         cmd.extend(seed_args)

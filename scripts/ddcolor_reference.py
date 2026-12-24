@@ -66,6 +66,7 @@ except ImportError:
         return None
 
 
+from scripts.still_content import is_text_card, picture_area, shadow_limit
 from scripts.reference_sets import (
     EXTRA_REFERENCES_FIELD,
     STILLS_DECIDED_FIELD,
@@ -152,6 +153,9 @@ def get_commercial_settings(settings: Mapping[str, Any] | None = None) -> Mappin
 DEFAULT_MODEL_PATH = ROOT / "models" / "ddcolor" / "ddcolor_paper_tiny.pth"
 DEFAULT_OUTPUT_ROOT = ROOT / "intermediate" / "outpainted_references_color"
 GREY_STILLS_ROOT = ROOT / "intermediate" / "outpainted_references"
+# DDColor colours about a third more strongly than a real film. Measured on 23 stills of a colour film: the average
+# strength is right at 0.74, and the difference from the real colours falls from 16.4 to 13.3 units of a and b.
+DEFAULT_STRENGTH = 0.75
 EDITED_STILLS_ROOT = ROOT / "intermediate" / "outpainted_references_color_edits"
 
 
@@ -310,6 +314,17 @@ def _synthetic_dry_run_chroma(
     return a, b
 
 
+def _predicted_chroma(model: nn.Module, lightness: np.ndarray, input_size: int, device: torch.device) -> np.ndarray:
+    """a and b of CIE Lab as the official model sees them for a picture of this lightness."""
+    height, width = lightness.shape
+    grey = cv2.cvtColor(np.dstack([lightness, np.zeros((height, width, 2), dtype=np.float32)]), cv2.COLOR_LAB2RGB)
+    small = cv2.resize(np.clip(grey, 0.0, 1.0), (input_size, input_size), interpolation=cv2.INTER_AREA)
+    with torch.no_grad():
+        chroma = model(torch.from_numpy(small.transpose(2, 0, 1)).float().unsqueeze(0).to(device))
+        chroma = nn.functional.interpolate(chroma, size=(height, width), mode="bilinear", align_corners=False)
+    return chroma.squeeze(0).cpu().numpy().transpose(1, 2, 0).astype(np.float32)
+
+
 def colorize_frame(
     image: np.ndarray,
     model_path: Path | str,
@@ -319,11 +334,12 @@ def colorize_frame(
     seed: int | None = None,
     model: nn.Module | None = None,
     allow_builtin_arch: bool = False,
+    strength: float = 1.0,
 ) -> np.ndarray:
     """Colorize a single image frame using DDColor or synthetic dry-run.
 
     Preserves original grayscale luminance L in Lab space ("The original pixels win"),
-    predicting only chromaticity a* and b*.
+    predicting only chromaticity a* and b*. ``strength`` scales both; a text card stays without colour.
     """
     model_file = Path(model_path)
 
@@ -361,23 +377,15 @@ def colorize_frame(
 
     is_official = bool(getattr(model, "_is_official_ddcolor", False) or hasattr(model, "refine_net"))
     if is_official:
-        rgb_f32 = rgb_src.astype(np.float32) / 255.0
-        orig_l_f32 = cv2.cvtColor(rgb_f32, cv2.COLOR_RGB2LAB)[:, :, 0]
-        lab_gray = np.zeros((orig_h, orig_w, 3), dtype=np.float32)
-        lab_gray[:, :, 0] = orig_l_f32
-        rgb_gray = np.clip(cv2.cvtColor(lab_gray, cv2.COLOR_LAB2RGB), 0.0, 1.0)
-        resized_gray = cv2.resize(rgb_gray, (input_size, input_size), interpolation=cv2.INTER_AREA)
-        inp_tensor = torch.from_numpy(resized_gray.transpose(2, 0, 1)).float().unsqueeze(0).to(target_device)
-        with torch.no_grad():
-            pred_ab = model(inp_tensor)
-        if pred_ab.shape[2:] != (orig_h, orig_w):
-            pred_ab = nn.functional.interpolate(
-                pred_ab, size=(orig_h, orig_w), mode="bilinear", align_corners=False
-            )
-        ab_f32 = pred_ab.squeeze(0).cpu().numpy().transpose(1, 2, 0).astype(np.float32)
-        lab_out_f32 = np.concatenate([orig_l_f32[:, :, None], ab_f32], axis=-1)
-        rgb_out_f32 = np.clip(cv2.cvtColor(lab_out_f32, cv2.COLOR_LAB2RGB), 0.0, 1.0)
-        return np.round(rgb_out_f32 * 255.0).astype(np.uint8)
+        lightness = cv2.cvtColor(rgb_src.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)[:, :, 0]
+        chroma = np.zeros((orig_h, orig_w, 2), dtype=np.float32)
+        grey = cv2.cvtColor(rgb_src, cv2.COLOR_RGB2GRAY)
+        area = picture_area(grey)
+        if lightness[area].size and not is_text_card(grey):
+            chroma[area] = strength * _predicted_chroma(model, lightness[area], input_size, target_device)
+            chroma *= shadow_limit(lightness, chroma)[:, :, None]
+        rgb_out = cv2.cvtColor(np.dstack([lightness, chroma]), cv2.COLOR_LAB2RGB)
+        return np.round(np.clip(rgb_out, 0.0, 1.0) * 255.0).astype(np.uint8)
 
     # Fallback DDColorModel inference
     resized_l = cv2.resize(orig_l, (input_size, input_size), interpolation=cv2.INTER_AREA)
@@ -421,6 +429,7 @@ def colorize_reference_shot(
     settings: Mapping[str, Any] | None = None,
     enforce_policy: bool = False,
     allow_builtin_arch: bool = False,
+    strength: float = DEFAULT_STRENGTH,
 ) -> Path:
     """Colorize a single reference still programmatically and return the output Path.
 
@@ -478,6 +487,8 @@ def colorize_reference_shot(
             str(m_path),
             "--device",
             str(device),
+            "--colour-strength",
+            str(strength),
         ]
         if seed is not None:
             argv.extend(["--seed", str(seed)])
@@ -501,6 +512,7 @@ def colorize_reference_shot(
         dry_run=dry_run,
         seed=seed,
         allow_builtin_arch=allow_builtin_arch,
+        strength=strength,
     )
 
     Image.fromarray(colorized_rgb).save(dst)
@@ -648,6 +660,7 @@ def process_manifest(
     allow_builtin_arch: bool = False,
     further_stills: bool = True,
     match_stills: bool = True,
+    strength: float = DEFAULT_STRENGTH,
 ) -> int:
     """Process reference rows in a manifest with resumable signatures and optional Color Bible review gate."""
     if not manifest_path.is_file():
@@ -760,7 +773,8 @@ def process_manifest(
 
             sig = {
                 # 2: stills made before the DDColor port was corrected have wrong colours.
-                "version": 2,
+                # 3: text cards and black borders without colour; the still that others confirm leads.
+                "version": 3,
                 "tool": "ddcolor_reference.py",
                 "shot_index": shot_idx,
                 "reference_index": ref_idx,
@@ -770,6 +784,7 @@ def process_manifest(
                 "model_fingerprint": file_fingerprint(model_path) if model_path.is_file() else {"dry_run": dry_run},
                 "input_size": input_size,
                 "seed": seed,
+                "strength": strength,
                 "dry_run": dry_run,
                 "film_id": film_id or "",
                 "color_bible_version": getattr(match_result, "color_bible_version", None),
@@ -792,12 +807,15 @@ def process_manifest(
                 seed=seed,
                 model=model,
                 allow_builtin_arch=allow_builtin_arch,
+                strength=strength,
             )
+            card = not dry_run and is_text_card(cv2.cvtColor(rgb_in, cv2.COLOR_RGB2GRAY))
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
             Image.fromarray(colorized_rgb).save(target_path)
-            write_signature(target_path, {**sig, "matched": False} if matching else sig)
-            coloured[target_path] = sig
+            write_signature(target_path, {**sig, "matched": False} if matching and not card else sig)
+            if not card:
+                coloured[target_path] = sig
             update_reference_item(rows[shot_idx], ref_idx, {"color_reference": root_relative(target_path)})
             if record_ref_compliance is not None and match_result is not None:
                 try:
@@ -813,6 +831,8 @@ def process_manifest(
                     pass
             count += 1
             print(f"[{count}] Colorized reference: {source_path.name} -> {target_path}", flush=True)
+            if card:
+                print(f"Shot {shot_idx + 1} shows a text card: it stays black and white.", flush=True)
 
         dst_manifest = output_manifest_path or manifest_path
         if dst_manifest == manifest_path:
@@ -916,6 +936,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help="Reference index within --row-index (default: 0).",
+    )
+    parser.add_argument(
+        "--colour-strength",
+        type=float,
+        default=DEFAULT_STRENGTH,
+        help="How strong the colours are: 1 is what the model answers, 0 is black and white (default: %(default)s).",
     )
     parser.add_argument(
         "--no-further-stills",
@@ -1048,6 +1074,7 @@ def main() -> int:
             input_size=args.input_size,
             seed=args.seed,
             allow_builtin_arch=True,
+            strength=args.colour_strength,
         )
 
         output_image.parent.mkdir(parents=True, exist_ok=True)
@@ -1080,6 +1107,7 @@ def main() -> int:
             allow_builtin_arch=True,
             further_stills=args.further_stills,
             match_stills=args.match_stills,
+            strength=args.colour_strength,
         )
 
     # Compliance reporting
