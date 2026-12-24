@@ -133,7 +133,7 @@ function setupFrameInspector(sliderId, player, before, after, slider) {
     status.textContent = `Loading frame ${requested+1} ...`;
     try {
       const response = await fetch('/api/frame-inspector?stage=' + encodeURIComponent(stage) + '&frame=' + requested);
-      if (!response.ok) throw new Error('Serverfehler ' + response.status);
+      if (!response.ok) throw new Error('Server error ' + response.status);
       const data = await response.json();
       if (!data.ok) throw new Error(data.error || 'The frame could not be read.');
       if (requestId !== epoch) return;
@@ -351,7 +351,7 @@ function setupCleanupSourceInspector() {
     void (async () => {
       try {
         const response = await fetch('/api/frame-inspector?stage=cleanup_source&frame=' + requested);
-        if (!response.ok) throw new Error('Serverfehler ' + response.status);
+        if (!response.ok) throw new Error('Server error ' + response.status);
         const data = await response.json();
         if (!data.ok || !data.exact || !data.before) throw new Error(data.error || 'The frame of the original is not available.');
         const loaded = new Image();

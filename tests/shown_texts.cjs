@@ -94,7 +94,7 @@ function htmlTexts(html) {
 }
 
 /* Two words, or one that stands alone and begins with a capital letter. */
-const isText = text => (/[A-Za-z]{2,}[^A-Za-z]* [^ ]*[A-Za-z]/.test(text.replaceAll(HOLE, '7')) || /^[A-Z][a-z]{2,}$/.test(text))
+const isText = text => (/[A-Za-z]{2,}[^A-Za-z]* [^ ]*[A-Za-z]/.test(text.replaceAll(HOLE, '7')) || /^[A-Z][a-z]{2,}[\u0001\s\d():,.%#-]*$/.test(text) || /^e\.g\. /.test(text))
   && !/[A-Za-z],[A-Za-z]|^[a-z\d_]+(?:, [a-z\d_]+)+$/.test(text);
 
 /* Strings that only the program itself reads: selectors, names of keys, addresses, styles. */

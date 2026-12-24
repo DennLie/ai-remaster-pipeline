@@ -95,7 +95,7 @@ function setupFFmpegDifferenceRail(slider, player, before) {
   });
   fetch('/api/cleanup-frame-differences', {cache:'no-store'})
     .then(response => {
-      if (!response.ok) throw new Error('Serverfehler ' + response.status);
+      if (!response.ok) throw new Error('Server error ' + response.status);
       return response.json();
     })
     .then(data => {

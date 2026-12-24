@@ -62,6 +62,9 @@ test('texts with numbers, names and several parts are translated', () => {
   assert.equal(german('Scenes that could not be restored: 3, 7. All others are kept.'),
     'Diese Szenen konnten nicht restauriert werden: 3, 7. Alle anderen bleiben erhalten.');
   assert.equal(german('Run Light Deflicker first for the current pipeline bindings; old artifacts are not substituted.'), 'Mach zuerst „Flackern entfernen“.');
+  assert.equal(german('An error happened while trying to locate the file on the Hub and we cannot find the requested files in the local cache.'),
+    'Eine Modelldatei fehlt und konnte nicht aus dem Internet geladen werden. Prüf die Internetverbindung und versuch es noch einmal.');
+  assert.equal(german('Qwen-Image-2.1 (local, non-commercial) (not for commercial use)'), 'Qwen-Image-2.1 (nicht kommerziell)');
   assert.equal(german('Could not save project: disk full'), 'Das Projekt konnte nicht gespeichert werden: disk full');
 });
 
@@ -115,10 +118,10 @@ test('the German texts belong to texts that the program still shows', () => {
 /* Texts that stay as they are: names, short words that are the same in German, and examples of a path or a key. */
 const SAME = new Set(['ARP - AI Remaster Pipeline', 'AI Remaster Pipeline', 'FFMPEG MEDIAN', 'OK', 'Name:', 'Film:', 'Deutsch', 'English',
   'CUDA GPU', 'Grounding DINO', 'Cutie', 'Qwen', 'Wan', 'OSI Masked LAB', 'LTX Colorizer', 'Deep Exemplar', 'CQ Enhancer', 'LTX 2.5 CQ Enhancer',
-  'ComfyUI', 'FFmpeg Median', 'DIS Flow', 'Apache-2.0 / BSD-3-Clause', 'ORIGINAL', 'Original', 'Audio', 'Pause', 'Status', 'Zoom', 'Name*:',
+  'ComfyUI', 'FFmpeg Median', 'DIS Flow', 'Florence-2', 'Apache-2.0 / BSD-3-Clause', 'ORIGINAL', 'Original', 'Audio', 'Pause', 'Status', 'Zoom', 'Name*:',
   'manifests/color_bible.db', 'EU-RO-1', 'sk-...', 'path/to/comfy.log']);
 /* Parts of a longer text that is translated as a whole, or with both of its values. */
-const PARTS = new RegExp(['H3 keeps a guide as painted', 'Qualitative estimate, not a benchmark', '^colour references$', ' Frame Masks$',
+const PARTS = new RegExp(['H3 keeps a guide as painted', 'Qualitative estimate, not a benchmark', '^colour references$', ' Frame Masks$', '^Effort ',
   '^(?:mask-gated dust repair|stabilization zoom|enhancement and deblurring)$', 'The height of the bars is relative'].join('|'));
 /* Mistakes in the program itself, which no person can cause. */
 const OWN_MISTAKES = /Uint8Array|^Unsupported stroke tool|^(?:Decoded )?[Bb]itmask |bitmask decode/;
