@@ -2615,6 +2615,7 @@ const GERMAN = {
   'Save the finished film': 'Den fertigen Film speichern',
   'Finished film': 'Fertiger Film',
   'Format of the finished film': 'Format des fertigen Films',
+  'Film format': 'Format des Films',
   'H.264, plays everywhere': 'H.264, läuft überall',
   'Small, and plays on every device.': 'Klein und auf jedem Gerät abspielbar.',
   'HEVC, 10 bit': 'HEVC, 10 Bit',
