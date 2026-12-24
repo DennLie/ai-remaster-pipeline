@@ -133,7 +133,7 @@ def observe(item):
         "soundtrack_output_for": _stub("audio.mp4"),
         "colorized_output_for_manifest": lambda manifest, *a, **k: f"{manifest}/colour.mkv" if manifest else "",
     }
-    golden_root = Path(r"I:\ai-remaster-pipeline-stage-plan")
+    golden_root = Path(r"I:\ai-remaster-pipeline-stage-plan" if os.name == "nt" else "/ai-remaster-pipeline-stage-plan")
     with ExitStack() as stack:
         stack.enter_context(patch.object(paths, "ROOT", golden_root))
         stack.enter_context(patch.object(config, "ROOT", golden_root))
@@ -174,8 +174,22 @@ def observe(item):
     return record
 
 
+def without_titles(text):
+    """The reference is about the order of the steps. In it these messages still name a step by its key, not by its title."""
+    for stage in server.STAGES:
+        text = text.replace(f"Run {stage.title} first for the current pipeline bindings", f"Run {stage.key} first for the current pipeline bindings")
+        text = text.replace(f'"{stage.title}: ', f'"{stage.key}: ')
+    return text
+
+
 def digest(record):
-    return hashlib.sha256(json.dumps(record, sort_keys=True, default=str).encode()).hexdigest()
+    return hashlib.sha256(without_titles(json.dumps(record, sort_keys=True, default=str)).encode()).hexdigest()
+
+
+def by_regime(hashes):
+    """One digest for all scenarios of a regime. The reference holds these for systems other than Windows."""
+    return {regime: hashlib.sha256("".join(value for key, value in sorted(hashes.items()) if key.endswith(regime)).encode()).hexdigest()
+            for regime in ("legacy", "video", "pipeline")}
 
 
 def compute(dump=None):
@@ -189,11 +203,13 @@ def compute(dump=None):
 
 
 class StagePlanCharacterization(unittest.TestCase):
-    @unittest.skipUnless(os.name == "nt", "golden digests were recorded with Windows paths")
     def test_behaviour_matches_golden_reference(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
         self.assertEqual(golden["seed"], SEED)
         current, _ = compute()
+        if os.name != "nt":     # the paths are part of the digests
+            self.assertEqual(by_regime(current), golden["posix"], "the steps, their order or their inputs changed")
+            return
         self.assertEqual(len(current), len(golden["scenarios"]))
         changed = [key for key, value in current.items() if golden["scenarios"].get(key) != value]
         self.assertFalse(changed, f"{len(changed)} scenarios changed behaviour, first: {changed[:10]}")
@@ -211,7 +227,9 @@ if __name__ == "__main__":
         dump = sys.argv[sys.argv.index("--dump") + 1] if "--dump" in sys.argv else None
         hashes, full = compute(dump)
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
-        GOLDEN.write_text(json.dumps({"seed": SEED, "scenarios": hashes}, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+        known = json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.is_file() else {}
+        known |= {"seed": SEED} | ({"scenarios": hashes} if os.name == "nt" else {"posix": by_regime(hashes)})
+        GOLDEN.write_text(json.dumps(known, indent=0, sort_keys=True) + "\n", encoding="utf-8")
         if dump:
             Path(dump).write_text(json.dumps(full, sort_keys=True, default=str), encoding="utf-8")
         print(f"wrote {len(hashes)} scenarios to {GOLDEN}")
