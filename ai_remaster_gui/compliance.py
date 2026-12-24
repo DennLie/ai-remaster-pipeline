@@ -25,12 +25,14 @@ from .commercial_policy import (
 
 SCHEMA_VERSION: str = "1.0.0"
 
+# The LTX licences ask for an express statement that the content is "machine generated" (Attachment A, item 5).
+# The notice says so for every film: it must not be missing because a run with LTX was not recorded.
 DEFAULT_EU_AI_ACT_DISCLOSURE: dict[str, Any] = {
     "role": "deployer",
     "ai_generated_or_manipulated": True,
     "disclosure_notice": (
-        "This media is an AI-assisted historical film restoration/colorization "
-        "pursuant to EU AI Act Article 50(4)."
+        "This film contains machine generated content: a historical recording was restored, "
+        "extended or colorized with artificial intelligence (EU AI Act Article 50(4))."
     ),
     "machine_readable_watermark_or_metadata": False,
     "compliance_effective_date": "2026-08-02",

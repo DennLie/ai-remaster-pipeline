@@ -25,14 +25,15 @@ function commercialPolicySettingsHtml() {
   const checked = (key, fallback = 'false') => String(g[key] ?? fallback) === 'true' ? 'checked' : '';
   return `
     <h3>Commercial Policy &amp; Model Audits</h3>
-    <p class="field-help">Attest license audits for gated models (Qwen-2511, LTX IC-LoRA, Gemma-4, VGG19) and set the default Color Bible database.</p>
+    <p class="field-help">Attest license audits for gated models (Qwen-2511, LTX IC-LoRA, Gemma, VGG19) and set the default Color Bible database. ARP does not check your answers.</p>
+    <p class="field-help">For LTX, the revenue of affiliated companies counts too. LTX 2.3 uses Gemma 3 (Google's Gemma terms), LTX 2.5 uses Gemma 4 (Apache 2.0, the file also under the LTX-2.x license). The finished film must say that it contains machine generated content. Graphic violence and sex scenes are not allowed; the license names no exception for old films.</p>
     <div class="check-group">
       <label class="checkbox-label"><input type="checkbox" id="setAutoFreeVram" ${checked('auto_free_vram', 'true')}> Auto-free ComfyUI &amp; in-process VRAM after stages</label>
       <label class="checkbox-label"><input type="checkbox" id="setCommercialGuard" ${checked('commercial_model_guard', 'true')}> Enforce Commercial Model Guard</label>
       <label class="checkbox-label"><input type="checkbox" id="setRevenueUnder10m" ${checked('company_revenue_under_10m_usd', 'false')}> Company revenue &lt; $10M USD/yr (LTX Community eligibility)</label>
       <label class="checkbox-label"><input type="checkbox" id="setQwen2511Audited" ${checked('qwen_2511_audited', 'false')}> Qwen Image Edit 2511 (Apache-2.0) audited</label>
       <label class="checkbox-label"><input type="checkbox" id="setIcLoraAudited" ${checked('ic_lora_audited', 'false')}> LTX IC-LoRA audited</label>
-      <label class="checkbox-label"><input type="checkbox" id="setGemmaAudited" ${checked('gemma_encoder_audited', 'false')}> Gemma encoder audited</label>
+      <label class="checkbox-label"><input type="checkbox" id="setGemmaAudited" ${checked('gemma_encoder_audited', 'false')}> Gemma encoder audited (LTX 2.3: Gemma 3, LTX 2.5: Gemma 4)</label>
       <label class="checkbox-label"><input type="checkbox" id="setVgg19Audited" ${checked('weight_vgg19_audited', 'false')}> VGG19 weights audited (Deep Exemplar)</label>
     </div>
     <label>Default Color Bible DB path</label>

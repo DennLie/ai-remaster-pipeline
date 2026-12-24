@@ -25,9 +25,11 @@
       "field": "dearchive",
       "value": "true",
       "status": "restricted",
-      "reason": "LTX-2.3 model/LoRA subject to community license, revenue threshold and use restrictions",
+      "reason": "LTX 2.3 community licence with revenue threshold and use restrictions; the Dearchive LoRA links to a licence that does not exist (404); Gemma 3 text encoder under the Gemma Terms of Use",
       "evidence": [
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+        "https://huggingface.co/oumoumad/ltx-2.3-dearchive-lora",
+        "https://huggingface.co/google/gemma-3-12b-it"
       ]
     },
     {
@@ -36,10 +38,11 @@
       "field": "outpaint_model",
       "value": "oumoumad",
       "status": "restricted",
-      "reason": "LTX 2.3 with third-party outpaint LoRA; not unrestricted",
+      "reason": "LTX 2.3 with third-party outpaint LoRA, whose licence link leads to the licence of the code; Gemma 3 text encoder under the Gemma Terms of Use; not unrestricted",
       "evidence": [
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE",
-        "https://huggingface.co/oumoumad/LTX-2.3-22b-IC-LoRA-Outpaint"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+        "https://huggingface.co/oumoumad/LTX-2.3-22b-IC-LoRA-Outpaint",
+        "https://huggingface.co/google/gemma-3-12b-it"
       ]
     },
     {
@@ -48,9 +51,10 @@
       "field": "outpaint_model",
       "value": "official",
       "status": "restricted",
-      "reason": "LTX 2.3 official in/outpaint LoRA inherits conditional LTX license",
+      "reason": "LTX 2.3 official in/outpaint LoRA inherits conditional LTX license; Gemma 3 text encoder under the Gemma Terms of Use",
       "evidence": [
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+        "https://huggingface.co/google/gemma-3-12b-it"
       ]
     },
     {
@@ -59,10 +63,13 @@
       "field": "outpaint_model",
       "value": "ltx25",
       "status": "restricted",
-      "reason": "LTX 2.5 bundle/compatibility with LTX 2.3 LoRA requires separate contractual review",
+      "reason": "LTX 2.5 bundle with the LTX 2.3 in/outpaint LoRA, so both LTX licences apply; Gemma 4 text encoder Apache-2.0, its LTX parts under the LTX-2.x licence",
       "evidence": [
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE",
-        "https://huggingface.co/Lightricks/LTX-2.5"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+        "https://huggingface.co/Lightricks/LTX-2.5",
+        "https://huggingface.co/google/gemma-4-12B-it",
+        "https://huggingface.co/elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF"
       ]
     },
     {
@@ -177,9 +184,11 @@
       "field": "method",
       "value": "ltx",
       "status": "restricted",
-      "reason": "LTX 2.3 Colorizer IC-LoRA community model restrictions",
+      "reason": "LTX 2.3 Colorizer IC-LoRA community model restrictions; Gemma 3 text encoder under the Gemma Terms of Use",
       "evidence": [
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+        "https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-Colorization",
+        "https://huggingface.co/google/gemma-3-12b-it"
       ]
     },
     {
@@ -478,10 +487,12 @@
       "field": "method",
       "value": "ltx25",
       "status": "restricted",
-      "reason": "LTX 2.5 based generative upscaler; conditional model rights",
+      "reason": "LTX 2.5 based generative upscaler; conditional model rights; Gemma 4 text encoder Apache-2.0, its LTX parts under the LTX-2.x licence",
       "evidence": [
         "https://huggingface.co/Lightricks/LTX-2.5",
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
+        "https://huggingface.co/google/gemma-4-12B-it",
+        "https://huggingface.co/elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF"
       ]
     },
     {
@@ -490,10 +501,11 @@
       "field": "method",
       "value": "ltx25cq",
       "status": "restricted",
-      "reason": "LTX 2.5 enhancer/LoRA with conditional base model rights",
+      "reason": "CQ Enhancer LoRA declares no licence, so there is no permission to use it; LTX 2.5 base with conditional model rights",
       "evidence": [
+        "https://huggingface.co/CQdesign/LTX-2.5-CQ-Video-and-Image-Enhancer-LoRAs",
         "https://huggingface.co/Lightricks/LTX-2.5",
-        "https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE"
+        "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x"
       ]
     }
   ],

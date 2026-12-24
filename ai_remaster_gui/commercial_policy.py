@@ -18,6 +18,12 @@ from .config import ROOT
 
 REGISTRY_PATH = ROOT / "configs" / "commercial_policy_registry.json"
 
+# LTX 2.3 and LTX 2.5 load different text encoders, each with terms of its own.
+LTX_ENCODERS = {
+    "ltx": "Gemma 3 text encoder (Google's Gemma terms)",
+    "ltx25": "Gemma 4 text encoder (Apache 2.0, the file also under the LTX-2.x licence)",
+}
+
 
 class CommercialPolicyError(RuntimeError):
     """Raised when a model component fails commercial policy validation."""
@@ -150,7 +156,7 @@ def evaluate_component(
         if conditional_attestations:
             attestations.update(conditional_attestations)
 
-        if key == "ltx":
+        if key in LTX_ENCODERS:
             revenue_ok = _is_truthy(attestations.get("company_revenue_under_10m_usd"))
             ic_lora_ok = _is_truthy(attestations.get("ic_lora_audited")) or _is_truthy(attestations.get("ltx_ic_lora_audited"))
             gemma_ok = _is_truthy(attestations.get("gemma_encoder_audited")) or _is_truthy(attestations.get("ltx_gemma_encoder_audited"))
@@ -170,7 +176,9 @@ def evaluate_component(
             if not revenue_ok:
                 missing.append("company_revenue_under_10m_usd: true")
             if not components_ok:
-                missing.append("audited entries for IC-LoRA + Gemma-3 encoder (ic_lora_audited: true, gemma_encoder_audited: true)")
+                missing.append(
+                    f"audited entries for IC-LoRA + {LTX_ENCODERS[key]} (ic_lora_audited: true, gemma_encoder_audited: true)"
+                )
             return PolicyDecision(
                 allowed=False,
                 status="conditional_blocked",
@@ -331,6 +339,16 @@ def _on(values: Mapping[str, str], key: str, default: str = "false") -> bool:
     return values.get(key, default) == "true"
 
 
+def _ltx_unconfirmed(global_cfg: Mapping[str, str], generation: str, lora: str = "the LoRA") -> str:
+    """What the user still has to confirm before an LTX model may run, or an empty string."""
+    components_ok = _on(global_cfg, "ltx_components_audited") or (
+        _on(global_cfg, "ic_lora_audited") and _on(global_cfg, "gemma_encoder_audited")
+    )
+    if _on(global_cfg, "company_revenue_under_10m_usd") and components_ok:
+        return ""
+    return f"check and confirm in Settings the company revenue, {lora} and the {LTX_ENCODERS[generation]}"
+
+
 def stage_issue(
     settings: Mapping[str, Mapping[str, str]],
     stage: str,
@@ -386,12 +404,8 @@ def _stage_reasons(
         if _on(values, "ai_descratch"):
             reasons.append("ProPainter / AI DeScratch is non-commercial (NTU S-Lab License 1.0)")
         if _on(values, "dearchive", "true"):
-            revenue_ok = _on(global_cfg, "company_revenue_under_10m_usd")
-            components_ok = _on(global_cfg, "ltx_components_audited") or (
-                _on(global_cfg, "ic_lora_audited") and _on(global_cfg, "gemma_encoder_audited")
-            )
-            if not (revenue_ok and components_ok):
-                reasons.append("LTX 2.3 Dearchive is not cleared for unrestricted commercial use")
+            if missing := _ltx_unconfirmed(global_cfg, "ltx", "the LoRA (the link to its licence is dead)"):
+                reasons.append(f"LTX 2.3 Dearchive is not cleared for unrestricted commercial use: {missing}")
         if _on(values, "detect_defects"):
             det = values.get("defect_detector", "farneback_3f")
             try:
@@ -405,12 +419,8 @@ def _stage_reasons(
         if model == "h3":
             reasons.append("MiniMax H3 has territorial and other use restrictions")
         elif model in {"oumoumad", "official", "ltx25"}:
-            revenue_ok = _on(global_cfg, "company_revenue_under_10m_usd")
-            components_ok = _on(global_cfg, "ltx_components_audited") or (
-                _on(global_cfg, "ic_lora_audited") and _on(global_cfg, "gemma_encoder_audited")
-            )
-            if not (revenue_ok and components_ok):
-                reasons.append(f"{model} uses an LTX model/LoRA bundle without unrestricted clearance")
+            if missing := _ltx_unconfirmed(global_cfg, "ltx25" if model == "ltx25" else "ltx"):
+                reasons.append(f"{model} uses an LTX model/LoRA bundle without unrestricted clearance: {missing}")
         elif model == "wanvace":
             reasons.append("Wan VACE bundle, quantization, step-distill LoRA and custom nodes await a licence audit")
         else:
@@ -433,12 +443,8 @@ def _stage_reasons(
         if model in {"colormnet", "cmnet2", "both"}:
             reasons.append(f"{model} includes ColorMNet under CC BY-NC-SA (non-commercial)")
         elif model == "ltx":
-            revenue_ok = _on(global_cfg, "company_revenue_under_10m_usd")
-            components_ok = _on(global_cfg, "ltx_components_audited") or (
-                _on(global_cfg, "ic_lora_audited") and _on(global_cfg, "gemma_encoder_audited")
-            )
-            if not (revenue_ok and components_ok):
-                reasons.append("LTX Colorizer is not cleared for unrestricted commercial use")
+            if missing := _ltx_unconfirmed(global_cfg, "ltx"):
+                reasons.append(f"LTX Colorizer is not cleared for unrestricted commercial use: {missing}")
         elif model == "deepexemplar":
             vgg_audited = _on(global_cfg, "weight_vgg19_audited") or _on(values, "weight_vgg19_audited")
             if not vgg_audited:
@@ -490,12 +496,10 @@ def _stage_reasons(
     elif stage == "upscale":
         model = model_override or values.get("method", "flashvsr")
         if model in {"ltx25", "ltx25cq"}:
-            revenue_ok = _on(global_cfg, "company_revenue_under_10m_usd")
-            components_ok = _on(global_cfg, "ltx_components_audited") or (
-                _on(global_cfg, "ic_lora_audited") and _on(global_cfg, "gemma_encoder_audited")
-            )
-            if not (revenue_ok and components_ok):
-                reasons.append("LTX upscaling models/LoRAs are not cleared for unrestricted commercial use")
+            if model == "ltx25cq":  # no confirmation in Settings can replace a missing licence
+                reasons.append("LTX 2.5 CQ Enhancer LoRA has no declared licence, so nobody permits its commercial use")
+            if missing := _ltx_unconfirmed(global_cfg, "ltx25"):
+                reasons.append(f"LTX upscaling models/LoRAs are not cleared for unrestricted commercial use: {missing}")
             # The CQ enhancer hands its result to a second upscaler, which needs its own clearance.
             finish = values.get("cq_finish", "flashvsr") if model == "ltx25cq" else "none"
             if finish not in {"ltx25", "lanczos", "none"} and (issue := _upscaler_issue(finish, values)):

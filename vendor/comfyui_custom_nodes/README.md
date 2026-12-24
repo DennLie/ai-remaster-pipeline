@@ -32,8 +32,14 @@ Bundled node packs:
   - License: LTX-2 Community License Agreement.
   - Used for: `LTXVImgToVideoConditionOnly`, `LTXAddVideoICLoRAGuideAdvanced`,
     `LTXVInpaintPreprocess`, `LTXVLaplacianPyramidBlend`, and related LTX helpers.
-  - ARP patch: singleton masks are broadcast per blend chunk instead of expanded
-    into a full video-sized mask tensor.
+  - ARP patch in `pyramid_blending.py`: singleton masks are broadcast per blend chunk
+    instead of expanded into a full video-sized mask tensor, pure white mask pixels
+    keep `image_a` exactly, and `pad` comes from torch instead of Kornia.
+  - `embeddings_connector.py` holds the backported rope fix; `requirements.txt` pins Kornia.
+  - The licence (section 3) asks that changed files say so. Each of the three begins with
+    "Modified by ARP"; do the same for any further file that ARP changes.
+  - `gemma_configs` holds the tokenizer and settings of Gemma 3, taken over unchanged.
+    Whether Google's Gemma Terms of Use cover these files is not settled.
 - `ComfyUI-MMAudio`
   - Upstream: https://github.com/kijai/ComfyUI-MMAudio
   - Source revision: `8eaeb72edc3aaf2059b57f2d96a1f6f689f19ae2`

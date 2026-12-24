@@ -10,7 +10,7 @@ import json
 import unittest
 from pathlib import Path
 
-from ai_remaster_gui.commercial_policy import stage_issue
+from ai_remaster_gui.commercial_policy import load_policy_registry, stage_issue
 from ai_remaster_gui.models import STAGES
 from ai_remaster_gui.runtime_settings import base_settings
 
@@ -72,6 +72,17 @@ class ModelLicenseInventoryTests(unittest.TestCase):
                     self.assertEqual(stage_issue(settings, row["stage"]), "", row["id"])
                 else:
                     self.assertTrue(stage_issue(settings, row["stage"]), row["id"])
+
+    def test_ltx_entries_cite_the_licence_of_their_generation(self):
+        """LTX 2.3 and LTX 2.5 are under different licences, and their old link was dead."""
+        for row in self.inventory["entries"]:
+            component = "dearchive" if row["field"] == "dearchive" else row["value"]
+            policies = load_policy_registry()["policies"]["CONDITIONAL_COMMERCIAL"]["models"]
+            for entry in (policies["ltx"], policies["ltx25"]):
+                if component in entry["aliases"]:
+                    with self.subTest(model=row["id"]):
+                        self.assertIn(entry["license_url"], row["evidence"])
+                        self.assertIn(entry["text_encoder"]["model"][:7], row["reason"])
 
     def test_candidates_cannot_be_marked_cleared(self):
         candidates = self.inventory["candidates"]

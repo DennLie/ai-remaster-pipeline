@@ -216,26 +216,73 @@
       "description": "Models permitted for commercial use only when specific contractual conditions and component audits are satisfied.",
       "models": {
         "ltx": {
-          "name": "LTX-2.3 / LTX-2.5",
-          "aliases": ["ltx", "ltx23", "ltx-2.3", "ltx25", "ltx-2.5", "ltx25cq", "dearchive", "oumoumad", "official"],
-          "license": "LTX-Community-License",
-          "source_repo": "https://huggingface.co/Lightricks/LTX-Video",
+          "name": "LTX-2.3",
+          "aliases": ["ltx", "ltx23", "ltx-2.3", "dearchive", "oumoumad", "official"],
+          "license": "LTX-2 Community License (January 5, 2026)",
+          "license_url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+          "source_repo": "https://huggingface.co/Lightricks/LTX-2.3",
+          "notes": "Outpainting (oumoumad, official), Dearchive and the LTX Colorizer. The finished film must say that it is machine generated. The Acceptable Use Policy also bars graphic violence and sex scenes.",
           "conditions": {
             "company_revenue_under_10m_usd": {
               "type": "boolean",
               "required": true,
-              "description": "Company annual gross revenue must be under $10,000,000 USD."
+              "description": "Annual revenues must be under $10,000,000. Subsidiaries, affiliates and companies under common control count together."
             },
             "ic_lora_audited": {
               "type": "boolean",
               "required": true,
-              "description": "Explicit audit verification for IC-LoRA weights."
+              "description": "Explicit audit verification for the IC-LoRA weights. The Dearchive LoRA names an LTX licence, but its licence link is dead."
             },
             "gemma_encoder_audited": {
               "type": "boolean",
               "required": true,
-              "description": "Explicit audit verification for Gemma-3 text encoder weights."
+              "description": "Explicit audit verification for the Gemma 3 text encoder weights (Google's Gemma Terms of Use)."
             }
+          },
+          "text_encoder": {
+            "model": "Gemma 3 12B",
+            "license": "Gemma Terms of Use",
+            "license_url": "https://ai.google.dev/gemma/terms",
+            "source_repo": "https://huggingface.co/Comfy-Org/ltx-2",
+            "file": "gemma_3_12B_it_fp8_scaled.safetensors",
+            "sha256": "60216ce97c01c3a8753c2dfd0a89fc76e16fbe446d1a32ef8f1b528ac8bae466",
+            "status": "not audited: terms read in a third-party copy only, to be confirmed on Google's page"
+          },
+          "component_types": ["checkpoint", "lora", "text_encoder"],
+          "audited_hashes": []
+        },
+        "ltx25": {
+          "name": "LTX-2.5",
+          "aliases": ["ltx25", "ltx-2.5"],
+          "license": "LTX-2.x Community License (August 11, 2026, amended November 11, 2026)",
+          "license_url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
+          "source_repo": "https://huggingface.co/Lightricks/LTX-2.5",
+          "notes": "Outpainting and upscaling (ltx25). The finished film must say that it is machine generated. The Acceptable Use Policy also bars graphic violence and sex scenes.",
+          "conditions": {
+            "company_revenue_under_10m_usd": {
+              "type": "boolean",
+              "required": true,
+              "description": "Annual revenues must be under $10,000,000. Subsidiaries, affiliates and companies under common control count together."
+            },
+            "ic_lora_audited": {
+              "type": "boolean",
+              "required": true,
+              "description": "Explicit audit verification for the IC-LoRA weights. Outpainting loads the LTX 2.3 In/Outpainting LoRA, which is under the LTX-2 Community License."
+            },
+            "gemma_encoder_audited": {
+              "type": "boolean",
+              "required": true,
+              "description": "Explicit audit verification for the Gemma 4 text encoder weights (Apache-2.0; the file is also under the LTX-2.x Community License)."
+            }
+          },
+          "text_encoder": {
+            "model": "Gemma 4 12B, fine-tuned by Lightricks",
+            "license": "Apache-2.0 and LTX-2.x Community License",
+            "license_url": "https://huggingface.co/google/gemma-4-12B-it",
+            "source_repo": "https://huggingface.co/elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF",
+            "file": "gemma4-12b-with-proj-ltx-2.5-Q5_K_M.gguf",
+            "sha256": "1d35d4fbfa34cca1513d8e9fdd77c0573778b21ffdcbe4ca9c906f37a8c502f9",
+            "status": "not audited"
           },
           "component_types": ["checkpoint", "lora", "text_encoder"],
           "audited_hashes": []
@@ -258,8 +305,15 @@
       }
     },
     "HARD_BLOCK_COMMERCIAL": {
-      "description": "Models strictly prohibited from commercial remaster workflows due to non-commercial licenses or research-only terms.",
+      "description": "Models strictly prohibited from commercial remaster workflows due to non-commercial licenses, research-only terms or a component without any declared license.",
       "models": {
+        "ltx25cq": {
+          "name": "LTX 2.5 CQ Enhancer",
+          "aliases": ["ltx25cq"],
+          "license": "none declared (LoRA)",
+          "source_repo": "https://huggingface.co/CQdesign/LTX-2.5-CQ-Video-and-Image-Enhancer-LoRAs",
+          "reason": "The author of the CQ Enhancer LoRA declares no license, so there is no permission for commercial use."
+        },
         "cmnet2": {
           "name": "CMNET2",
           "aliases": ["cmnet2"],

@@ -5898,6 +5898,25 @@ class PipelineApp:
             elif stage_key == "colour":
                 if method == "osi_masked_lab":
                     models = [{"model_id": "osi_masked_lab", "component_type": "backend"}]
+                elif method == "ltx":
+                    models = [{"model_id": "ltx", "component_type": "checkpoint"}]
+            elif stage_key == "upscale":
+                if method in {"ltx25", "ltx25cq"}:
+                    models = [{"model_id": method, "component_type": "checkpoint"}]
+            elif stage_key == "outpaint":
+                model = str(stage_values.get("outpaint_model", "")).strip().lower()
+                if model in {"oumoumad", "official", "ltx25"}:
+                    models = [{"model_id": model, "component_type": "checkpoint"}]
+            elif stage_key in {"cleanup", scene_settings.KEY}:
+                steps = [("cleanup", stage_values)]
+                if stage_key == scene_settings.KEY:
+                    scenes = scene_settings.load(self.settings)
+                    steps = [
+                        step for start in scene_settings.changed(self.settings)
+                        for step in scene_settings.scene_steps(self.settings, scenes.settings[start])
+                    ]
+                if any(values.get("dearchive") == "true" for _step, values in steps):
+                    models = [{"model_id": "dearchive", "component_type": "lora"}]
 
             if models:
                 append_compliance_record(

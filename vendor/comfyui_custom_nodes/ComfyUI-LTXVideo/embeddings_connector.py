@@ -1,3 +1,5 @@
+# Modified by ARP: changed from Lightricks/ComfyUI-LTXVideo 229437c. Works with the older and the newer rope helpers of
+# ComfyUI (upstream fix 548a393 applied early).
 import math
 from typing import Optional
 

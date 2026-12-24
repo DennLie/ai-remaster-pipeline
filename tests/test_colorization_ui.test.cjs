@@ -89,6 +89,8 @@ test('commercialPolicySettingsHtml includes auto_free_vram and core updateSystem
   const ctx = loadJsHelpers();
   const html = ctx.commercialPolicySettingsHtml();
   assert.ok(html.includes('id="setAutoFreeVram"'));
+  for (const said of ['Gemma 3', 'Gemma 4', 'affiliated companies', 'machine generated', 'Graphic violence'])
+    assert.ok(html.includes(said), said);
   assert.ok(html.includes('checked'));
 
   const jsDir = path.join(__dirname, '..', 'ai_remaster_gui', 'static', 'js');

@@ -53,12 +53,14 @@ relevant NOTICE files.
   [Viggle derivative](https://huggingface.co/Viggle/Qwen-Image-2.1-viggle-turbo/blob/main/README.md)
   whose authors expressly identify the **Qwen Research License** and
   non-commercial-only use.
-- **LTX-2.3 family:** [Lightricks' full community licence](https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE)
-  requires a separate paid agreement for entities with annual revenue
-  of at least **USD 10 million**, and includes additional permitted-use
+- **LTX-2.3 and LTX-2.5:** Lightricks' community licences
+  ([LTX-2.3](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2),
+  [LTX-2.5](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x))
+  require a separate paid agreement for entities with annual revenues
+  of at least **USD 10 million**, and include additional permitted-use
   conditions. This is incompatible with the user's requirement for a
-  revenue-independent, unconditional commercial backend. LoRAs and
-  LTX-2.5 components require their own exact-version assessment.
+  revenue-independent, unconditional commercial backend. The LoRAs and text
+  encoders have terms of their own, see the [third pass](#third-evidence-pass-2026-12-24-ltx-and-its-gemma-text-encoders).
 - **Stable Audio Open 1.0:** the
   [model card](https://huggingface.co/stabilityai/stable-audio-open-1.0)
   declares a *Stable Audio Community License*, explicitly redirecting
@@ -147,15 +149,69 @@ the table keep the state described in [commercial-model-guard.md](commercial-mod
   from [lightx2v's distilled model](https://huggingface.co/lightx2v/Wan2.1-T2V-14B-StepDistill-CfgDistill-Lightx2v),
   which is Apache-2.0. That repository also offers its own rank-64 LoRA, a different file
   that has not been tested with ARP.
-- **LTX-2.3 and LTX-2.5:** free for commercial use below USD 10 million annual revenue,
-  counted across affiliated companies. A paid licence is needed from that amount on. Both
-  licences require generated content to be disclosed as machine-generated and
-  the [Acceptable Use Policy](https://static.lightricks.com/legal/ltx-acceptable-use-policy.pdf) to be followed.
+- **LTX-2.3 and LTX-2.5:** see the third pass below.
 - **Not enforced at run time:** the guard checks which model is selected. SeedVR2's node
   validates its downloads; FlashVSR's node downloads the current revision without a hash check.
 - **Limits of this pass:** licences are taken as the publishers declare them. Training
   data rights were not investigated, and the converted files were not compared with
   the original weights.
+
+## Third evidence pass (2026-12-24): LTX and its Gemma text encoders
+
+This is a reading of the terms, not legal advice. It clears nothing: no LTX file is marked as audited.
+
+| Used by | Repository (revision) | Declared licence | File | SHA-256 |
+| --- | --- | --- | --- | --- |
+| LTX 2.3: outpainting (Oumoumad, official), Dearchive, LTX Colorizer | [`Comfy-Org/ltx-2`](https://huggingface.co/Comfy-Org/ltx-2/tree/ccde4ba417d7900669fd56dd292a883cee11ff37) | the repository names only the LTX licence; the original [`google/gemma-3-12b-it`](https://huggingface.co/google/gemma-3-12b-it) is under the Gemma Terms of Use | `gemma_3_12B_it_fp8_scaled.safetensors` | `60216ce97c01c3a8753c2dfd0a89fc76e16fbe446d1a32ef8f1b528ac8bae466` |
+| LTX 2.5: outpainting, both LTX 2.5 upscalers | [`elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF`](https://huggingface.co/elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF/tree/2a18e836d286eb0570ec9f013c3591eb8c614d57) (gated) | Gemma 4 parts Apache-2.0, LTX parts LTX-2.x Community License; the original [`google/gemma-4-12B-it`](https://huggingface.co/google/gemma-4-12B-it) is Apache-2.0. The licence link of the GGUF page is dead (404) | `gemma4-12b-with-proj-ltx-2.5-Q5_K_M.gguf` | `1d35d4fbfa34cca1513d8e9fdd77c0573778b21ffdcbe4ca9c906f37a8c502f9` |
+
+Wan VACE uses UMT5 ([`google/umt5-xxl`](https://huggingface.co/google/umt5-xxl), Apache-2.0), so neither the
+Gemma terms nor an LTX licence apply to it.
+
+### LTX licences
+
+- **LTX 2.3:** [LTX-2 Community License Agreement](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2), January 5, 2026.
+- **LTX 2.5:** [LTX-2.x Community License Agreement](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x), August 11, 2026,
+  **amended November 11, 2026**. LTX 2.5 outpainting also loads the LTX 2.3 In/Outpainting LoRA, so both licences apply there.
+- The file `LICENSE` in the same repository is Apache-2.0 and covers only the code, not the models. Several third-party
+  model pages link to it by mistake.
+- Both are free for commercial use below **USD 10 million** in annual revenues and need a paid licence from that amount on.
+  The revenues of subsidiaries, affiliates and companies under common control count together.
+- Both claim no rights in the output. Content must not be published without saying "expressly and intelligibly" that it is
+  machine generated (Attachment A, item 5). The default notice in ARP's compliance report says so; it still has to appear with the film.
+- Output must not be used to train other models commercially (item 18), and nobody may be impersonated without
+  consent, for example by deepfakes (item 7). The LTX-2.x licence also forbids removing watermarks and marks of origin.
+- **Content:** the [Acceptable Use Policy](https://static.lightricks.com/legal/ltx-acceptable-use-policy.pdf)
+  (last updated November 3, 2026) bars graphic violence, "violent or gory content inspired by real acts of violence", and
+  sexual intercourse or sex acts. It names no exception for art, documentaries or old films. Check war, execution and sex
+  scenes before an LTX step works on them.
+
+### LoRAs
+
+| LoRA | Declared licence | State |
+| --- | --- | --- |
+| Lightricks In/Outpainting and Colorization (LTX 2.3) | LTX-2 Community License | as LTX 2.3 |
+| Lightricks Pixel Spatial Upscaler (LTX 2.5) | LTX-2.x Community License | as LTX 2.5 |
+| [`oumoumad/LTX-2.3-22b-IC-LoRA-Outpaint`](https://huggingface.co/oumoumad/LTX-2.3-22b-IC-LoRA-Outpaint/tree/b747e10700e7460f90d0cb1ceb061f69c719431a) (default outpainting) | names `ltx-2-community-license`, but links to the Apache-2.0 file for the code | ask the author to correct the link |
+| [`oumoumad/ltx-2.3-dearchive-lora`](https://huggingface.co/oumoumad/ltx-2.3-dearchive-lora/tree/c106f0fa10519cb9cbb5aedaea2a4c562790c9f2) (Dearchive) | names `ltx-video-license`; the linked file does not exist (404) | **unclear**: ask the author before confirming the LoRA in Settings |
+| [`CQdesign/LTX-2.5-CQ-Video-and-Image-Enhancer-LoRAs`](https://huggingface.co/CQdesign/LTX-2.5-CQ-Video-and-Image-Enhancer-LoRAs/tree/aae40cc5b3137c2bfac35673e5d075c5e0352038) (CQ Enhancer) | **none declared** | **blocked**: without a licence nobody has permission. Reconsider only with a written licence from the author |
+
+### Gemma 3: terms still to be confirmed at the source
+
+Google's own pages ([terms](https://ai.google.dev/gemma/terms),
+[prohibited uses](https://ai.google.dev/gemma/prohibited_use_policy)) could **not** be opened for this pass. The terms were read in a
+[third-party copy](https://huggingface.co/u3man/shieldgemma-2b-f16.gguf/blob/2ac736b32df8a418c258f0686bd77bcd871cafb1/README.md) marked "Last modified: April 1, 2026",
+the prohibited uses in the same copy, marked "February 21, 2024". Compare both with Google's pages before relying on them.
+According to that copy:
+
+- Commercial use is allowed, without a revenue limit. "Google claims no rights in Outputs you generate using Gemma." (3.3)
+- Whoever passes the **model** on must pass on the terms and the use restrictions, mark changed files and add a `Notice` file (3.1).
+  A film made with it is output, not the model. ARP downloads the encoder from its publisher and does not ship it.
+- Forbidden are, among others, violating the rights of others, passing generated content off as made by people or impersonating
+  someone **in order to deceive**, and sexually explicit content except for scientific, educational, documentary or artistic purposes.
+- Google may restrict use that breaks the terms, and may change the list of prohibited uses.
+
+Gemma 4 has a licence of its own (Apache-2.0); these terms do not apply to it.
 
 ## Required evidence before allowing any model
 
@@ -177,7 +233,8 @@ Done: the file evidence for **Qwen 2511** and **DDColor** reference generation, 
 clearance of **FlashVSR** and **SeedVR2**. Open: a **Wan 2.1 VACE** path without the optional
 distillation LoRA whose repository declares no licence, if quality and speed permit.
 Keep ProPainter, ColorMNet and Qwen-Image-2.1 restricted in strict mode; LTX needs the
-confirmations described in the [commercial model guard](commercial-model-guard.md).
+confirmations described in the [commercial model guard](commercial-model-guard.md). Open for LTX: read the Gemma terms on
+Google's own page, and get a valid licence for the Dearchive LoRA and any licence for the CQ Enhancer LoRA.
 Evaluate a separately implemented temporal defect detector until DART's adapted RTN
 provenance is resolved.
 

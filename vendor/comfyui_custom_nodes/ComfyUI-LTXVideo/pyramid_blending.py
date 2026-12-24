@@ -1,3 +1,5 @@
+# Modified by ARP: changed from Lightricks/ComfyUI-LTXVideo 229437c. pad() comes from torch instead of Kornia; a mask of
+# one frame serves all frames without being copied for each; pure white mask pixels keep image_a exactly.
 import math
 
 import comfy.model_management

@@ -59,6 +59,22 @@ test('texts with numbers, names and several parts are translated', () => {
   assert.equal(german('Could not save project: disk full'), 'Das Projekt konnte nicht gespeichert werden: disk full');
 });
 
+test('the reasons against an LTX model name its text encoder in German as well', () => {
+  const {german} = load();
+  const python = fs.readFileSync(path.join(gui, 'commercial_policy.py'), 'utf8');
+  const [gemma3, gemma4] = [...python.matchAll(/^ {4}"ltx(?:25)?": "(.+)",$/gm)].map(found => found[1]);
+  const reason = (start, encoder) => german(`Not permitted for commercial use: ${start}: check and confirm in Settings the company revenue, the LoRA and the ${encoder}.`);
+  for (const [start, encoder, number] of [
+    ['LTX 2.3 Dearchive is not cleared for unrestricted commercial use', gemma3, 3],
+    ['LTX Colorizer is not cleared for unrestricted commercial use', gemma3, 3],
+    ['oumoumad uses an LTX model/LoRA bundle without unrestricted clearance', gemma3, 3],
+    ['ltx25 uses an LTX model/LoRA bundle without unrestricted clearance', gemma4, 4],
+    ['LTX upscaling models/LoRAs are not cleared for unrestricted commercial use', gemma4, 4],
+  ]) assert.match(reason(start, encoder), new RegExp(`^Nicht kommerziell erlaubt: Prüfe und bestätige .+ Gemma ${number} `));
+  const cq = python.match(/"(LTX 2\.5 CQ Enhancer LoRA .+)"/)[1];
+  assert.match(german(`Not permitted for commercial use: ${cq}.`), /ohne Lizenz/);
+});
+
 test('names of files and anything unknown stay as they are', () => {
   const {german} = load();
   for (const name of ['Open Range (2003).mkv', 'clip_e.mkv', 'manifests/references/film_shots_1.csv', 'Rote Jacke', '1:1', ''])

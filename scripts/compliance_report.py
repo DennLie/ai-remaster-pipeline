@@ -401,7 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
     gen_parser.add_argument("--attestation", dest="attestations", action="append", help="Attestation key=val")
     gen_parser.add_argument("--watermark", action="store_true")
     gen_parser.add_argument("--role", default="deployer")
-    gen_parser.add_argument("--notice", dest="disclosure_notice", help="Custom disclosure notice")
+    gen_parser.add_argument("--notice", dest="disclosure_notice", help="Custom disclosure notice; for LTX models it has to say that the content is machine generated")
 
     # inspect subcommand
     insp_parser = subparsers.add_parser("inspect", help="Inspect an existing compliance report")

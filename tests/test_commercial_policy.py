@@ -10,11 +10,13 @@ from unittest.mock import patch
 from ai_remaster_gui.commercial_policy import (
     CommercialPolicyError,
     PolicyDecision,
+    blocked_choices,
     compute_sha256,
     enabled,
     enforce_component,
     evaluate_component,
     load_policy_registry,
+    permitted_settings,
     pipeline_issues,
     stage_issue,
 )
@@ -168,9 +170,41 @@ class CommercialModelPolicyTests(unittest.TestCase):
         self.guard()
         self.settings["global"].update(company_revenue_under_10m_usd="true", ltx_components_audited="true")
         self.settings["upscale"].update(method="ltx25cq", cq_finish="seedvr2")
-        self.assertEqual(stage_issue(self.settings, "upscale"), "")
+        self.assertNotIn("not among the audited files", stage_issue(self.settings, "upscale"))
         self.settings["upscale"]["seedvr2_model"] = "someone-elses-finetune.safetensors"
         self.assertIn("not among the audited files", stage_issue(self.settings, "upscale"))
+
+    def test_cq_enhancer_without_a_licence_stays_blocked(self):
+        """The author of its LoRA declares no licence, so no confirmation in Settings may open it."""
+        self.guard()
+        every_box = {key: "true" for key in (
+            "company_revenue_under_10m_usd", "ltx_components_audited", "ic_lora_audited", "gemma_encoder_audited")}
+        self.settings["global"].update(every_box)
+        for finish in ("flashvsr", "seedvr2", "ltx25", "lanczos", "none"):
+            self.settings["upscale"].update(method="ltx25cq", cq_finish=finish)
+            self.assertIn("no declared licence", stage_issue(self.settings, "upscale"))
+        self.assertIn("no declared licence", blocked_choices(self.settings)["upscale"]["method"]["ltx25cq"])
+        self.assertEqual(permitted_settings(self.settings)["upscale"]["method"], "flashvsr")
+        decision = evaluate_component("ltx25cq", conditional_attestations=every_box)
+        self.assertEqual((decision.allowed, decision.status), (False, "hard_blocked"))
+
+    def test_ltx_messages_name_the_text_encoder_that_is_loaded(self):
+        """LTX 2.3 loads Gemma 3 under Google's terms, LTX 2.5 loads Gemma 4 under Apache 2.0."""
+        self.guard()
+        self.settings["cleanup"].update(ai_descratch="false", dearchive="true", detect_defects="false")
+        routes = {
+            "Gemma 3": [("cleanup", None, "dearchive"), ("colour", "ltx", "ltx"),
+                        ("outpaint", "oumoumad", "oumoumad"), ("outpaint", "official", "official")],
+            "Gemma 4": [("outpaint", "ltx25", "ltx25"), ("upscale", "ltx25", "ltx-2.5")],
+        }
+        for encoder, chosen in routes.items():
+            other = ({"Gemma 3", "Gemma 4"} - {encoder}).pop()
+            for stage, model, component in chosen:
+                with self.subTest(stage=stage, model=model):
+                    for text in (stage_issue(self.settings, stage, model_override=model), evaluate_component(component).reason):
+                        self.assertIn(encoder, text)
+                        self.assertNotIn(other, text)
+        self.assertIn("link to its licence is dead", stage_issue(self.settings, "cleanup"))
 
     def test_whole_pipeline_preflight(self):
         self.guard()
@@ -379,13 +413,12 @@ class CommercialModelPolicyTests(unittest.TestCase):
         self.assertTrue(stage_issue(self.settings, "colour"))
         self.settings["global"]["company_revenue_under_10m_usd"] = "true"
 
-        # 4. upscale (ltx25, ltx25cq)
-        for model in ("ltx25", "ltx25cq"):
-            self.settings["upscale"]["method"] = model
-            self.assertEqual(stage_issue(self.settings, "upscale"), "")
-            self.settings["global"]["company_revenue_under_10m_usd"] = "false"
-            self.assertTrue(stage_issue(self.settings, "upscale"))
-            self.settings["global"]["company_revenue_under_10m_usd"] = "true"
+        # 4. upscale (ltx25)
+        self.settings["upscale"]["method"] = "ltx25"
+        self.assertEqual(stage_issue(self.settings, "upscale"), "")
+        self.settings["global"]["company_revenue_under_10m_usd"] = "false"
+        self.assertTrue(stage_issue(self.settings, "upscale"))
+        self.settings["global"]["company_revenue_under_10m_usd"] = "true"
 
     def test_conditional_commercial_deep_exemplar(self):
         # Default fails without weight/VGG19 audit flag
@@ -599,6 +632,20 @@ class CommercialModelPolicyTests(unittest.TestCase):
         with patch("ai_remaster_gui.compliance.append_compliance_record") as mock_append:
             app_inst._record_stage_compliance("colour")
             mock_append.assert_not_called()
+
+        # Every LTX route is recorded, otherwise the report would lack its notice
+        for stage, values, component in (
+            ("cleanup", {"dearchive": "true"}, "dearchive"), ("cleanup", {"dearchive": "false"}, ""),
+            ("outpaint", {"outpaint_model": "oumoumad"}, "oumoumad"), ("outpaint", {"outpaint_model": "official"}, "official"),
+            ("outpaint", {"outpaint_model": "ltx25"}, "ltx25"), ("outpaint", {"outpaint_model": "wanvace"}, ""),
+            ("colour", {"method": "ltx"}, "ltx"),
+            ("upscale", {"method": "ltx25"}, "ltx25"), ("upscale", {"method": "ltx25cq"}, "ltx25cq"),
+        ):
+            app_inst.settings[stage] = values
+            with self.subTest(stage=stage, values=values), patch("ai_remaster_gui.compliance.append_compliance_record") as mock_append:
+                app_inst._record_stage_compliance(stage)
+                self.assertEqual([call.kwargs["models"][0]["model_id"] for call in mock_append.call_args_list], [component] if component else [])
+        self.assertEqual(app_inst.log, [])
 
         # 5. Exception during compliance recording is safely caught and logged
         with patch("ai_remaster_gui.compliance.append_compliance_record", side_effect=RuntimeError("Disk failure")):

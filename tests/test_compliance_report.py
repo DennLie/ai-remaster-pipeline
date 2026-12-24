@@ -74,6 +74,9 @@ class ComplianceReportingTests(unittest.TestCase):
         self.assertEqual(disc["compliance_effective_date"], "2026-08-02")
         self.assertEqual(disc["applicable_articles"], ["Art. 50(4)"])
         self.assertIn("EU AI Act Article 50(4)", disc["disclosure_notice"])
+        # The LTX licences ask for an express statement in these words.
+        self.assertIn("machine generated", disc["disclosure_notice"])
+        self.assertIn("machine generated", data["eu_ai_act_article_50_disclosure"]["disclosure_notice"])
 
         # Model entry validation
         self.assertEqual(len(run["models"]), 1)

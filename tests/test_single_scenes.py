@@ -105,6 +105,16 @@ class SceneSettingsTests(SceneCase):
             scene_settings.choose(self.settings, [25], "denoise", "own", STRONG)
         self.assertEqual(self.scenes().settings, {})
 
+    def test_dearchive_in_a_single_scene_is_recorded(self) -> None:
+        self.settings["global"].update(company_revenue_under_10m_usd="true", ltx_components_audited="true")
+        with mock.patch("ai_remaster_gui.compliance.append_compliance_record") as recorded:
+            scene_settings.choose(self.settings, [24], "denoise", "own", STRONG)
+            self.app._record_stage_compliance(scene_settings.KEY)
+            recorded.assert_not_called()
+            scene_settings.choose(self.settings, [48], "cleanup", "own", {"dearchive": "true"})
+            self.app._record_stage_compliance(scene_settings.KEY)
+        self.assertEqual(recorded.call_args.kwargs["models"], [{"model_id": "dearchive", "component_type": "lora"}])
+
     def test_split_and_join(self) -> None:
         scene_settings.choose(self.settings, [24], "denoise", "own", STRONG)
         scene_settings.split(self.settings, 30)

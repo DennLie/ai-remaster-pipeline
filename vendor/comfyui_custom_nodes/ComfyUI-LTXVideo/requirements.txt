@@ -1,3 +1,4 @@
+# Modified by ARP: changed from Lightricks/ComfyUI-LTXVideo 229437c. Kornia is pinned to 0.6.12.
 diffusers
 einops
 huggingface_hub>=0.25.2
