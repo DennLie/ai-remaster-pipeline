@@ -99,6 +99,17 @@ class NoiseTests(unittest.TestCase):
         result = denoised(grain(truth, 7), chroma=noisy)
         self.assertLess(distance([picture.chroma[0] for picture in result], colour), 0.65 * distance(noisy[0], colour))
 
+    def test_a_black_and_white_picture_with_a_tinge_does_not_turn_green(self):
+        # A copy of a black and white film has a trace of colour in some pictures and none in their neighbours.
+        noisy = grain(scene(7), 7)
+        grey, tinge = (np.full((HEIGHT // 2, WIDTH // 2), 128, np.float32) for _ in range(2))
+        tinge[10:14, 20:24] = 129
+        for coloured in ({3}, {0}, {2, 3}, {0, 1, 2, 4, 5, 6}):
+            given = (clean.Picture(picture, [tinge, grey] if number in coloured else []) for number, picture in enumerate(noisy))
+            for picture in clean.denoise(given, HEIGHT, WIDTH, "strong"):
+                for plane in picture.chroma:
+                    self.assertLess(np.abs(plane - 128).max(), 1.5)
+
     def test_a_single_picture_is_left_alone(self):
         one = grain(scene(1), 7)
         self.assertEqual(distance(denoised(one)[0].luma, one[0]), 0)

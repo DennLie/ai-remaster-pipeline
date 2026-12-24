@@ -22,7 +22,7 @@ from film_motion_repair import Frame, same_shot, side_by_side, thumbnail, window
 from intermediate_video import canonical_profile, codec_args, container_args
 from stream_copy import count_video_packets, require_frames
 
-VERSION = 2
+VERSION = 3
 
 FLOW_HEIGHT = 480          # motion is estimated at most at this height
 TONES = 9                  # points of the noise curve between black and white
@@ -227,7 +227,8 @@ class Denoiser:
             if colour:
                 flow = shrink(flow) * np.float32([size[0] / w, size[1] / h])
                 x, y = self.motion.x[:size[1], :size[0]] + flow[..., 0], self.motion.y[:size[1], :size[0]] + flow[..., 1]
-                for plane, source in zip(colour, near[step].image.chroma):
+                # A neighbour without any colour is grey. Leaving it out while counting its weight turned the picture green.
+                for plane, source in zip(colour, near[step].image.chroma or [np.full_like(colour[0], 128)] * 2):
                     plane += trust * cv2.remap(source, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
                 colour_weights += trust
         result = total / weights
