@@ -21,12 +21,13 @@ def _proposals(app: Any) -> dict[str, Any]:
     try:
         space = autofill.workspace(app.settings)
     except ValueError as exc:
-        return {"ready": False, "reason": str(exc), "proposals": [], "jobs": [], "notes": [], "stills": [], "entries": [], "elsewhere": []}
+        return {"ready": False, "reason": str(exc), "proposals": [], "jobs": [], "notes": [], "stills": [], "entries": [], "decided": [], "elsewhere": []}
     spans = shot_spans(space.manifest)
     stills = autofill.film_stills(space, spans)
     content = autofill.load(space)
     with ColorBibleService(db_path=space.db_path) as service:
         names = sorted({item.name for item in service.list_objects(space.film_id)}, key=str.casefold)
+        decided = autofill.decided_here(space, service, content.proposals)
         elsewhere = autofill.colours_of_other_films(space, service)
     reason = ""
     if not spans:
@@ -36,7 +37,7 @@ def _proposals(app: Any) -> dict[str, Any]:
     return {
         "ready": not reason, "reason": reason, "film_id": space.film_id, "updated_at": content.updated_at,
         "proposals": [asdict(item) for item in content.proposals], "jobs": [asdict(item) for item in content.jobs],
-        "notes": content.notes, "entries": names, "elsewhere": elsewhere, "shot_count": len(spans),
+        "notes": content.notes, "entries": names, "decided": decided, "elsewhere": elsewhere, "shot_count": len(spans),
         "stills": [{"shot": number, "grey": rel(still.grey), "colour": rel(still.colour)} for number, still in stills.items()],
     }
 

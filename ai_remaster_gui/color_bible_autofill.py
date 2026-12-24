@@ -590,12 +590,10 @@ def draw_object(settings: Mapping[str, Any], shot: int, name: str, png: bytes, m
     return name
 
 
-def colours_of_other_films(space: Workspace, service: ColorBibleService) -> list[dict[str, str]]:
-    """Objects decided in other films and scenes, so that a jacket has one colour in all of them."""
+def _decided_colours(service: ColorBibleService, films: Iterable[Any]) -> list[dict[str, str]]:
+    """The objects of these films by name, each with the colour that was decided last."""
     found: dict[str, dict[str, str]] = {}
-    for film in service.list_films():
-        if film.film_id == space.film_id:
-            continue
+    for film in films:
         names = {item.object_id: item.name.strip() for item in service.list_objects(film.film_id)}
         for ref in service.list_approved_references(film.film_id):
             name = names.get(ref.entity_id, "")
@@ -607,6 +605,27 @@ def colours_of_other_films(space: Workspace, service: ColorBibleService) -> list
             if known is None or known["at"] < ref.created_at:
                 found[name.casefold()] = {"ref": ref.ref_id, "name": name, "film": film.title, "colour": _hex(middle), "at": ref.created_at}
     return sorted(found.values(), key=lambda item: item["name"].casefold())
+
+
+def colours_of_other_films(space: Workspace, service: ColorBibleService) -> list[dict[str, str]]:
+    """Objects decided in other films and scenes, so that a jacket has one colour in all of them."""
+    return _decided_colours(service, [film for film in service.list_films() if film.film_id != space.film_id])
+
+
+def decided_here(space: Workspace, service: ColorBibleService, proposals: Iterable[Proposal]) -> list[dict[str, Any]]:
+    """Objects decided in this film, with a picture: the same coat from another side is told by a look at it."""
+    used: dict[str, list[ProposalShot]] = {}
+    for item in proposals:
+        if item.status == "accepted":
+            shots = sorted((shot for shot in item.shots if shot.ticked), key=lambda shot: shot.shot != item.best_shot)
+            used.setdefault(item.name.strip().casefold(), []).extend(shots)
+    result = []
+    for item in _decided_colours(service, [film for film in service.list_films() if film.film_id == space.film_id]):
+        shots = used.get(item["name"].casefold(), [])
+        result.append({
+            "name": item["name"], "colour": item["colour"], "picture": shots[0].crop if shots else "", "shots": sorted({shot.shot for shot in shots}),
+        })
+    return result
 
 
 def decide(

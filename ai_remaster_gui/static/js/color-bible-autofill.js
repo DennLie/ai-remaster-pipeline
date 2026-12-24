@@ -128,7 +128,7 @@ async function cbAutoDecide(id, action) {
   }
   const done = await cbAutoSend('decide', {
     id, action, name: draft.name, shots: [...draft.shots], colour: draft.colour,
-    colour_shot: draft.colour ? null : draft.colourShot, colour_from: cbAutoElsewhere(draft)?.ref || '',
+    colour_shot: draft.colour ? null : draft.colourShot, colour_from: cbAutoKnown(draft)?.ref || '',
   });
   if (!done) return;
   if (action !== 'accept') delete cbAuto.drafts[id];
@@ -139,21 +139,47 @@ function cbAutoName(id, field) {
   field.setCustomValidity('');
   const proposal = cbAutoFindProposal(id);
   const draft = cbAutoDraft(proposal);
-  const before = cbAutoElsewhere(draft, true);
+  const before = cbAutoKnown(draft, true);
   draft.name = field.value;
-  // Only the colours are redrawn: the field keeps the cursor and the buttons stay clickable.
-  if (cbAutoElsewhere(draft, true) !== before) document.getElementById('cbAutoColours-' + id).innerHTML = cbAutoColoursHtml(proposal);
+  // Only the parts that change are redrawn: the field keeps the cursor and the buttons stay clickable.
+  if (cbAutoKnown(draft, true) !== before) {
+    document.getElementById('cbAutoColours-' + id).innerHTML = cbAutoColoursHtml(proposal);
+    const same = document.getElementById('cbAutoSame-' + id);
+    if (same) same.innerHTML = cbAutoSameHtml(proposal);
+  }
 }
 
-// A name decided in another film or scene brings its colour along, until another colour is picked here.
-function cbAutoElsewhere(draft, offered = false) {
+// A name decided before, in this film or in another one, brings its colour along, until another colour is picked here.
+function cbAutoKnown(draft, offered = false) {
   const name = draft.name.trim().toLowerCase();
-  const same = item => item.toLowerCase() === name;
-  if (!name || cbAuto.data.entries.some(same) || (!offered && (draft.colour || draft.colourShot !== null))) return null;
-  return (cbAuto.data.elsewhere || []).find(item => same(item.name)) || null;
+  const same = item => item.name.toLowerCase() === name;
+  if (!name || (!offered && (draft.colour || draft.colourShot !== null))) return null;
+  return (cbAuto.data.decided || []).find(same)
+    || (cbAuto.data.entries.some(entry => entry.toLowerCase() === name) ? null : (cbAuto.data.elsewhere || []).find(same))
+    || null;
 }
 
-function cbAutoPickElsewhere(id) {
+// The objects decided in this film, the ones from the nearest shots first: one click says that this is the same thing.
+function cbAutoSameHtml(proposal) {
+  const id = esc(proposal.id);
+  const name = cbAutoDraft(proposal).name.trim().toLowerCase();
+  const far = item => Math.min(...item.shots.map(shot => Math.abs(shot - proposal.best_shot)));
+  const known = (cbAuto.data.decided || []).map((item, index) => ({ ...item, index })).filter(item => item.picture)
+    .sort((one, other) => far(one) - far(other)).slice(0, 8);
+  return known.length ? `<span>The same as</span>${known.map(item => `
+    <button type="button" class="cb-auto-same-as" data-key="${id}-same-${item.index}" aria-pressed="${item.name.toLowerCase() === name}" onclick="cbAutoSameAs('${id}', ${item.index})">
+      <img src="${media(item.picture)}" alt="" loading="lazy"><span translate="no">${esc(item.name)}</span></button>`).join('')}` : '';
+}
+
+function cbAutoSameAs(id, index) {
+  const draft = cbAutoDraft(cbAutoFindProposal(id));
+  const { name } = cbAuto.data.decided[index];
+  const again = draft.name.trim().toLowerCase() === name.toLowerCase();
+  Object.assign(draft, { name: again ? '' : name, colour: '', colourShot: null });
+  cbAutoRedrawCard(id);
+}
+
+function cbAutoPickKnown(id) {
   Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour: '', colourShot: null });
   cbAutoRedrawCard(id);
 }
@@ -163,15 +189,16 @@ function cbAutoColoursHtml(proposal) {
   const draft = cbAutoDraft(proposal);
   const source = draft.colourShot ?? proposal.best_shot;
   const current = proposal.shots.find(shot => shot.shot === source) || proposal.shots[0];
-  const other = cbAutoElsewhere(draft, true);
-  const taken = cbAutoElsewhere(draft);
+  const other = cbAutoKnown(draft, true);
+  const taken = cbAutoKnown(draft);
+  const from = other && (other.film ? `As in ${other.film}` : `As decided for ${other.name}`);
   const swatch = (key, colour, pressed, title, act) => `<button type="button" class="cb-auto-swatch" data-key="${id}-colour-${key}" style="background:${esc(colour)}" aria-pressed="${pressed}" title="${esc(title)} (${esc(colour)})" onclick="${act}"><span class="sr-only">${esc(title)}</span></button>`;
   return `
     <span>Colour</span>
-    ${other ? swatch('elsewhere', other.colour, Boolean(taken), `As in ${other.film}`, `cbAutoPickElsewhere('${id}')`) : ''}
+    ${other ? swatch('known', other.colour, Boolean(taken), from, `cbAutoPickKnown('${id}')`) : ''}
     ${cbAutoColours(proposal).map(shot => swatch(shot.shot, shot.colour, !taken && !draft.colour && shot.shot === source, `As in shot ${shot.shot + 1}`, `cbAutoPickShot('${id}', ${shot.shot})`)).join('')}
     <label class="cb-auto-other${draft.colour ? ' chosen' : ''}">Other <input type="color" data-key="${id}-other" value="${esc(draft.colour || current.colour)}" onchange="cbAutoPickColour('${id}', this.value)"></label>
-    ${taken ? `<span>As in ${esc(other.film)}</span>` : ''}`;
+    ${taken ? `<span>${esc(from)}</span>` : ''}`;
 }
 
 function cbAutoTick(id, shot, on) {
@@ -223,6 +250,7 @@ function cbAutoCardHtml(proposal) {
         <label class="cb-auto-name">What is it?
           <input id="cbAutoName-${id}" list="cbAutoNames" value="${esc(draft.name)}" placeholder="e.g. Anna's jacket" maxlength="80" oninput="cbAutoName('${id}', this)">
         </label>
+        ${(cbAuto.data.decided || []).some(item => item.picture) ? `<div class="cb-auto-same" id="cbAutoSame-${id}" role="group" aria-label="The same as">${cbAutoSameHtml(proposal)}</div>` : ''}
         <div class="cb-auto-colours" id="cbAutoColours-${id}" role="group" aria-label="Colour">${cbAutoColoursHtml(proposal)}</div>
         ${proposal.difference > 10 ? '<p class="cb-auto-hint">The shots colour this object differently. Pick the colour that is right; all ticked shots get it.</p>' : ''}
         ${proposal.shots.length === 1 ? `<p>Shot ${current.shot + 1}</p>` : `<div class="cb-auto-shots">
@@ -300,7 +328,7 @@ function cbAutoHtml() {
     ${main.length ? `
       <section class="card cb-auto" aria-labelledby="cbAutoInbox">
         <h2 id="cbAutoInbox">${main.length} object${main.length === 1 ? '' : 's'} to decide</h2>
-        <p class="cb-helper-text">Largest colour differences and longest time on screen first. Give the same name twice, and both become one entry with one colour.</p>
+        <p class="cb-helper-text">Largest colour differences and longest time on screen first. What was decided before is offered with a picture: click it if this is the same thing, and both share one colour.</p>
         <datalist id="cbAutoNames">${[...new Set([...data.entries, ...(data.elsewhere || []).map(item => item.name)])].map(name => `<option value="${esc(name)}">`).join('')}</datalist>
         ${main.slice(0, cbAuto.shown).map(cbAutoCardHtml).join('')}
         ${main.length > cbAuto.shown ? `<button type="button" onclick="cbAuto.shown += 12; drawColorBible()">Show ${Math.min(12, main.length - cbAuto.shown)} more</button>` : ''}

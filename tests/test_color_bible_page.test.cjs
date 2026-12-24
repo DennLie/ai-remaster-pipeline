@@ -58,10 +58,32 @@ test('a name decided in another film brings its colour, until another one is pic
   const draft = context.cbAutoDraft(item);
   draft.name = ' coat';
   assert.match(context.cbAutoColoursHtml(item), /#123456" aria-pressed="true"/);
-  assert.equal(context.cbAutoElsewhere(draft).ref, 'r1');
+  assert.equal(context.cbAutoKnown(draft).ref, 'r1');
   draft.colour = '#ffffff';
   assert.match(context.cbAutoColoursHtml(item), /#123456" aria-pressed="false"/);
-  assert.equal(context.cbAutoElsewhere(draft), null);
+  assert.equal(context.cbAutoKnown(draft), null);
+});
+
+test('one click on a picture says that this is an object decided before, and it keeps that colour', () => {
+  const decided = [
+    { name: 'Coat', colour: '#123456', picture: 'coat.jpg', shots: [30] }, { name: "Anna's hat", colour: '#654321', picture: 'hat.jpg', shots: [2, 9] },
+    { name: 'By hand', colour: '#111111', picture: '', shots: [] },
+  ];
+  const context = page({ proposals: [proposal('a', [shot(4)])], entries: ['Coat', "Anna's hat", 'By hand'], decided });
+  const item = context.cbAuto.data.proposals[0];
+  const names = () => [...context.cbAutoSameHtml(item).matchAll(/aria-pressed="(\w+)"[^]*?<span translate="no">([^<]+)/g)].map(found => found[2] + ' ' + found[1]);
+  assert.deepEqual(names(), ['Anna&#39;s hat false', 'Coat false']); // the nearest shot first
+  context.cbAutoRedrawCard = () => {};
+  const draft = context.cbAutoDraft(item);
+  draft.colour = '#ffffff';
+  context.cbAutoSameAs('a', 1);
+  assert.equal(draft.name, "Anna's hat");
+  assert.deepEqual(names(), ['Anna&#39;s hat true', 'Coat false']);
+  assert.match(context.cbAutoColoursHtml(item), /#654321" aria-pressed="true"[^]*As decided for Anna/);
+  assert.equal(context.cbAutoKnown(draft).ref, undefined);
+  context.cbAutoSameAs('a', 1);
+  assert.equal(draft.name, '');
+  assert.doesNotMatch(page({ proposals: [proposal('a', [shot(4)])] }).cbAutoHtml(), /The same as/);
 });
 
 test('the page leads from one step to the next', () => {

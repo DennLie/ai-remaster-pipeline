@@ -415,7 +415,6 @@ def method_settings_signature(args: argparse.Namespace) -> dict[str, Any]:
         settings.update(
             {
                 "transport": 2,  # how colours are carried from a still; higher when that changes the picture
-                "masks_dir": getattr(args, "masks_dir", ""),
                 "guided_radius": getattr(args, "guided_radius", 5),
                 "guided_eps": getattr(args, "guided_eps", 1e-3),
                 "flow_scale": getattr(args, "flow_scale", 0.5),

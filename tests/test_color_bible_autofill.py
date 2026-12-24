@@ -189,25 +189,31 @@ class OneShotFilm(Film):
 
 class DecideTests(Film):
     def test_accepted_colour_reaches_every_ticked_shot(self) -> None:
+        self.assertEqual(self.colour("masks").count("Colorize segment"), 3)
         [proposal] = self.find(0).proposals
         self.decide(proposal, name="Jacket", colour_shot=0)
         self.assertEqual(self.assigned(), [0, 2])
         self.assertEqual(self.masks(), 0)
         self.assertEqual(autofill.load(autofill.workspace(self.settings)).jobs, [])
-        output = self.dir / "out.mkv"
-        argv = [
-            "colorize_video.py", "--manifest", str(self.manifest), "--method", "osi_masked_lab", "--output", str(output), "--film-id", "film",
-            "--masks-dir", str(self.dir / "masks"), "--color-bible-db", str(self.db), "--compliance-output-dir", "",
-        ]
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(colorize_video, "ROOT", self.dir), redirect_stdout(io.StringIO()):
-            self.assertEqual(colorize_video.main(), 0)
-        capture = cv2.VideoCapture(str(output))
+        # Only the shots with the jacket are coloured again, even if the masks' folder is called something else now.
+        log = self.colour("./masks")
+        self.assertEqual((log.count("Colorize segment"), log.count("Reuse colorized segment 2/3")), (2, 1), log)
+        capture = cv2.VideoCapture(str(self.dir / "out.mkv"))
         frames = []
         while (read := capture.read())[0]:
             frames.append(read[1].astype(int))
         for shot, red in ((0, True), (1, False), (2, True)):
             jacket = frames[shot * SHOT + 4][self.truth(shot, 4) > 0].mean(axis=0)
             self.assertEqual(jacket[2] - jacket[0] > 25, red, (shot, jacket))
+
+    def colour(self, masks: str) -> str:
+        argv = [
+            "colorize_video.py", "--manifest", str(self.manifest), "--method", "osi_masked_lab", "--output", str(self.dir / "out.mkv"), "--film-id", "film",
+            "--masks-dir", f"{self.dir}/{masks}", "--color-bible-db", str(self.db), "--compliance-output-dir", "",
+        ]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(colorize_video, "ROOT", self.dir), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(colorize_video.main(), 0)
+        return log.getvalue()
 
     def test_unticked_shots_stay_out(self) -> None:
         [proposal] = self.find(0).proposals
@@ -233,10 +239,16 @@ class DecideTests(Film):
 
     def test_the_same_name_joins_the_entry_and_keeps_its_colour(self) -> None:
         first, second = self.find(0, 1).proposals
-        self.decide(first, name="Jacket", colour="#be3c3c")
-        self.decide(second, name=" jacket ")
+        content = self.decide(first, name="Jacket", colour="#be3c3c")
+        with ColorBibleService(db_path=self.db) as service:
+            [known] = autofill.decided_here(autofill.workspace(self.settings), service, content.proposals)
+        best = next(shot for shot in first.shots if shot.shot == first.best_shot)
+        self.assertEqual((known["name"], known["colour"], known["picture"], known["shots"]), ("Jacket", "#be3c3c", best.crop, [shot.shot for shot in first.shots]))
+        content = self.decide(second, name=" jacket ")
         self.assertEqual(self.assigned(), [0, 1, 2])
         with ColorBibleService(db_path=self.db) as service:
+            [known] = autofill.decided_here(autofill.workspace(self.settings), service, content.proposals)
+            self.assertEqual((known["colour"], known["shots"]), ("#be3c3c", [0, 1, 2]))
             [reference] = service.list_approved_references("film")
         self.assertGreater(json.loads(reference.lab_stats_json)["a"][2], 40)
 
