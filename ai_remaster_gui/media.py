@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import re
 import subprocess
 import sys
 import threading
@@ -978,7 +979,7 @@ def source_section_output_for(settings: dict) -> Path:
     end = section_float(global_settings.get("section_end", ""), 0.0)
     suffix = f"{int(round(start * 1000)):010d}_{int(round(end * 1000)):010d}"
     if repair := source_frames.repair_of(settings):
-        suffix += "_" + repair.replace("@", "-").replace("/", "-")
+        suffix += "_" + re.sub("[@/+]", "-", repair)
     # Section clips are processing masters, not browser previews.
     profile = str(settings.get("cloud", {}).get("intermediate_format", "high") or "high").lower()
     profile = {"h264_standard": "low", "h264_high": "high", "hevc_high": "high", "hevc_lossless": "lossless"}.get(profile, profile)

@@ -138,7 +138,7 @@ function workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint,
         checked: state.settings.global.dust === 'true',
         icon: 'cleanup',
         title: 'Dust & Scratches',
-        body: 'Inspect defect proposals at the chosen video-pipeline position, compare Telea, ProPainter or experimental DART, then explicitly adopt a mask-gated repair. Off by default.',
+        body: 'Finds dust, blotches and scratches, fills them from the neighbouring frames and uses the result. On its page you can look at every find, compare other methods and choose a different result.',
       })}
       ${workflowOptionHtml({
         id: 'globalDetail',
@@ -275,12 +275,12 @@ function overviewSourcePicker(source, global) {
   `;
 }
 
-// Only for a film whose pictures are stored in halves or at an uneven pace.
+// Only for a film whose pictures are stored in halves, squeezed or at an uneven pace.
 function sourceFramesHtml() {
   const frames = state.source_frames || {};
-  if (!frames.text) return '';
+  if (!frames.texts?.length) return '';
   return `
-    <p class="source-frames">${esc(frames.text)}
+    <p class="source-frames">${frames.texts.map((text) => `<span>${esc(text)}</span>`).join(' ')}
       <label><input type="checkbox" ${frames.on ? 'checked' : ''} ${state.running || state.queue_running ? 'disabled' : ''} onchange="useRepairedFrames(this.checked)"> Use the repaired copy</label>
     </p>`;
 }

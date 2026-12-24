@@ -167,7 +167,7 @@ class StabilizeVideoTests(unittest.TestCase):
             subprocess.run(
                 [
                     ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                    "testsrc2=size=160x96:rate=12:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+                    "testsrc2=size=160x96:rate=12:duration=2,setsar=16/15", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
                 ],
                 check=True,
             )
@@ -182,7 +182,7 @@ class StabilizeVideoTests(unittest.TestCase):
                 self.assertEqual(stabilize_video.main_with_args(args), 0)
 
             result = subprocess.run(
-                [ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=codec_name,nb_read_frames", "-of", "json", str(output)],
+                [ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=codec_name,nb_read_frames,sample_aspect_ratio", "-of", "json", str(output)],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -190,6 +190,7 @@ class StabilizeVideoTests(unittest.TestCase):
             stream = json.loads(result.stdout)["streams"][0]
             self.assertEqual(stream["codec_name"], "ffv1")
             self.assertEqual(int(stream["nb_read_frames"]), 24)
+            self.assertEqual(stream["sample_aspect_ratio"], "16:15", "the shape of a picture point stays")
             self.assertTrue(output.with_suffix(output.suffix + ".sig.json").is_file())
             preview = stabilize_video.browser_preview_path(output)
             preview_result = subprocess.run(

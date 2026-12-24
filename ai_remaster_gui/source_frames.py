@@ -1,12 +1,15 @@
-"""Whole pictures at an even pace: what a film file from television, DVD or a phone may lack.
+"""Whole pictures at an even pace, with square points: what a film file from television, DVD or a phone may lack.
 
 Television and DVD store every picture as two halves, odd and even lines. When the halves do not belong to the
 same moment, moving edges look like combs, and no later stage can work with them. NTSC discs spread four film
 pictures over five in this way. Phones write pictures at an uneven pace, which moves the sound against them.
+The points of a television picture are wider or narrower than high, and every stage after this one, the colour
+models included, takes them for square: the film would come out squeezed.
 
 ``look`` tells from a few samples which of these a file has. The answer is kept as the setting ``source_frames``:
 ``as_is``, ``pair@bff@25``, ``whole@tff@25``, ``film@tff@24000/1001`` or ``even@30``, that is what to do, which
-half comes first, and the frame rate afterwards. The working copy of the film is then made with ``filters``.
+half comes first, and the frame rate afterwards. ``square@768x576`` gives the size of the picture with square
+points; it can stand alone or follow another one after a ``+``. The working copy of the film is then made with ``filters``.
 """
 
 from __future__ import annotations
@@ -32,17 +35,29 @@ TEXTS = {
     "whole": "This film is stored in half pictures (interlaced). ARP works on a copy with whole pictures.",
     "film": "This film was stretched to 30 pictures a second for NTSC television. ARP works on a copy with its own 24.",
     "even": "The pictures of this file come at an uneven pace. ARP works on a copy with an even one, so that the sound stays in time.",
+    "square": "This film is stored squeezed, as on DVD, and only the player stretches it. ARP works on a copy in its true shape.",
 }
 
 
 def repair_of(settings: dict) -> str:
     value = str(settings.get("global", {}).get(SETTING, ""))
-    return value if value.split("@")[0] in TEXTS else ""
+    return value if value and all(part.split("@")[0] in TEXTS for part in value.split("+")) else ""
+
+
+def texts(repair: str) -> list[str]:
+    """What is said about a film that needs this."""
+    return [TEXTS[kind] for part in repair.split("+") if (kind := part.split("@")[0]) in TEXTS]
 
 
 def filters(repair: str) -> list[str]:
     """FFmpeg filters for a repair, for the front of the filter chain."""
+    return [step for part in repair.split("+") for step in _filters(part)]
+
+
+def _filters(repair: str) -> list[str]:
     kind, _, rest = repair.partition("@")
+    if kind == "square":
+        return [f"scale={rest.replace('x', ':')}:flags=lanczos", "setsar=1"]
     if kind == "even":
         return [f"fps={rest}:start_time=0:eof_action=pass"]
     first, _, rate = rest.partition("@")
@@ -59,8 +74,27 @@ def filters(repair: str) -> list[str]:
 def look(source: Path, ffmpeg: str, ffprobe: str) -> str:
     """What the file needs."""
     if str(source) not in FOUND:
-        FOUND[str(source)] = _look(source, ffmpeg, ffprobe)
+        needs = [need for need in (_look(source, ffmpeg, ffprobe), _squeezed(source, ffprobe)) if need != AS_IS]
+        FOUND[str(source)] = "+".join(needs) or AS_IS
     return FOUND[str(source)]
+
+
+def _squeezed(source: Path, ffprobe: str) -> str:
+    """The size with square points of a film that is stored without them. It only grows, so that no detail is lost."""
+    command = [
+        ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,sample_aspect_ratio", "-of", "json", str(source),
+    ]
+    try:
+        found = json.loads(subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=True, timeout=60).stdout)
+        stream = found["streams"][0]
+        across, down = map(int, str(stream["sample_aspect_ratio"]).split(":"))
+        width, height, shape = int(stream["width"]), int(stream["height"]), across / down
+    except (OSError, ValueError, LookupError, ZeroDivisionError, subprocess.SubprocessError):
+        return AS_IS
+    if abs(shape - 1) < 0.01 or not 0.2 < shape < 5:  # nobody sees less, and nothing real has more
+        return AS_IS
+    size = (width * shape, height) if shape > 1 else (width, height / shape)
+    return "square@" + "x".join(str(2 * round(side / 2)) for side in size)
 
 
 def _look(source: Path, ffmpeg: str, ffprobe: str) -> str:

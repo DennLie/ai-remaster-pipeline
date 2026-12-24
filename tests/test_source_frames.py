@@ -16,6 +16,7 @@ import numpy as np
 from ai_remaster_gui import film_list, media, source_frames
 from ai_remaster_gui import server as app
 from ai_remaster_gui.runtime_settings import default_settings
+from scripts.stream_copy import stream_format
 
 FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
 WIDTH, HEIGHT = 320, 240
@@ -30,6 +31,11 @@ CLIPS = {
     "video": ("settb=1/50,setpts=N,fps=50,tinterlace=interleave_top,setfield=tff", ("-r", "25", *HALVES)),
     "gaps": ("select='mod(n,7)*mod(n+3,11)'", ("-fps_mode", "vfr", *CODEC)),
     "film": ("null", CODEC),
+    # Stored squeezed: the points are wider than high, narrower than high, and wider in halves that do not fit.
+    "wide": ("setsar=16/15", CODEC),
+    "narrow": ("setsar=8/9", CODEC),
+    "both": ("settb=1/25,setpts=N,phase=mode=t,setfield=tff,setsar=64/45", ("-r", "25", *HALVES)),
+    "nearly": ("setsar=1280/1281", CODEC),
 }
 
 
@@ -68,7 +74,8 @@ class SourceFramesTests(unittest.TestCase):
         self.folder = Path(folder.name)
 
     def test_each_kind_of_file_is_recognised(self) -> None:
-        wanted = {"ntsc": "film@tff@24000/1001", "shifted": "pair@bff@25", "video": "whole@tff@25", "gaps": "even@24", "film": "as_is"}
+        wanted = {"ntsc": "film@tff@24000/1001", "shifted": "pair@bff@25", "video": "whole@tff@25", "gaps": "even@24", "film": "as_is",
+                  "wide": "square@342x240", "narrow": "square@320x270", "both": "pair@bff@25+square@456x240", "nearly": "as_is"}
         found = {name: source_frames.look(make(self.folder, name), FFMPEG, FFPROBE) for name in CLIPS}
         self.assertEqual(found, wanted)
 
@@ -120,6 +127,16 @@ class SourceFramesTests(unittest.TestCase):
 
                 self.assertLess(distance(repaired), 1.5)
                 self.assertGreater(distance(pictures(source)), 2 * distance(repaired))
+
+    def test_a_squeezed_film_gets_its_true_shape(self) -> None:
+        for name, size in (("wide", "342x240"), ("narrow", "320x270"), ("both", "456x240")):
+            with self.subTest(name):
+                source, copy = self.working_copy(name)
+                self.assertEqual(stream_format("ffmpeg", copy)[2:4], tuple(size.split("x")))
+                self.assertEqual(stream_format("ffmpeg", copy)[5], "1:1")
+                self.assertIn(f"square-{size}", copy.name)
+        self.assertEqual(len(source_frames.texts(source_frames.look(source, FFMPEG, FFPROBE))), 2, "halves and shape are both mentioned")
+        self.assertEqual(source_frames.repair_of({"global": {"source_frames": "pair@tff@25+melt@9"}}), "")
 
     def test_a_part_of_a_film_is_repaired_too(self) -> None:
         _source, copy = self.working_copy("video", section_start="1", section_end="3")

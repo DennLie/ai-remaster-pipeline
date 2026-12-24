@@ -24,6 +24,7 @@ from common import ROOT, file_fingerprint, find_ffmpeg, frame_range_input, resol
 from generate_references import build_parser as shot_parser
 from generate_references import detect_shots, probe_video, sample_video
 from intermediate_video import canonical_profile, codec_args as intermediate_codec_args, container_args
+from stream_copy import stream_format
 
 
 DEFAULT_OUTPUT_ROOT = ROOT / "intermediate" / "stabilized"
@@ -274,6 +275,7 @@ def stabilize_shot(
     source_input, trim = frame_range_input(ffmpeg, source, start, end)
     source_input = [*source_input, "-map", "0:v:0"]
     trim = f"{trim},setpts=PTS-STARTPTS,format={pix_fmt}"
+    shape = getattr(args, "_shape", "1")  # of a picture point; the movement filter forgets it
     detect = (
         f"{trim},vidstabdetect=result='{filter_path(tracking_name)}':"
         "shakiness=5:accuracy=15:stepsize=6:mincontrast=0.08"
@@ -298,7 +300,7 @@ def stabilize_shot(
     transform = (
         f"{trim},vidstabtransform=input='{filter_path(transform_name)}':smoothing=0:relative=0:crop=black:"
         f"optzoom=0:zoom={float(args.zoom):.4f}:interpol=bicubic,"
-        f"fps={fps:.10f},setsar=1"
+        f"fps={fps:.10f},setsar={shape}"
     )
     if unreliable:
         print(
@@ -306,7 +308,7 @@ def stabilize_shot(
             "preserving the original shot instead of applying false camera movement.",
             flush=True,
         )
-        video_filter, label = f"{trim},fps={fps:.10f},setsar=1", "writing safe unstabilized fallback"
+        video_filter, label = f"{trim},fps={fps:.10f},setsar={shape}", "writing safe unstabilized fallback"
         (work_dir / transform_name).touch()
     else:
         (work_dir / transform_name).write_text(
@@ -459,6 +461,7 @@ def main_with_args(args: argparse.Namespace) -> int:
     args._scene_reports = []
     args._geometry_scenes = []
     args._width, args._height = info.width, info.height
+    args._shape = stream_format(ffmpeg, source)[5].replace(":", "/")
     pix_fmt = stabilization_pix_fmt(streams["pix_fmt"])
     cache_root = ROOT / ".cache" / "stabilize"
     cache_root.mkdir(parents=True, exist_ok=True)

@@ -5643,13 +5643,13 @@ class PipelineApp:
             found = source_frames.AS_IS
         self.update_settings("global", {source_frames.SETTING: found})
 
-    def source_frames_state(self) -> dict[str, str | bool]:
+    def source_frames_state(self) -> dict[str, str | bool | list[str]]:
         """What Overview says about a film whose pictures need repair; empty for any other film."""
         chosen = self.settings.get("global", {}).get("source", "")
         repair = source_frames.repair_of(self.settings)
         offer = repair or (source_frames.FOUND.get(str(resolve_video_source(chosen)), "") if chosen else "")
-        text = source_frames.TEXTS.get(offer.split("@")[0], "")
-        return {"offer": offer, "text": text, "on": bool(repair)} if text else {}
+        texts = source_frames.texts(offer)
+        return {"offer": offer, "texts": texts, "on": bool(repair)} if texts else {}
 
     def _collect_output(
         self,
