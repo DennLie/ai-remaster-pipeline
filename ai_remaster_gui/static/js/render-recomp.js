@@ -108,10 +108,10 @@ function referenceLuminanceStatusHtml() {
 
 function recompLayerToggles() {
   return `
-    <div class="checks layer-toggles">
+    <div class="checks layer-toggles expert-only">
       <label><input type="checkbox" id="showLayerColor" checked onchange="updateRecompPreview()">Color</label>
       <label><input type="checkbox" id="showLayerOriginal" checked onchange="updateRecompPreview()">Original</label>
-      <label><input type="checkbox" id="showLayerOutpaint" checked onchange="updateRecompPreview()">Outpainted</label>
+      <label ${settings('recomp').outpainted_video ? '' : 'hidden'}><input type="checkbox" id="showLayerOutpaint" checked onchange="updateRecompPreview()">Outpainted</label>
     </div>
   `;
 }
@@ -120,7 +120,7 @@ function recompTimelineHtml() {
   return `
     <div class="timeline">
       <input id="recompScrub" type="range" min="0" max="1000" value="0" oninput="scrubEditorVideo(this.value)">
-      <p class="shot-empty">Use the checkboxes below to inspect the contribution of each layer.</p>
+      <p class="shot-empty expert-only">Use the checkboxes below to inspect the contribution of each layer.</p>
       ${recompLayerToggles()}
     </div>
   `;
@@ -282,7 +282,7 @@ function drawUpscale() {
         ${upscaleSaveRows(s, preview)}
       </section>
     </div>
-    ${upscaleShotBreakdownHtml(s)}
+    <div class="expert-only">${upscaleShotBreakdownHtml(s)}</div>
   `;
 
   bindStageFields('upscale');
@@ -943,9 +943,9 @@ function originalLiveLayerHtml(s, asBase = false) {
 
 function layerPreviewHtml(s) {
   return `
-    <div class="layer-preview-grid">
-      <div><label>Outpainted</label>${s.outpainted_video ? layerVideo(s.outpainted_video, 'layer-outpaint') : missingImage('N/A for colourisation-only')}</div>
-      <div><label>Original, feathered</label>${originalLayerPreviewHtml(s)}</div>
+    <div class="layer-preview-grid expert-only">
+      ${s.outpainted_video ? `<div><label>Outpainted</label>${layerVideo(s.outpainted_video, 'layer-outpaint')}</div>` : ''}
+      <div><label>${s.outpainted_video ? 'Original, feathered' : 'Original'}</label>${originalLayerPreviewHtml(s)}</div>
       <div><label>Color</label>${layerVideo(s.colorized_video, 'layer-colour', colorLayerStyle(s))}</div>
     </div>
   `;

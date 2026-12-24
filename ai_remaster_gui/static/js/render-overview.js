@@ -4,11 +4,17 @@ const OVERVIEW_WORKFLOW_STAGE_KEYS = {
   globalExpandOutpaint:['outpaint'],globalColorize:['shots','references','colour'],
   globalSoundtrack:['audio'],globalUpscale:['upscale'],
 };
+/* Steps that ARP adds by itself. They stand in the list where they run, without a switch. */
+const OVERVIEW_FIXED_STAGES = {
+  scenes: 'Restores the scenes that you set differently.',
+  recomp: 'Puts picture, colours and sound together into one film. ARP does this by itself.',
+  film: 'Saves the finished film in the chosen format. ARP does this by itself.',
+};
 
 function drawGlobal() {
   const global = state.settings.global || {};
   const source = global.source || '';
-  const commercialGuard = global.commercial_model_guard === 'true';
+  const unlocked = global.commercial_model_guard === 'false';
   const denoise = global.denoise === 'true';
   const deflicker = global.deflicker === 'true';
   const cleanup = global.cleanup === 'true';
@@ -20,7 +26,7 @@ function drawGlobal() {
   const soundtrack = global.add_soundtrack === 'true';
   const noProcessing = !denoise && !deflicker && global.enhancement !== 'true' && !cleanup && !stabilize && global.dust !== 'true' && !detail && !expandOutpaint && !colorize && !upscale && !soundtrack;
   const analysis = state.source_analysis || {};
-  const sourceTone = source && !analysis.ready
+  const sourceTone = !source ? '' : !analysis.ready
     ? (analysis.message || 'Analyzing source material')
     : (state.source_monochrome ? 'Source looks black and white' : 'Source appears to contain colour');
 
@@ -41,16 +47,8 @@ function drawGlobal() {
         </section>
       </div>
       ${workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint, colorize, upscale, soundtrack, sourceTone)}
-      <div id="overviewProgressTable">${overviewProgressTable()}</div>
       <p class="overview-rerun-note expert-only">Safe to rerun: completed work is reused when its effective inputs are unchanged. Changed settings, source files, masks, prompts, guides, or upstream outputs invalidate only the affected phase and its downstream results. A phase with Force enabled always reruns.</p>
-      <div class="inline-warning">
-        <label for="globalCommercialModelGuard">
-          <input id="globalCommercialModelGuard" type="checkbox" ${commercialGuard ? 'checked' : ''}>
-          <strong>Commercial model guard (on by default)</strong>
-        </label>
-        Blocks non-commercial and unaudited AI model bundles before they run. This does not certify the footage, other software or output files.
-        See <a href="https://github.com/DennLie/ai-remaster-pipeline/blob/main/docs/commercial-model-guard.md" target="_blank" rel="noopener">licensing notes</a>.
-      </div>
+      ${unlocked ? `<p class="inline-warning">The protection of licences is off. You may not sell what some AI models make. <button type="button" onclick="selectTab('settings')">Go to Settings</button></p>` : ''}
       ${noProcessing ? '<div class="inline-warning"><strong>No processing stages selected.</strong> Choose at least one workflow step, otherwise Run Whole Remaster has nothing to do.</div>' : ''}
       </div>
       <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
@@ -69,17 +67,12 @@ function drawGlobal() {
 
   const workflow=document.querySelector('[data-preprocessing-stages]') || document.querySelector('.workflow-list');
   const ids={denoise:'globalDenoise',deflicker:'globalDeflicker',enhancement:'globalEnhancement',cleanup:'globalCleanup',stabilize:'globalStabilize',dust:'globalDust',detail:'globalDetail',outpaint:'globalExpandOutpaint',colour:'globalColorize',audio:'globalSoundtrack',upscale:'globalUpscale'};
-  for(const key of pipelineOrder().slice().reverse()) {const tile=document.getElementById(ids[key])?.closest('.workflow-stage-tile');if(tile) workflow.prepend(tile);}
+  const order=pipelineOrder();
+  for(const key of [...order.slice(0,7),'scenes',...order.slice(7),'film'].reverse()) {
+    const tile=ids[key] ? document.getElementById(ids[key])?.closest('.workflow-stage-tile') : document.querySelector(`[data-fixed-stage="${key}"]`);
+    if(tile) workflow.prepend(tile);
+  }
   document.getElementById('globalSource').addEventListener('change', saveGlobal);
-  document.getElementById('globalCommercialModelGuard').addEventListener('change', function() {
-    if (!this.checked) {
-      if (!confirm("Disabling the Commercial Model Guard permits non-commercial, academic, and unaudited AI models (e.g., Qwen-Image-2.1, ColorMNet). Outputs generated in this mode cannot be certified commercial-safe under Apache-2.0 / MIT terms. Proceed with benchmark override?")) {
-        this.checked = true;
-        return;
-      }
-    }
-    saveGlobalPipelineOptions();
-  });
   document.getElementById('globalDenoise').addEventListener('change', saveGlobalPipelineOptions);
   document.getElementById('globalDeflicker').addEventListener('change', saveGlobalPipelineOptions);
   document.getElementById('globalEnhancement').addEventListener('change', saveGlobalPipelineOptions);
@@ -178,9 +171,23 @@ function workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint,
         title: 'Upscale',
         body: 'Run the selected AI video upscaler after recomposition, or directly on the selected source section if no earlier processing is selected.',
       })}
+      ${overviewFixedStages()}
       </ol>
     </div>
   `;
+}
+
+function overviewFixedStages() {
+  const rows=((state.phase_progress && state.phase_progress.stages) || []).filter(item=>OVERVIEW_FIXED_STAGES[item.key]);
+  return rows.map(row=>`
+    <li class="workflow-stage-tile" data-fixed-stage="${row.key}"><div class="workflow-paired-row">
+      <div class="workflow-option is-fixed">
+        <span class="workflow-thumb workflow-${row.key}" aria-hidden="true"></span>
+        <strong>${esc(row.stage)}</strong>
+        <span class="workflow-summary">${esc(OVERVIEW_FIXED_STAGES[row.key])}</span>
+      </div>
+      <div class="workflow-stage-progress" data-workflow-stage-status="${row.key}">${workflowStageProgressHtml(row.key,true)}</div>
+    </div></li>`).join('');
 }
 
 function workflowOptionHtml(item) {
@@ -220,7 +227,7 @@ function workflowOptionHtml(item) {
 
 function workflowStageProgressHtml(id,enabled) {
   if(!enabled) return '';
-  const keys=OVERVIEW_WORKFLOW_STAGE_KEYS[id] || [];
+  const keys=OVERVIEW_WORKFLOW_STAGE_KEYS[id] || [id];
   const stages=((state.phase_progress && state.phase_progress.stages) || []).filter(item=>keys.includes(item.key));
   if(!stages.length) return '<div class="workflow-status-entry"><strong>Selected</strong><p>No status reported yet.</p></div>';
   return stages.map(sp=>{
@@ -387,26 +394,4 @@ function overviewActions() {
     </div>
     <div id="overviewPipelineProgress">${progressHtml(progress.percent, progress.label)}</div>
   `;
-}
-
-function overviewProgressTable() {
-  const mappedKeys=Object.values(OVERVIEW_WORKFLOW_STAGE_KEYS).flat();
-  const mappedTitles=new Set(((state.phase_progress && state.phase_progress.stages) || []).filter(item=>mappedKeys.includes(item.key)).map(item=>item.stage));
-  const rows = (state.progress || []).filter(item=>!mappedTitles.has(item.stage)).map(progressRow => {
-    const sp = stageProgressByTitle(progressRow.stage);
-    return `
-      <article class="overview-progress-stage">
-        <header><h3>${esc(progressRow.stage)}</h3><span>Status: ${esc(progressRow.status)}</span></header>
-        ${sp.percent > 0 && sp.percent < 100 ? progressHtml(sp.percent, sp.label) : ''}
-        <p class="expert-only">Latest output: ${esc(progressRow.latest || '—')}</p>
-      </article>
-    `;
-  }).join('');
-
-  return rows ? `
-    <div class="overview-stage-progress-list">
-      <h3>Always included</h3>
-      ${rows}
-    </div>
-  ` : '';
 }

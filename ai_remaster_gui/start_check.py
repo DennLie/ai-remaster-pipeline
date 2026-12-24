@@ -140,10 +140,11 @@ def _downloads(stage_key: str, settings: Settings) -> Iterator[Download]:
 # ── the list ──────────────────────────────────────────────────────────────────
 
 
-def _item(what: str, do: str, steps: Iterable[str], *, page: str = "", stops: bool = True, sizes: Mapping[str, float] | None = None, names: str = "") -> Item:
+def _item(what: str, do: str, steps: Iterable[str], *, page: str = "", stops: bool = True, sizes: Mapping[str, float] | None = None, names: str = "", **here: str) -> Item:
+    """`here` is what the settings offer to mend it on the spot: the environment to install, or the setting to fill in (key)."""
     keys = list(dict.fromkeys(steps))
     return {
-        "what": what, "do": do, "page": page, "stops": stops, "names": names, "keys": keys,
+        "what": what, "do": do, "page": page, "stops": stops, "names": names, "keys": keys, **here,
         "steps": [{"step": TITLES.get(key, key), "size": (sizes or {}).get(key, 0)} for key in keys],
     }
 
@@ -163,18 +164,18 @@ def _programs(settings: Settings, steps: list[str]) -> Iterator[Item]:
     if "upscale" in comfy and "flashvsr" in (settings["upscale"].get("method", "flashvsr"), settings["upscale"].get("cq_finish")) and (warning := flashvsr_hardware_warning()):
         yield _item("This graphics card is too old for the chosen method", warning, ["upscale"], page="upscale")
     if OBJECTS in steps and not _recognises(settings):
-        yield _item("ARP cannot look for objects by itself yet", "The recognition of objects is not installed. Install it in the settings, or draw the objects yourself on the page Color Bible.", [OBJECTS], page="settings", stops=False)
+        yield _item("ARP cannot look for objects by itself yet", "The recognition of objects (Florence-2) is not installed. You can also draw the objects yourself on the page Color Bible.", [OBJECTS], page="settings", stops=False, install="transformers_seg")
     if "colour" in steps and settings.get("colour", {}).get("method") == "osi_masked_lab" and autofill_api.waiting(dict(settings))["masks"] and autofill.installed_tracker(settings) is None:
-        yield _item("The colours of the Color Bible cannot be carried through the film yet", "The program that follows objects (SAM 2.1) is not installed. Install it in the settings.", ["colour"], page="settings")
+        yield _item("The colours of the Color Bible cannot be carried through the film yet", "The program that follows objects (SAM 2.1) is not installed.", ["colour"], page="settings", install="sam2_family")
 
 
 def _permissions(app: Any, settings: Settings, steps: list[str]) -> Iterator[Item]:
     cloud = [key for key in steps if stage_uses_runpod(key, dict(settings.get(key, {})))]
     if cloud and not settings.get("cloud", {}).get("runpod_api_key", "").strip():
-        yield _item("The key for RunPod is missing", "Enter it in the settings, or let these steps run on this computer.", cloud, page="settings")
+        yield _item("The key for RunPod is missing", "You get it from your account at RunPod. Or let these steps run on this computer.", cloud, page="settings", key="cloud.runpod_api_key")
     openai = [key for key in steps if key in ("references", "colour") and settings.get(key, {}).get("method") == "openai"]
     if openai and not settings.get("references", {}).get("openai_api_key", "").strip():
-        yield _item("The key for OpenAI is missing", "Enter it in the settings, or choose another method for these steps.", openai, page="settings")
+        yield _item("The key for OpenAI is missing", "You get it from your account at OpenAI. Or choose another method for these steps.", openai, page="settings", key="references.openai_api_key")
     if "outpaint" in steps and settings["outpaint"].get("outpaint_model") == "h3" and not _on(settings["outpaint"], "h3_license_confirmed"):
         yield _item("The chosen model needs a licence", dm.H3_LICENSE_REQUIRED, ["outpaint"], page="outpaint")
     asked = [key for key in steps if key not in cloud and app.waits_for_consent(key)]
@@ -215,7 +216,8 @@ def _room(settings: Settings, steps: list[str]) -> Iterator[Item]:
 
 
 def steps_of(app: Any, run: Mapping[str, Any]) -> list[str]:
-    """The steps that this run would begin: one, all that are not finished, or those up to the coloured stills."""
+    """The steps that this run would begin: one, all that are not finished, or those up to the coloured stills.
+    The goal "all" is no run: it asks for everything that this film still needs, with the search for objects."""
     if stage_key := str(run.get("stage", "")):
         return [stage_key] if stage_key in TITLES else []
     rows = app.phase_progress()["stages"]
@@ -225,7 +227,7 @@ def steps_of(app: Any, run: Mapping[str, Any]) -> list[str]:
         rows = rows[: order.index("references") + 1]
     steps = [row["key"] for row in rows if row["percent"] < 100]
     colour = app.settings.get("colour", {})
-    if prepare and app.colorize_enabled() and colour.get("method") == "osi_masked_lab" and not autofill_api.waiting(app.settings)["searched"]:
+    if (prepare or run.get("goal") == "all") and app.colorize_enabled() and colour.get("method") == "osi_masked_lab" and not autofill_api.waiting(app.settings)["searched"]:
         steps.append(OBJECTS)
     return steps
 

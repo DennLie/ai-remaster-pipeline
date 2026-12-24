@@ -942,6 +942,7 @@ function dustByItself() {
         <button type="button" data-by-itself="previous">Previous place</button><button type="button" data-by-itself="next">Next place</button>
         <output data-by-itself="status" role="status"></output>
       </div></figcaption><img data-by-itself="picture" alt=""></figure>` : ''}
+    ${enabled && ready && !hand && !found.scratches ? '<p>ARP found no scratches. Do you see one? Then mark it on the picture: open the check by hand and paint over it.</p>' : ''}
     <button type="button" data-by-itself="open">Check and change single places by hand</button>`;
   const part=name=>panel.querySelector(`[data-by-itself="${name}"]`);
   part('use')?.addEventListener('click',async()=>{

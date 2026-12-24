@@ -123,6 +123,12 @@ async function _refreshInner(force = false) {
   if(active==='dust' && document.querySelector('[data-dust-catalog]')?.dataset.dustCatalog!==dustCatalog() && !editing) {
     drawDust(state.stages.find(s=>s.key==='dust'));lastRenderSignature=sig;return;
   }
+  if (!force && document.querySelector('.step-result')) {
+    refreshStepResult();
+    updateRunLogs();
+    lastRenderSignature = sig;
+    return;
+  }
   if (!force && isRestorationComparison() && document.querySelector('.denoise-workspace')) {
     updateDenoiseMatrixStatus();
     if(active==='dust') {dustUpdateStatus?.();dustRefreshByItself();}
@@ -218,7 +224,6 @@ function drawSystem() {
       <div id="systemStatus" class="system-status"></div>
       <div class="actions">
         <button type="button" onclick="refresh(true)">Refresh status</button>
-        ${languageSwitchHtml()}
         <button type="button" class="danger" onclick="quitArp()">Quit</button>
       </div>
       <a class="support-link" href="https://buymeacoffee.com/davidaddis" target="_blank" rel="noreferrer" aria-label="Buy me a coffee"><img src="/media?path=assets/branding/bmc-brand-logo.png" alt="Buy me a coffee"></a>
@@ -321,11 +326,9 @@ function updateOverviewDynamicStatus() {
     progressEl.innerHTML = progressHtml(progress.percent, progress.label);
   }
 
-  const tableEl = document.getElementById('overviewProgressTable');
-  if (tableEl) tableEl.innerHTML = overviewProgressTable();
   for(const el of document.querySelectorAll('[data-workflow-stage-status]')) {
     const input=document.getElementById(el.dataset.workflowStageStatus);
-    if(input) el.innerHTML=workflowStageProgressHtml(input.id,input.checked);
+    if(input || OVERVIEW_FIXED_STAGES[el.dataset.workflowStageStatus]) el.innerHTML=workflowStageProgressHtml(el.dataset.workflowStageStatus,input ? input.checked : true);
   }
 }
 

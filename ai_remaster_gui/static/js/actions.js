@@ -1401,11 +1401,12 @@ async function mergeShot(manifest, index, button = null) {
 }
 
 async function splitShot(manifest, index, button = null) {
-  if (!confirm('Split this shot at its midpoint? Existing generated references for the two halves will be cleared.')) return;
+  const frame = Number(document.getElementById(`shotSplitRange_${index}`)?.value);
+  if (!confirm(`Split this shot at frame ${frame}? The coloured stills of both halves have to be made again.`)) return;
 
   const snap = captureScrollState();
   markShotActionBusy(button, 'Splitting...');
-  const result = await postJson('/api/shot-split', { manifest, index });
+  const result = await postJson('/api/shot-split', { manifest, index, frame });
   if (!result.ok) {
     restoreShotActionButton(button);
     return alert(result.error || 'Could not split shot');
@@ -1592,6 +1593,15 @@ function requestShotThumb(manifest, elementId, frame) {
   ), 60);
 }
 
+function updateShotSplitPreview(manifest, index, frame, dataset) {
+  const picture = Number(frame);
+  const imgId = `shotMiddleImg_${index}`;
+  document.getElementById(`shotSplitLabel_${index}`).textContent = `In between: frame ${picture}`;
+  if (readyShotSheets(manifest)) return paintShotThumb(manifest, imgId, picture, '', true);
+  queueShotPreview(imgId, () => '?manifest=' + encodeURIComponent(manifest) + '&index=' + index
+    + '&time=' + encodeURIComponent(picture / Number(dataset.fps)) + '&frame=' + picture, 80);
+}
+
 function updateShotBoundaryPreview(manifest, index, frame, imgId, labelId, dataset) {
   const label = document.getElementById(labelId);
   const edge = dataset && dataset.edge === 'end' ? 'End' : 'Start';
@@ -1618,10 +1628,7 @@ async function regenerateReference(manifest, index, referenceIndex = 0) {
   const provider = settings('references').method || 'qwen';
   if (provider === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before generating with OpenAI.');
-    active = 'settings';
-    drawTabs();
-    draw();
-    return;
+    return openSettings('openai');
   }
   const snap = captureScrollState();
   const result = await postJson('/api/reference-regenerate', { manifest, index, reference_index: referenceIndex });
@@ -1838,13 +1845,10 @@ async function saveGlobal() {
 }
 
 async function saveGlobalPipelineOptions() {
-  const guardChecked = Boolean(document.getElementById('globalCommercialModelGuard')?.checked);
   const snap = captureScrollState();
   await saveOrSay('/api/settings', {
     stage: 'global',
     values: {
-      commercial_model_guard: String(guardChecked),
-      non_commercial_benchmark_override: String(!guardChecked),
       denoise: String(document.getElementById('globalDenoise').checked),
       deflicker: String(document.getElementById('globalDeflicker').checked),
       enhancement: String(document.getElementById('globalEnhancement').checked),
@@ -2093,17 +2097,11 @@ async function runStage(key) {
   if (active === key && !await saveStage(key)) return;  // the fields of another page are not settings of this step
   if (key === 'references' && (settings('references').method || 'qwen') === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before running OpenAI Reference Generation.');
-    active = 'settings';
-    drawTabs();
-    draw();
-    return;
+    return openSettings('openai');
   }
   if (key === 'colour' && (settings('colour').method || 'deepexemplar') === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before running OpenAI Cloud Colorization.');
-    active = 'settings';
-    drawTabs();
-    draw();
-    return;
+    return openSettings('openai');
   }
   if (!(await confirmOverwrite(key))) return;
 
@@ -2250,8 +2248,8 @@ async function deleteCacheFile(path) {
 }
 
 async function clearCacheCategory(category, title) {
-  const message = 'Clear every cached file in "' + title + '"?\n\n'
-    + 'This removes generated intermediate files in that category and cannot be undone.';
+  const message = category === 'output' ? 'Delete all finished films? They are gone then, and this cannot be undone.'
+    : 'Delete all files in "' + title + '"?\n\n' + 'ARP has to compute them again when it needs them.';
   if (!confirm(message)) return;
 
   const result = await postJson('/api/cache-delete', { category });
@@ -2263,10 +2261,9 @@ async function clearCacheCategory(category, title) {
 }
 
 async function clearAllCache() {
-  const message = 'Clear ALL ARP cached/intermediate files?\n\n'
-    + 'This deletes generated previews, Clean Up chunks, outpaint chunks, prepared videos, references, colorized intermediates, and manifests. '
-    + 'Source videos, installed tools, and downloaded models are left alone.\n\n'
-    + 'This cannot be undone.';
+  const message = 'Delete all temporary files?\n\n'
+    + 'ARP has to compute them again when you go on with a film. That can take many hours.\n\n'
+    + 'Your films, the finished films, the coloured stills and the lists of shots stay.';
   if (!confirm(message)) return;
 
   const result = await postJson('/api/cache-delete', { all: true });
@@ -2499,28 +2496,6 @@ async function fixMarkedShots() {
   draw(false);
 }
 
-async function saveCommercialPolicySettings() {
-  const guardChecked = Boolean(document.getElementById('setCommercialGuard')?.checked);
-  const autoFreeChecked = document.getElementById('setAutoFreeVram') ? Boolean(document.getElementById('setAutoFreeVram').checked) : true;
-  const res = await postJson('/api/settings', {
-    stage: 'global',
-    values: {
-      commercial_model_guard: String(guardChecked),
-      non_commercial_benchmark_override: String(!guardChecked),
-      auto_free_vram: String(autoFreeChecked),
-      company_revenue_under_10m_usd: String(Boolean(document.getElementById('setRevenueUnder10m')?.checked)),
-      qwen_2511_audited: String(Boolean(document.getElementById('setQwen2511Audited')?.checked)),
-      ic_lora_audited: String(Boolean(document.getElementById('setIcLoraAudited')?.checked)),
-      gemma_encoder_audited: String(Boolean(document.getElementById('setGemmaAudited')?.checked)),
-      weight_vgg19_audited: String(Boolean(document.getElementById('setVgg19Audited')?.checked)),
-      color_bible_db: String(document.getElementById('setColorBibleDb')?.value || 'manifests/color_bible.db').trim(),
-    },
-  });
-  if (!res.ok) return alert(res.error || 'Could not save policy settings.');
-  state = await api(stateUrl());
-  drawSettings();
-}
-
 async function freeVramNow() {
   const btn = document.getElementById('freeVramBtn');
   if (btn) btn.disabled = true;
@@ -2560,7 +2535,7 @@ async function installModelEnv(envName, isNonCommercial = false) {
     }
   }
 
-  const statusEl = document.getElementById('modelEnvInstallStatus_' + envName)
+  const statusEl = document.querySelector(`[data-env-status="${envName}"]`)
     || document.getElementById('osiSam2Status')
     || document.getElementById('osiKeyframeSegStatus')
     || document.getElementById('cbKeyframeSegStatus');
@@ -2576,7 +2551,7 @@ async function installModelEnv(envName, isNonCommercial = false) {
     }
     state = await api(stateUrl());
     if (typeof draw === 'function') draw(false);
-    const refreshedStatusEl = document.getElementById('modelEnvInstallStatus_' + envName)
+    const refreshedStatusEl = document.querySelector(`[data-env-status="${envName}"]`)
       || document.getElementById('osiSam2Status');
     if (refreshedStatusEl) {
       refreshedStatusEl.textContent = res.message || ('Installing ' + envName + '... see Logs for progress.');

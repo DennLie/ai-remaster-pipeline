@@ -154,15 +154,19 @@ async function readyToStart(run) {
   return answer === '';
 }
 
-function missingHtml(missing) {
-  const pages = { settings: 'Settings', cache: 'Cached Files', output: 'Output' };
+const missingPage = page => ({ settings: 'Settings', cache: 'Cached Files', output: 'Output' })[page] || stage(page)?.title || page;
+
+const missingButton = item => item.page && item.page !== active
+  ? `<button type="button" data-choice="${esc(item.page)}">${esc(`Go to ${missingPage(item.page)}`)}</button>` : '';
+
+function missingHtml(missing, button = missingButton) {
   return `<ul class="missing-list">${missing.map(item => `
     <li class="${item.stops ? 'stops' : ''}">
       <strong>${esc(item.what)}</strong>
       <ul>${item.steps.map(({ step, size }) => `<li><span>${esc(step)}</span>${size ? ` <small>${esc(`about ${size} GB`)}</small>` : ''}</li>`).join('')}</ul>
       <p>${esc(item.do)}</p>
       ${item.names ? `<p class="expert-only field-help" translate="no">${esc(item.names)}</p>` : ''}
-      ${item.page && item.page !== active ? `<button type="button" data-choice="${esc(item.page)}">${esc(`Go to ${pages[item.page] || stage(item.page)?.title || item.page}`)}</button>` : ''}
+      ${button(item)}
     </li>`).join('')}</ul>`;
 }
 

@@ -118,10 +118,10 @@ function showGerman() {
   }
 }
 
-/* The button that changes the language says so in the other one. */
+/* Each language is named in itself. */
 function languageSwitchHtml() {
-  const [key, name] = programLanguage() === 'de' ? ['en', 'English'] : ['de', 'Deutsch'];
-  return `<button type="button" lang="${key}" translate="no" onclick="changeLanguage('${key}')">${name}</button>`;
+  return `<select class="language-choice" aria-label="Language" onchange="changeLanguage(this.value)">${[['de', 'Deutsch'], ['en', 'English']]
+    .map(([key, name]) => `<option value="${key}" lang="${key}" translate="no" ${programLanguage() === key ? 'selected' : ''}>${name}</option>`).join('')}</select>`;
 }
 
 if (programLanguage() === 'de') showGerman();

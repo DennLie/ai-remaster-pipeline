@@ -54,8 +54,8 @@ test('texts with numbers, names and several parts are translated', () => {
   assert.equal(german('50% complete'), '50 % fertig');
   assert.equal(german('Film 2 of 5: Reference Generation is running'), 'Film 2 von 5: Farbbilder läuft');
   assert.equal(german('Not licensed for commercial use: the methods selected for Upscaling, Colorization'),
-    'Nicht kommerziell erlaubt: das gewählte Verfahren bei Hochskalieren, Einfärben');
-  assert.equal(german('HQDN3D · Balanced, not rendered'), 'HQDN3D · Ausgewogen, noch nicht berechnet');
+    'Nicht kommerziell erlaubt: das gewählte Verfahren bei Vergrößern, Einfärben');
+  assert.equal(german('HQDN3D · Balanced, not rendered'), 'Schnell (HQDN3D) · Ausgewogen, noch nicht berechnet');
   assert.equal(german('Motion check · dust, blotches and scratches · [Operational]'), 'Vergleich mit Nachbarbildern · Staub, Flecken und Kratzer · [einsatzbereit]');
   assert.equal(german('Dust & Scratches stopped with an error'), '„Staub & Kratzer“ ist mit einem Fehler stehen geblieben');
   assert.equal(german('The Kid.mkv: Colorization stopped with an error'), 'The Kid.mkv: „Einfärben“ ist mit einem Fehler stehen geblieben');

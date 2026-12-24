@@ -77,6 +77,15 @@ def color_reference_outputs(manifest_text: str) -> list[str]:
     rows = read_manifest(manifest)
     return [item.get("color_reference", "") for row in rows for item in reference_items(row) if item.get("color_reference")]
 
+def shots_without_still(manifest_text: str) -> list[int]:
+    """The shots that are to be coloured but have no still in the list."""
+    if not manifest_text or not resolve(manifest_text).is_file():
+        return []
+    return [
+        index for index, row in enumerate(read_manifest(resolve(manifest_text)))
+        if (row.get("enabled") or "true").strip().lower() != "false" and not any(item.get("color_reference") for item in reference_items(row))
+    ]
+
 def shot_views(settings: dict[str, dict[str, str]], view: str) -> dict[str, object]:
     """Manifest paths for every shot tab, but rows only for the open one (view)."""
     shots_settings = settings.get("shots", {})
@@ -826,6 +835,22 @@ def extract_reference_frame(manifest_text: str, index: int, seconds: float, fram
     return {**values, "reference_index": str(reference_index)}
 
 
+def give_missing_stills(manifest_text: str) -> None:
+    """Take the middle picture of every shot without a still, such as the halves of a split shot. Without one a shot is passed over."""
+    missing = shots_without_still(manifest_text)
+    if not missing:
+        return
+    manifest = resolve(manifest_text)
+    fps = manifest_fps(manifest)
+    spans = manifest_frame_spans(manifest, read_manifest(manifest), fps)
+    for index in missing:
+        frame = sum(spans[index]) // 2
+        try:
+            extract_reference_frame(manifest_text, index, frame / fps, frame)
+        except (OSError, RuntimeError) as exc:
+            state.APP.log.append(f"Shot {index + 1} has no still yet: {exc}")
+
+
 STILL_HELPS = {"GREY", "OTHER_COLOUR", "COLOUR_JUMP", "NOT_IN_STILL"}
 
 
@@ -1264,7 +1289,7 @@ def merge_manifest_shots(manifest_text: str, index: int) -> dict[str, str]:
     return {"manifest": rel(manifest), "removed_reference": removed.get("source_reference", ""), "new_end": rows[index].get("end", "")}
 
 @manifest_edit
-def split_manifest_shot(manifest_text: str, index: int, seconds: float | None = None) -> dict[str, str]:
+def split_manifest_shot(manifest_text: str, index: int, seconds: float | None = None, frame: int | None = None) -> dict[str, str]:
     manifest = resolve(manifest_text)
     source_video, fieldnames, rows = read_manifest_details(manifest)
     if index < 0 or index >= len(rows):
@@ -1282,6 +1307,8 @@ def split_manifest_shot(manifest_text: str, index: int, seconds: float | None = 
     if end <= start:
         raise RuntimeError(f"Shot {index + 1} cannot be split because its duration is not valid.")
 
+    if frame is not None:
+        seconds = frame / fps
     split_at = (start + end) / 2 if seconds is None else float(seconds)
     split_at = max(start + 0.001, min(end - 0.001, split_at))
     if end - start < 0.1:

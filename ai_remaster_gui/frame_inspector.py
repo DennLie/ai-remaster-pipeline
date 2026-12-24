@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .config import ROOT, SCRIPTS
-from .media import pipeline_source_text
+from .models import STAGES
 from .paths import rel, resolve, resolve_video_source
 
 if str(SCRIPTS) not in sys.path:
@@ -109,11 +109,11 @@ def _sources(app, stage: str) -> tuple[Path, Path]:
         if info.get('exists') != 'true':
             raise FileNotFoundError('Run Detail Enhancement first and reload the comparison.')
         before, after = info['source'], info['output']
-    elif stage == 'denoise':
-        before = pipeline_source_text(app.settings)
-        after = app.denoise_output()
+    elif stage in ('denoise', 'deflicker', 'enhancement'):
+        before = app.processing_input(stage)
+        after = {'denoise': app.denoise_output, 'deflicker': app.deflicker_output, 'enhancement': app.enhancement_output}[stage]()
         if not after or not resolve(after).is_file():
-            raise FileNotFoundError('Run Remove Noise first and reload the comparison.')
+            raise FileNotFoundError(f"Run {next(item.title for item in STAGES if item.key == stage)} first and reload the comparison.")
     elif stage == 'dust':
         app.validate_dust_adoption()
         before, after = app.stabilized_source_for_downstream(), app.dust_output()
@@ -196,7 +196,7 @@ def inspection(app, stage: str, frame: int) -> dict:
         'stage': stage, 'frame': frame, 'frames': source_meta['frames'],
         'fps': source_meta['fps'], 'width': source_meta['width'],
         'height': source_meta['height'],
-        'before': original, 'after': processed,
+        'before': original, 'after': processed, 'before_video': rel(src), 'after_video': rel(dst),
         'exact': True, 'note': 'Original and processed images use decoded frame ordinals.'
     }
 

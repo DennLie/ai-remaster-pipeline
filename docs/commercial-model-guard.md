@@ -4,7 +4,8 @@ The [model licence audit](model-license-audit.md) and its
 [machine-readable inventory](model-license-inventory.json) describe the
 primary-source evidence and unresolved model-chain issues.
 
-The **Commercial model guard** option on the **Overview** tab enables a
+The **Commercial model guard** (**Use only AI models that are allowed for
+commercial use** on the **Settings** tab) enables a
 conservative *model selection* preflight for GUI and HTTP-launched workflows.
 It is **ON by default (`True`)** as of Phase 1 to guarantee out-of-the-box
 compliance safety. Any selected generative backend without an audited,

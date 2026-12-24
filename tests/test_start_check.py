@@ -133,6 +133,7 @@ class StartCheckTests(StartCheckCase):
         self.assertEqual(self.said(stage="outpaint"), {})
         self.settings["references"].update(method="openai", openai_api_key="")
         self.assertEqual(self.said(stage="references"), {"The key for OpenAI is missing": ["references"]})
+        self.assertEqual(self.look(stage="references")["missing"][0]["key"], "references.openai_api_key", "the settings offer the field for it")
 
     def test_what_makes_a_run_worse_does_not_stop_it(self) -> None:
         self.graphics.return_value = {"cuda": {"available": False}}
@@ -155,6 +156,16 @@ class StartCheckTests(StartCheckCase):
         self.assertEqual(item["steps"], [{"step": "Find objects for the Color Bible", "size": 1.6}])
         self.settings["colour"]["method"] = "ltx"
         self.assertEqual(self.said(goal="prepare"), {})
+
+    def test_the_settings_ask_for_everything_that_is_still_open(self) -> None:
+        self.comfy_missing.return_value = ("ComfyUI is not installed", "Install it.")
+        self.searched = {"searched": False, "open": 0, "masks": 0}
+        self.recogniser.return_value = {"available": False}
+        objects = "ARP cannot look for objects by itself yet"
+        self.assertEqual({what: keys for what, keys in self.said(goal="all").items() if "download" not in what},
+                         {"ComfyUI is not installed": ["outpaint", "upscale"], objects: [start_check.OBJECTS]})
+        self.assertEqual([item["install"] for item in self.look(goal="all")["missing"] if item["what"] == objects], ["transformers_seg"])
+        self.assertNotIn(objects, self.said(goal="finish"), "a run that finishes the film does not look for objects")
 
     def test_licences_formats_and_masks(self) -> None:
         self.settings["outpaint"].update(outpaint_model="h3", h3_license_confirmed="false")

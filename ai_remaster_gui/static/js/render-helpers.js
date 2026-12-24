@@ -135,7 +135,7 @@ const FIELD_DESCRIPTIONS = {
   'outpaint.offset_y':
     'Shift the source vertically for the whole video before outpainting. Positive values move it down; negative values move it up. Chunks inherit this unless overridden.',
   'references.method':
-    'Still reference generator for keyframe images. Qwen 2511 uses ComfyUI with Color Bible prompting; DDColor runs locally (Apache-2.0, no ComfyUI).',
+    'How the coloured stills are made. The first method needs no other program and may be used commercially.',
   'references.reference_runner':
     'Controls how Qwen 2511 and DDColor route shots. Guided only uses the chosen Method on every shot; Auto drafts unmapped shots with local DDColor; DDColor only forces Apache-2.0 drafts.',
   'references.ddcolor_model':
@@ -151,7 +151,7 @@ const FIELD_DESCRIPTIONS = {
   'references.confidence_threshold':
     'Color Bible assignments below this confidence score trigger human review before colorizing the shot still.',
   'colour.method':
-    'Propagates still reference colours across every video frame. OSI Masked LAB is the commercial-safe local default; ComfyUI/cloud methods handle legacy alternatives.',
+    'How the colours of the stills reach every picture of the film. The first method needs no other program and may be used commercially.',
   'colour.masks_dir':
     'Optional shot masks folder override. Leave blank to auto-detect *.masks.npz under intermediate/shot_masks.',
   'colour.image_segmenter':
@@ -179,7 +179,7 @@ const FIELD_DESCRIPTIONS = {
   'colour.use_half_resolution':
     'DeepExemplar node option. Keep this separate from Processing scale: Processing scale changes the input video size, while this asks the node to work internally at half resolution.',
   'recomp.temperature':
-    'Color temperature in Kelvin. 6500K is neutral; lower values warm the colour layer, higher values cool it.',
+    'To the left the colours get warmer, like lamplight; to the right cooler, like shade.',
   'recomp.saturation':
     'Color layer saturation as a percentage before chroma is blended onto the luminance of the base composite.',
   'recomp.color_opacity':
@@ -203,7 +203,7 @@ const FIELD_DESCRIPTIONS = {
   'recomp.native_source_resolution':
     'Off: the composite comes out at the outpainting resolution, which is the usual way to keep working. On: the outpainted canvas is scaled up (or down) around the original source instead, so the source overlays it pixel for pixel at its native resolution, with any trim or extend taken into account. Only the generated sides are resampled; the source loses nothing but the re-encode. The feather width scales with the canvas.',
   'upscale.method':
-    'FlashVSR is the fast refiner. SeedVR2 is a higher-quality one-step video restoration model with heavier VRAM requirements. LTX 2.5 uses a creative 2x Pixel Spatial Upscaler IC-LoRA. The CQ Enhancer is a strongly generative restoration pass at 720p, followed by one of the other upscalers; it can redraw faces. Preview identity-critical archival shots before a full run.',
+    'Start with the fast method. The ones that invent or paint details can change faces: make a preview first.',
   'upscale.flashvsr_mode':
     'tiny = fastest, but its distilled decoder can smear fine motion such as lips. ' +
     'full = real VAE decoder with the best fidelity for faces and small movements, slowest. ' +
@@ -495,13 +495,32 @@ function selectFieldHtml(key, label, kind, value, tooltip = '', opts = {}) {
     .filter(option => RETIRED_OPTIONS[key] !== option || value === option)
     .map(option => {
       const reason = opts.blocked?.[option];
-      return `<option value="${esc(option)}" ${isSelected(option) ? 'selected' : ''}${reason ? ` disabled title="${esc(reason)}"` : ''}>${esc(selectOptionLabel(key, option))}${reason ? ' (not for commercial use)' : ''}</option>`;
+      return `<option value="${esc(option)}" ${isSelected(option) ? 'selected' : ''}${reason ? ` disabled title="${esc(reason)}"` : ''}>${esc((key === 'method' && METHOD_IN_WORDS[option]) || selectOptionLabel(key, option))}${reason ? ' (not for commercial use)' : ''}</option>`;
     })
     .join('');
   const title = tooltipTitle(tooltip);
   const disabledAttr = opts.disabled ? ' disabled' : '';
-  return `<label${title}>${label}</label><select data-field="${key}"${disabledAttr}${title}>${options}</select>`;
+  const realName = key === 'method' && METHOD_IN_WORDS[value] ? `<small class="field-help expert-only">${esc(selectOptionLabel(key, value))}</small>` : '';
+  return `<label${title}>${label}</label><select data-field="${key}"${disabledAttr}${title}>${options}</select>${realName}`;
 }
+
+/* What a method does, for the choice on the step's page. Its real name stands below, under "Advanced settings". */
+const METHOD_IN_WORDS = {
+  ddcolor: 'ARP chooses the colours (commercial use allowed)',
+  qwen: 'By your words and the Color Bible',
+  qwen21: 'By your words, newer method',
+  openai: 'On the internet, by OpenAI (costs money)',
+  osi_masked_lab: 'Adds only colour (commercial use allowed)',
+  deepexemplar: 'From the first coloured still, older method',
+  colormnet: 'From the first coloured still, newer method',
+  cmnet2: 'From all coloured stills of a shot',
+  both: 'Both methods that use the first coloured still',
+  ltx: 'Paints colour and brightness anew',
+  flashvsr: 'Fast',
+  seedvr2: 'Better, needs much graphics memory',
+  ltx25: 'Invents details, double size',
+  ltx25cq: 'Paints details anew, can change faces',
+};
 
 function selectOptionLabel(key, option) {
   if (key === 'defect_detector' || key === 'detector') {
@@ -610,7 +629,6 @@ const RANGE_FIELD_UNITS = {
   edge_bottom: ' px',
   feather_pixels: ' px',
   saturation: '%',
-  temperature: ' K',
   color_opacity: '%',
   color_luminance: '%',
   ltx_chunk_seconds: ' s',
@@ -620,6 +638,12 @@ const RANGE_NUDGE_FIELDS = new Set(['chunk_seconds', 'source_fidelity', 'edge_le
 
 function rangeDisplayValue(key, value) {
   const number = Number(value);
+  // 2500 to 9500 Kelvin, 6500 is neutral. The number itself stands beside the buttons, under "Advanced settings".
+  if (key === 'temperature') {
+    if (number === 6500) return 'neutral';
+    return number < 6500 ? `${Math.ceil((6500 - number) / 40)}% warmer` : `${Math.ceil((number - 6500) / 30)}% cooler`;
+  }
+  if (key === 'osi_anchor_strength') return `${Math.round(number * 100)}%`;
   const shown = Number.isFinite(number) && Number.isInteger(number) ? String(number) : String(value);
   return shown + (RANGE_FIELD_UNITS[key] || '');
 }
@@ -630,7 +654,7 @@ function rangeFieldHtml(key, label, kind, value, tooltip = '') {
   const nudgeAmount = step || '1';
   const title = tooltipTitle(tooltip);
   const controls = hasNudge ? `
-    <div class="pixel-nudge-row">
+    <div class="pixel-nudge-row${key === 'temperature' ? ' expert-only' : ''}">
       <button type="button" onclick="nudgeRangeField('${key}',-1)">-${esc(nudgeAmount)}</button>
       <input
         id="${key}Input"
@@ -916,6 +940,7 @@ function drawStage(st) {
   const expected = (state.expected_outputs && state.expected_outputs[st.key]) || [];
   const sp = stageProgress(st.key);
 
+  if (stepResultFirst(st.key)) return drawStepResult(st);
   if (st.key === 'denoise') return drawDenoise(st, s, expected, sp);
   if (st.key === 'deflicker') return drawDenoise(st, s, expected, sp);
   if (st.key === 'enhancement') return drawDenoise(st, s, expected, sp);

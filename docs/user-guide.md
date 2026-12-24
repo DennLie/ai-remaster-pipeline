@@ -116,15 +116,15 @@ python -m ai_remaster_gui
 
 The GUI opens as a local web app. It checks ComfyUI at `http://127.0.0.1:8188`; if ComfyUI is configured but not running, ARP can start it in its own console window so you can watch ComfyUI load and render in real time.
 
-ComfyUI runs in that separate console window, where its startup, progress, and any import/custom-node errors are visible live. ARP also records the launch command to `output/logs/comfyui-startup.log` (viewable from Settings → Log file).
+ComfyUI runs in that separate console window, where its startup, progress, and any import/custom-node errors are visible live. ARP also records the launch command to `output/logs/comfyui-startup.log` (viewable from Settings → Advanced settings → ComfyUI).
 
 Set `AI_REMASTER_NO_COMFY_AUTOSTART=1` if you want to manage ComfyUI yourself.
 
-The page is shown in German or English, following the language of the browser. **Settings → System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
+The page is shown in German or English, following the language of the browser. The other one is chosen at the top of **Settings**; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
 
 ### RunPod cloud compute
 
-Every processing page has a **Compute** selector. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.
+Every processing page has a **Compute** selector. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, under **Advanced settings → Cloud Compute**, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.
 
 Portable network storage is the default. It is independent of a physical GPU host, so ARP can replace an unavailable Pod and mount the same models and results on another compatible worker. Leave the volume ID blank and ARP creates it once in the configured data centre, then records both the volume and replacement Pod IDs automatically. The default is 100 GB standard storage in `EU-RO-1`; the Settings page shows the recurring rate before use. Choose a host-tied Pod volume instead if lower short-term storage cost matters more than portability. A network volume is data-centre-specific, so the GPU pool should contain several compatible cards available in that region.
 
@@ -171,19 +171,19 @@ Working files go to `intermediate/`, shot lists to `manifests/` and finished fil
 
 ### Commercial route
 
-The **Commercial model guard** is on by default. It refuses to start a stage whose model is not cleared. The presets of a new film pass it. If you selected something else, the **Next** line says so and **Use permitted methods** switches back. These choices pass:
+The **Commercial model guard** is on by default; in **Settings** it is the tick **Use only AI models that are allowed for commercial use**. It refuses to start a stage whose model is not cleared. The presets of a new film pass it. If you selected something else, the **Next** line says so and **Use permitted methods** switches back. These choices pass:
 
 | Stage | Choose | Notes |
 |---|---|---|
 | Clean Up | DeVignette | AI DeScratch is non-commercial. Dearchive is an LTX model, see below. |
 | Stabilization, Shot Detection, Recomposition | any setting | No AI model involved. |
 | Outpainting | LTX, after the confirmations below | Blocked until then. Wan VACE and MiniMax H3 stay blocked. |
-| Reference Generation | **Method: DDColor** (preset) | Qwen 2511 is blocked until you tick **Qwen Image Edit 2511 audited** in Settings. |
+| Reference Generation | **Method: DDColor** (preset) | Qwen 2511 is blocked until you tick **Qwen Image Edit 2511 audited** in Settings, under **Advanced settings → Licences of single AI models**. |
 | Color Bible | Florence-2 and SAM 2.1 (preset) | Both are optional; without them you paint objects by hand. |
 | Colorization | **Method: OSI Masked LAB** (preset) | |
 | Upscaling | FlashVSR or SeedVR2 | Only the model files listed in the audit. The LTX 2.5 CQ Enhancer stays blocked: its LoRA has no licence. |
 
-**LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings: **Company revenue < $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. Before you tick them:
+**LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings, under **Advanced settings → Licences of single AI models**: **Company revenue under $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. Before you tick them:
 
 - **Revenue:** the revenue of affiliated companies counts too.
 - **LoRA:** the Dearchive LoRA links to a licence that does not exist. Ask its author first.
@@ -209,9 +209,13 @@ While no repair stage is switched on and nothing has been made yet, the **Next**
 
 ![Overview tab](../assets/screenshots/walkthrough/arp-walkthrough-overview.jpg)
 
+### The result of a repair step
+
+**Remove Noise**, **Light Deflicker**, **Detail Enhancement** and **Stabilization** open with what they made: **Before** and **After** at nine places of the film, as pictures, or as short pieces of the film where a still would show nothing. **Looks good** leads back to Overview. **Try another method** opens the comparison desk that the next sections describe; **Back to the result** closes it. A step that has not run yet, or whose settings have changed since, says so and offers to run it.
+
 ### Remove Noise
 
-Enable **Remove Noise** on Overview, then open its tab. The recommended method, **Along the motion**, compares every picture with its neighbours, measures the noise by itself and needs only a strength. **Run Remove Noise** renders one selected method/preset. **Render all 9 variants** instead runs all three methods—Along the motion, HQDN3D and NLMeans—at Gentle, Balanced and Strong settings. The nine output videos are independent, preserve the source timing/geometry and are stored under `intermediate/denoised/`. Repeated batch runs reuse completed videos only when the source fingerprint, method, strength and intermediate master profile still match. This runs on the processor and, for long films or lossless profiles, can take substantial time and disk space. The selected single-method settings are not overwritten by the batch.
+Enable **Remove Noise** on Overview, then open its tab and press **Try another method**. The recommended method, **Along the motion**, compares every picture with its neighbours, measures the noise by itself and needs only a strength. **Run Remove Noise** renders one selected method/preset. **Render all 9 variants** instead runs all three methods—Along the motion, HQDN3D and NLMeans—at Gentle, Balanced and Strong settings. The nine output videos are independent, preserve the source timing/geometry and are stored under `intermediate/denoised/`. Repeated batch runs reuse completed videos only when the source fingerprint, method, strength and intermediate master profile still match. This runs on the processor and, for long films or lossless profiles, can take substantial time and disk space. The selected single-method settings are not overwritten by the batch.
 
 **Create frame grids as ZIP** creates a frame-index-aligned quality-review contact sheet from the completed variants for the *currently selected source*. Leave the frame input blank to choose about 10%, 50% and 90% of the clip automatically, or enter one to five different, 1-based frame numbers such as `1, 24, 72`. Click **Download ZIP** when rendering finishes. The ZIP is stored under `output/denoise_comparisons/` and contains `overview_all_frames.png` (all chosen frames side by side), a separate labelled method/preset grid per frame, uncompressed-resolution pixel-difference PNGs, `measurement.csv`, and a README. The grids themselves are downscaled so all nine rows remain readable. The individual difference PNGs retain the source dimensions, but their colors are deliberately amplified (32× + gamma) for visibility. The numerical measures are unamplified; neither pixel differences nor those measures prove that noise was removed or fine film grain was preserved. Use the original-versus-result stills for that judgment.
 
@@ -414,7 +418,7 @@ If you use ComfyUI portable, select either the inner folder that contains `main.
 
 ### Shot Detection
 
-Review the detected shots, inspect start/middle/end frames, merge shots that should share a reference, and nudge shot boundaries frame by frame.
+Review the detected shots, inspect start/middle/end frames, merge shots that should share a reference, and nudge shot boundaries frame by frame. To split a shot, move the middle slider to the picture where the new shot begins, then press **Split at this picture**. Both halves get a new still from their middle, and Reference Generation counts as open until they are coloured.
 
 If **Single Scenes** has found the scenes of this film already, Shot Detection takes them over instead of searching again, with every split and join you made there. A long scene can still get a second still where its picture has changed. A finished shot list stays as it is when you change the scenes later; the page then says so and offers **Divide the film like there**, which keeps the coloured still of every shot that begins and ends as before. With search settings of its own, or with **Regenerate**, Shot Detection searches for itself.
 
@@ -438,14 +442,14 @@ Pick the primary reference frame inside each shot, regenerate individual Qwen/Op
 
 An image model can make the same jacket grey in one shot and brown in the next. In the Color Bible you decide once which colour it has, and it gets that colour in every shot. ARP looks for the objects, you decide; nothing is coloured before that.
 
-1. **Find objects.** ARP looks through the stills for what is in **Look for** (clothes, vehicles and so on; add words separated by commas) and recognises the same object in other shots. This needs Florence-2, which you install once in Settings. With SAM 2.1 installed as well, Florence-2 only finds the places and SAM 2.1 draws the outlines, which is much faster and more exact. Without Florence-2, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
+1. **Find objects.** ARP looks through the stills for what is ticked under **Look for** (clothes, cars and so on; with the advanced settings you can add words of your own, separated by commas) and recognises the same object in other shots. This needs Florence-2; **Install the recognition** on the page does that once. With SAM 2.1 installed as well, Florence-2 only finds the places and SAM 2.1 draws the outlines, which is much faster and more exact. Without Florence-2, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
 2. **Decide on colours.** Each card shows one object, the shots it is in and the colours the stills gave it. Name it, pick the right colour, untick shots where it is something else, then press **Use in … shots**. **Not useful** puts it aside. Give the same name twice to join two cards into one entry.
 3. **Make masks.** A mask tells ARP where the object is in every frame. SAM 2.1 follows it if installed; otherwise ARP follows the motion of the picture, which suits calm shots.
 4. **Colourise.** Only the shots concerned are coloured again.
 
 Look through the cards yourself: recognition misses objects, especially people who are small or in a crowd. A colour you choose here is a decision, not a historical fact.
 
-**All entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely.
+**Advanced: all entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely.
 
 ### Colorization
 
@@ -489,6 +493,10 @@ A film that was only restored stays a working file at first (**As ARP works with
 
 ![Output tab](../assets/screenshots/walkthrough/arp-walkthrough-output.jpg)
 
+### Cached Files
+
+Shows how much room the files take that ARP made on the way, one line for each step; **Show the files** names them. **Delete temporary files** deletes what ARP can make again, and never a finished film. Those stand in a group of their own, **Finished films**, with their own button.
+
 ### Upscaling and source motion
 
 The Upscaling page offers four backends. **FlashVSR** remains the fast, established refiner. **SeedVR2** is a heavier one-step video restoration model; the practical default is its 3B FP8 model with five-frame batches for temporal consistency, VAE tiling, VRAM preservation, and balanced BlockSwap. SeedVR2 models download automatically on first use. **LTX 2.5 Pixel Spatial** uses Lightricks' official 2x IC-LoRA with the 2.5 distilled transformer; it synthesizes fine detail from a half-resolution reference and is therefore slower and more creative. Preview identity-critical archival shots before committing to either generative path. The LTX gated LoRA downloads on first use after Hugging Face access has been accepted for `Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler`.
@@ -501,7 +509,7 @@ Selecting Upscaling also enables Shot Detection. The Upscaling page exposes AI s
 
 ### Settings
 
-Settings contains ComfyUI connection details, queue/log inspection, and global pipeline defaults that are useful but too noisy for the main stage tabs.
+Settings begins with what everybody needs: the language, the protection of licences, and **What your film still needs**. That list names the programs, keys, models and disk space that are missing for the steps still open, with the button or the field that mends it. Everything else is under **Advanced settings**, in groups: programs and licences of single AI models, working files and memory, ComfyUI with its queue and log, cloud computing, Qwen, OpenAI and the defaults for outpainting. Every field is saved as soon as it is changed.
 
 ## ComfyUI And Models
 

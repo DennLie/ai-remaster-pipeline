@@ -5,6 +5,28 @@ const cbAuto = {
   labels: null, drafts: {}, drawing: null,
 };
 
+// The recognition understands English words; the person ticks them in her own language.
+const CB_THINGS = {
+  clothes: 'Clothes', hat: 'Hat', car: 'Cars', carriage: 'Carriage', curtain: 'Curtain', sofa: 'Sofa', carpet: 'Carpet', flag: 'Flag', flowers: 'Flowers', house: 'House',
+};
+
+function cbAutoWords() {
+  return String(cbAuto.labels ?? cbAuto.data.labels).split(',').map(word => word.trim()).filter(Boolean);
+}
+
+function cbAutoLookFor(word, on) {
+  const others = cbAutoWords().filter(item => item.toLowerCase() !== word);
+  cbAuto.labels = (on ? [...others, word] : others).join(', ');
+  const field = document.getElementById('cbAutoLabels');
+  if (field) field.value = cbAuto.labels;
+}
+
+function cbAutoThingsHtml() {
+  const words = cbAutoWords().map(word => word.toLowerCase());
+  return `<fieldset class="cb-auto-things"><legend>What shall ARP look for?</legend>${Object.entries(CB_THINGS).map(([word, name]) =>
+    `<label><input type="checkbox" ${words.includes(word) ? 'checked' : ''} onchange="cbAutoLookFor('${word}', this.checked)"> ${name}</label>`).join('')}</fieldset>`;
+}
+
 const CB_FIND = 'Find objects for the Color Bible';
 const CB_MASKS = 'Make Color Bible masks';
 
@@ -259,17 +281,19 @@ function cbAutoHtml() {
       ${cbAutoStepsHtml(data, open.length, running)}
       ${error}
       ${data.ready ? '' : earlierStepHtml('colour', `<p class="cb-auto-hint">${esc(data.reason)}</p>`)}
+      ${data.recognition ? cbAutoThingsHtml() : ''}
       <div class="cb-auto-find">
-        <label>Look for
+        <label class="expert-only">Look for
           <input id="cbAutoLabels" value="${esc(cbAuto.labels ?? data.labels)}" oninput="cbAuto.labels = this.value" ${data.recognition ? '' : 'disabled'} aria-describedby="cbAutoFindHelp">
         </label>
-        <button type="button" class="${open.length || data.jobs.length ? '' : 'primary'}" ${locked ? 'disabled' : ''} onclick="cbAutoFind()">${data.updated_at ? 'Search again' : 'Find objects'}</button>
-        <button type="button" ${data.ready ? '' : 'disabled'} onclick="cbDrawOpen()">Paint an object</button>
+        <button type="button" class="${open.length || data.jobs.length || !data.recognition ? '' : 'primary'}" ${locked ? 'disabled' : ''} onclick="cbAutoFind()">${data.updated_at ? 'Search again' : 'Find objects'}</button>
+        <button type="button" class="${open.length || data.jobs.length || data.recognition ? '' : 'primary'}" ${data.ready ? '' : 'disabled'} onclick="cbDrawOpen()">Paint an object</button>
       </div>
       <p id="cbAutoFindHelp" class="cb-helper-text">${data.recognition
-        ? '“clothes” means the clothes of every person. You can add things, separated by commas: clothes, car, curtain.'
-        : 'Automatic recognition is not installed (Florence-2, in Settings under model environments). Until then, paint an object in one shot; ARP finds it in the others.'}${data.recognition && !data.tracker
+        ? '<span class="expert-only">“clothes” means the clothes of every person. Other things in English words, separated by commas: clothes, piano, dog.</span>'
+        : 'ARP cannot recognise objects by itself yet, one program is missing. Until then, paint an object in one shot; ARP finds it in the others.'}${data.recognition && !data.tracker
         ? ' <span>SAM 2.1 is not installed. With it the search is faster and the outlines are more exact.</span>' : ''}</p>
+      ${data.recognition ? '' : `<div class="actions"><button type="button" onclick="installModelEnv('transformers_seg')" ${state.running ? 'disabled' : ''}>Install the recognition</button></div><p class="cb-helper-text" data-env-status="transformers_seg"></p>`}
       ${running ? `<p class="cb-auto-progress" role="status">${esc(state.running_stage)}… <span id="cbAutoProgress">${esc(cbAutoLastLine())}</span></p>` : ''}
       ${data.notes.map(note => `<p class="cb-auto-hint">${esc(note)}</p>`).join('')}
     </section>
