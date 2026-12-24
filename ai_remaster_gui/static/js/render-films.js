@@ -40,7 +40,7 @@ function filmListHtml() {
       </ul>
       <div class="actions">
         <button type="button" onclick="runFilms('prepare')" ${busy || (chosen ? '' : 'disabled')}>Prepare selected (${chosen})</button>
-        <button type="button" class="primary" onclick="runFilms('finish')" ${busy || (chosen ? '' : 'disabled')}>Finish selected (${chosen})</button>
+        <button type="button" onclick="runFilms('finish')" ${busy || (chosen ? '' : 'disabled')}>Finish selected (${chosen})</button>
       </div>
       <p class="field-help">Prepare finds the shots, makes the coloured stills and looks for objects. Then decide on the colours of each film. Finish does the rest. A film that fails does not stop the others.</p>` : ''}`;
 }

@@ -169,7 +169,7 @@ test('availableTabs places color_bible between shots and references', () => {
     ],
   })};`, coreCtx);
   const tabs = Array.from(coreCtx.availableTabs());
-  assert.deepEqual(tabs, ['global', 'outpaint', 'shots', 'color_bible', 'references', 'colour', 'recomp', 'cache', 'output', 'settings']);
+  assert.deepEqual(tabs, ['global', 'outpaint', 'shots', 'color_bible', 'references', 'colour', 'recomp', 'cache', 'output', 'settings', 'system']);
 });
 
 test('reference hints, shotFieldOptions, osiMaskStatusHtml, and Color QC summary bar behave cleanly', () => {

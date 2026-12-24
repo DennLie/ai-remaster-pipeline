@@ -78,9 +78,10 @@ test('whole-remaster actions retain their handlers and dynamic overall progress 
  context.state.phase_progress={global:{percent:37,label:'37% complete'}};
  const html=context.overviewActions();
  assert.match(html,/onclick="runAll\(\)"/);assert.match(html,/onclick="stopRun\(\)" disabled/);
- assert.match(html,/id="overviewPipelineProgress"/);assert.match(html,/value="37"/);
+ assert.doesNotMatch(html,/primary|runAll\(\)" disabled/);assert.match(html,/id="overviewPipelineProgress"/);assert.match(html,/value="37"/);
   assert.match(source,/Force enabled always reruns/);
  context.state.running=true;assert.doesNotMatch(context.overviewActions(),/onclick="stopRun\(\)" disabled/);
+ assert.match(context.overviewActions(),/onclick="runAll\(\)" disabled/);
 });
 test('paired status follows the stage key, not the position or similar stage names',()=>{
  const context=setup();

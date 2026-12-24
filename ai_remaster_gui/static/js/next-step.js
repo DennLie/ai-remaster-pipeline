@@ -22,7 +22,7 @@ function nextStep(now) {
     const place = run.total > 1 ? `Film ${run.position} of ${run.total}: ` : '';
     if (making.label) return { text: place + making.label, percent: making.percent };
     const work = row || now.running_progress || {};
-    return { text: `${place}${now.running_stage || 'The whole remaster'} is running`, percent: work.percent ?? null, detail: work.label || '' };
+    return { text: `${place}${now.running_stage || 'The whole remaster'} is running`, percent: work.percent ?? null, detail: work.label === 'Running' ? '' : work.label || '' };
   }
   if (!film) return { text: 'Choose a film, or one scene of it', button: 'Choose…', act: 'browseGlobalSource()' };
   if (now.blocked_stages?.length) {
@@ -31,44 +31,56 @@ function nextStep(now) {
       button: 'Use permitted methods', act: 'usePermittedMethods()', warning: true,
     };
   }
-  const next = stages.find(item => item.percent < 100);
+  const [next, ...later] = stages.filter(item => item.percent < 100);
   if (!next) {
     return stages.length
-      ? { text: 'Finished. Every stage is up to date', button: 'Show the result', act: "selectTab('output')" }
+      ? { text: 'Finished. Every stage is up to date', done: true, button: 'Show the result', act: "selectTab('output')" }
       : { text: 'No stage is switched on', button: 'Choose stages', act: "selectTab('global')" };
   }
   const bible = now.color_bible_waiting || {};
   const finish = { button: 'Finish the film', act: "runFilms('finish',true)" };
   const coloured = now.settings?.colour?.method === 'osi_masked_lab';
+  const then = later.map(item => item.stage);
   if (next.key === 'colour' && coloured) {
     const open = !bible.searched ? 'Check that the same object has the same colour in every shot'
       : bible.open ? `Decide on the colour of ${bible.open} object${bible.open === 1 ? '' : 's'}` : '';
-    if (open) return { text: open, button: 'Open Color Bible', act: "selectTab('color_bible')", skip: 'Finish without it', skipAct: finish.act };
-    if (bible.masks) return { text: `Make ${bible.masks} mask${bible.masks === 1 ? '' : 's'} for the chosen colours, then colourise`, ...finish };
+    const there = bible.searched ? {} : { button: 'Find objects', act: 'cbAutoFind()' };
+    if (open) return { text: open, button: 'Open Color Bible', act: "selectTab('color_bible')", there, then: [next.stage, ...then], skip: 'Finish without it', skipAct: finish.act };
+    if (bible.masks) return { text: `Make ${bible.masks} mask${bible.masks === 1 ? '' : 's'} for the chosen colours, then colourise`, then, ...finish };
   }
   const redo = next.label.startsWith('Changed');
   const task = NEXT_STEP_TASKS[next.key];
   if (task && coloured && ['shots', 'references'].includes(next.key) && !redo) {
+    const stills = bible.searched ? task : 'Make one coloured still for every shot and look for objects';
     return {
-      text: 'Find the shots, make a coloured still for each and look for objects', detail: next.percent ? `${next.stage}: ${next.label}` : '',
+      text: next.key === 'shots' ? 'Find the shots, make a coloured still for each and look for objects' : stills, detail: next.percent ? `${next.stage}: ${next.label}` : '',
+      then: later.filter(item => item.key !== 'references').map(item => item.stage),
       button: 'Prepare the film', act: "runFilms('prepare',true)", skip: 'Run only this step', skipAct: `runStage('${next.key}')`,
     };
   }
-  const said = { text: `${task || next.stage}${redo ? ' again, because its settings or inputs changed' : ''}`, detail: next.percent ? next.label : '' };
+  const said = { text: `${task || next.stage}${redo ? ' again, because its settings or inputs changed' : ''}`, detail: next.percent ? next.label : '', then };
   if (task) return { ...said, ...finish, skip: 'Run only this step', skipAct: `runStage('${next.key}')` };
   // A repair can run as it is set up. Its methods are compared on its own page, and one without a method is chosen there first.
-  const open = { button: `Open ${next.stage}`, act: `selectTab('${next.key}')` };
-  if (now.settings?.[next.key]?.method === 'off') return { ...said, ...open };
+  const open = { button: `Go to ${next.stage}`, act: `selectTab('${next.key}')` };
+  if (now.settings?.[next.key]?.method === 'off') return { ...said, text: `Choose a method for ${next.stage}`, ...open };
   const run = coloured ? { button: 'Prepare the film', act: "runFilms('prepare',true)" } : finish;
   return { ...said, ...run, skip: open.button, skipAct: open.act };
+}
+
+/* A page that is already open needs no button that opens it. It may have one of its own for the step. */
+function nextStepOn(page, now) {
+  const step = nextStep(now), here = `selectTab('${page}')`;
+  if (step.act === here) Object.assign(step, { button: '', act: '' }, step.there);
+  if (step.skipAct === here) Object.assign(step, { skip: '', skipAct: '' });
+  return step;
 }
 
 function drawNextStep() {
   const place = document.getElementById('nextStep');
   if (!place) return;
-  const step = nextStep(state);
+  const step = nextStepOn(active, state);
   const html = `
-    <span class="next-step-text">${step.percent === undefined ? '<strong>Up next</strong> ' : ''}${esc(step.text)}${step.detail ? ` <small>${esc(step.detail)}</small>` : ''}</span>
+    <span class="next-step-text">${step.percent === undefined && !step.done ? '<strong>Up next</strong> ' : ''}${esc(step.text)}${step.detail ? ` <small>${esc(step.detail)}</small>` : ''}${step.then?.length ? ` <small class="next-step-then">${esc(`Then: ${step.then.join(', ')}`)}</small>` : ''}</span>
     ${step.percent == null ? '' : `<progress max="100" value="${Number(step.percent)}" aria-label="${esc(step.text)}"></progress>`}
     ${step.button ? `<button type="button" class="primary" onclick="${step.act}">${esc(step.button)}</button>` : ''}
     ${step.skip ? `<button type="button" onclick="${step.skipAct}">${esc(step.skip)}</button>` : ''}`;
@@ -76,6 +88,41 @@ function drawNextStep() {
   place.dataset.drawn = html;
   place.className = `next-step${step.warning ? ' is-warning' : ''}`;
   place.innerHTML = html;
+}
+
+/* The first step before this one that is still open. */
+function earlierStep(key) {
+  const stages = state.phase_progress?.stages || [], place = stages.findIndex(item => item.key === key);
+  return stages.slice(0, place < 0 ? stages.length : place).find(item => item.percent < 100);
+}
+
+function earlierStepButton(key) {
+  const first = earlierStep(key);
+  if (!first) return '';
+  const open = state.settings[first.key]?.method === 'off', act = open ? 'selectTab' : 'runStage';
+  return `<button type="button" onclick="${act}('${first.key}')" ${state.running || state.queue_running ? 'disabled' : ''}>${esc(open ? `Go to ${first.stage}` : `Run ${first.stage}`)}</button>`;
+}
+
+/* What a page says that has to wait, with the button for the step that is missing first. */
+function earlierStepHtml(key, otherwise = '') {
+  const first = earlierStep(key);
+  return first ? `<p class="earlier-step"><span>${esc(`Run ${first.stage} first.`)}</span> ${earlierStepButton(key)}</p>` : otherwise;
+}
+
+/* The server did not begin a step. If an earlier one or another method is needed first, the answer comes with the button for it. */
+async function sayRefusal(key, result) {
+  const step = stage(result.needs), title = stage(key)?.title;
+  if (!step && !state.blocked_stages?.includes(title)) return alert(result.message);
+  const page = step && (result.by_hand || state.settings[step.key]?.method === 'off');
+  if (page && step.key === active) return alert(result.message);
+  const label = !step ? 'Use permitted methods' : page ? `Go to ${step.title}` : `Run ${step.title}`;
+  const go = await choiceDialog({
+    title: step ? 'Another step comes first' : 'This method is not permitted', message: result.message,
+    choices: [{ label, value: 'go', className: 'primary', default: true }, { label: 'Cancel', value: null }],
+  });
+  if (!go) return;
+  if (!step) return usePermittedMethods();
+  return page ? selectTab(step.key) : runStage(step.key);
 }
 
 async function usePermittedMethods() {

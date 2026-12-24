@@ -70,17 +70,13 @@ async function _refreshInner(force = false) {
   syncWorkflowOrderControls();
   drawNextStep();
   drawRunFailure();
-  const navSignature=JSON.stringify([state.stages.map(item=>item.key),state.settings.global.pipeline_order,state.settings.global.video_order,state.settings.global.preprocessing_order,Boolean(state.running || state.queue_running)]);
+  const navSignature=JSON.stringify([state.stages.map(item=>item.key),[...openPages()],state.settings.global.pipeline_order,state.settings.global.video_order,state.settings.global.preprocessing_order,Boolean(state.running || state.queue_running)]);
   if(navSignature!==pipelineNavSignature) { pipelineNavSignature=navSignature;drawTabs(); }
   pruneSelected();
   if (!availableTabs().includes(active)) active = 'global';
 
-  document.getElementById('root').textContent = state.root + (
-    state.running ? '  |  Running: ' + state.running_stage : ''
-  );
-  const version = document.getElementById('version');
-  if (version) version.textContent = state.version || '';
   updateSystemStatus();
+  updateStickyOffsets();
 
   const sig = renderSignature();
   const currentOutpaintVisualSignature = outpaintVisualSignature();
@@ -212,6 +208,23 @@ function renderSignature() {
   });
 }
 
+function drawSystem() {
+  document.getElementById('app').innerHTML = `
+    <section class="card system-page">
+      <h1>System & info</h1>
+      <p><strong>AI Remaster Pipeline <span>${esc(state.version || '')}</span></strong></p>
+      <p class="root">${esc(state.root || '')}</p>
+      <div id="systemStatus" class="system-status"></div>
+      <div class="actions">
+        <button type="button" onclick="refresh(true)">Refresh status</button>
+        ${languageSwitchHtml()}
+        <button type="button" class="danger" onclick="quitArp()">Quit</button>
+      </div>
+      <a class="support-link" href="https://buymeacoffee.com/davidaddis" target="_blank" rel="noreferrer" aria-label="Buy me a coffee"><img src="/media?path=assets/branding/bmc-brand-logo.png" alt="Buy me a coffee"></a>
+    </section>`;
+  updateSystemStatus();
+}
+
 function updateSystemStatus() {
   const el = document.getElementById('systemStatus');
   if (!el) return;
@@ -234,7 +247,6 @@ function updateSystemStatus() {
     `<button type="button" class="compact-btn" id="freeVramBtn" onclick="freeVramNow()" ${state && state.running ? 'disabled' : ''} title="Unload ComfyUI models, ARP in-process CUDA caches, and idle Ollama models">Free VRAM</button>`
   );
   el.innerHTML = badges.join('');
-  updateStickyOffsets();
 }
 
 function statusBadge(name, value, tone, title) {
@@ -491,7 +503,7 @@ function availableTabs() {
     }
   }
   if (!colorBibleInserted) tabs.push('color_bible');
-  tabs.push('settings');
+  tabs.push('settings', 'system');
   if (!tabs.includes('scenes') && state.settings?.global?.source) {
     // Not a stage of the run while no scene differs. The page still has its place after the restoration.
     const restoration = pipelineOrder().slice(0, 7).filter(key => tabs.includes(key));
@@ -500,22 +512,62 @@ function availableTabs() {
   return tabs;
 }
 
+const PAGE_NAMES = { global: 'Overview', cache: 'Cached Files', color_bible: 'Color Bible', scenes: 'Single Scenes', settings: 'Settings', system: 'System & info', detail: 'Detail Enhancement (legacy)' };
+
+/* The first page of a group stands first in it, the others keep the order of the run. */
+const PAGE_GROUPS = [
+  { title: 'Film', pages: ['global'] },
+  { title: 'Repair the film', pages: ['scenes', 'denoise', 'deflicker', 'enhancement', 'cleanup', 'stabilize', 'dust', 'detail', 'outpaint'] },
+  { title: 'Colours', pages: ['shots', 'color_bible', 'references', 'colour', 'recomp'] },
+  { title: 'Finished film', pages: ['output', 'audio', 'upscale'] },
+  { title: 'Settings', pages: ['settings', 'cache', 'system'] },
+];
+
+function groupPages(group) {
+  const [first] = group.pages;
+  return availableTabs().filter(page => group.pages.includes(page)).sort((a, b) => (b === first) - (a === first));
+}
+
+/* The pages on which something is still to be done. Without a film that is only its choice. */
+function openPages() {
+  if (!state.settings?.global?.source) return new Set(['global']);
+  const open = new Set((state.phase_progress?.stages || []).filter(item => item.percent < 100).map(item => item.key));
+  const bible = state.color_bible_waiting || {};
+  if (open.delete('film')) open.add('output');  // the step that saves the finished film has no page of its own
+  if (open.has('colour') && state.settings.colour?.method === 'osi_masked_lab' && (!bible.searched || bible.open || bible.masks)) open.add('color_bible');
+  return open;
+}
+
 function drawTabs() {
-  const names = { global: 'Overview', cache: 'Cached Files', color_bible: 'Color Bible', scenes: 'Single Scenes', settings: 'Settings', detail: 'Detail Enhancement (legacy)' };
-  const tabs = availableTabs().map(tabButton).join('');
-  document.getElementById('tabs').innerHTML = tabs;
+  const place = document.getElementById('tabs'), open = openPages();
+  const group = PAGE_GROUPS.find(item => item.pages.includes(active)) || PAGE_GROUPS[0], pages = groupPages(group);
+  const name = page => PAGE_NAMES[page] || stage(page).title;
+  const mark = title => `<span class="open-mark" role="img" aria-label="${title}" title="${title}"></span>`;
+  const focused = place.contains?.(document.activeElement) ? document.activeElement.dataset.tab : '';
+  place.innerHTML = `
+    <div class="tab-groups">${PAGE_GROUPS.map(groupButton).join('')}</div>
+    <div class="tab-pages">${pages.map(pageButton).join('')}</div>
+    <label class="tab-menu" ${pages.length > 1 ? '' : 'hidden'}><span class="sr-only">Page</span><select data-tab="menu" onchange="selectTab(this.value)">
+      ${pages.map(page => `<option value="${page}" ${page === active ? 'selected' : ''}>${name(page)}${open.has(page) ? ' · still to do' : ''}</option>`).join('')}
+    </select></label>`;
+  if (focused) place.querySelector(`[data-tab="${focused}"]`)?.focus();
   drawNextStep();
   drawRunFailure();
+  updateStickyOffsets();
 
-  function tabButton(tab) {
-    const label = names[tab] || stage(tab).title;
-    const isActive = active === tab;
+  function groupButton(item) {
+    const [first] = groupPages(item);
+    return `<button type="button" class="tab-group ${item === group ? 'active' : ''}" data-tab="group-${item.pages[0]}" ${first ? `onclick="selectTab('${first}')"` : 'disabled title="Choose a film first"'}${item === group ? ' aria-current="true"' : ''}>
+      <span>${item.title}</span>${item.pages.some(page => open.has(page)) ? mark('Something is still to be done here') : ''}</button>`;
+  }
 
+  function pageButton(tab) {
+    const label = name(tab), isActive = active === tab;
     const movable=pipelineOrder().includes(tab);
     const order=pipelineOrder(),index=order.indexOf(tab),busy=state.running || state.queue_running || pipelineOrderPending;
     return `<span class="pipeline-tab" ${movable ? `data-order-tab="${tab}" draggable="${!busy}" ondragstart="pipelineDragStart(event,'${tab}')" ondragover="event.preventDefault()" ondrop="pipelineDrop(event,'${tab}')"` : 'title="Fixed pipeline position"'}>
-      <button type="button" class="tab ${isActive ? 'active' : ''}" onclick="selectTab('${tab}')"${isActive ? ' aria-current="page"' : ''}>
-        ${label}
+      <button type="button" class="tab ${isActive ? 'active' : ''}" data-tab="${tab}" onclick="selectTab('${tab}')"${isActive ? ' aria-current="page"' : ''}>
+        <span>${label}</span>${open.has(tab) ? mark('Still to do') : ''}
       </button>
       ${movable ? `<details class="pipeline-tab-menu expert-only" ontoggle="positionPipelineMenu(this)"><summary aria-label="Reorder ${esc(label)}" title="Change processing order"><svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="10" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="10" cy="14" r="1"/></svg></summary><div>
         <button type="button" onclick="movePipelineStage('${tab}',-1)" ${busy || index===0 ? 'disabled' : ''}>Move earlier</button>
@@ -527,7 +579,7 @@ function drawTabs() {
 
 let tabRequest=null;
 function showStageLoading(tab,error='') {
-  const title=state?.stages?.find(item=>item.key===tab)?.title || ({global:'Overview',cache:'Cached Files',color_bible:'Color Bible',scenes:'Single Scenes',settings:'Settings'})[tab] || tab;
+  const title=PAGE_NAMES[tab] || state?.stages?.find(item=>item.key===tab)?.title || tab;
   document.getElementById('app').innerHTML=`<section class="card stage-loading" aria-busy="${!error}"><h1>${esc(title)}</h1>
     <p role="${error ? 'alert' : 'status'}">${esc(error || 'Loading input and result status…')}</p>
     ${error ? '<button type="button" onclick="selectTab(active)">Try again</button>' : '<output data-tab-loading>Waiting for the server. You can switch to another tab.</output>'}</section>`;
@@ -594,7 +646,7 @@ function processingInputHtml(key) {
     <p><strong>Stage input:</strong> ${esc(input.label || 'Selected processing input')}</p>
     <details class="comparison-provenance"><summary>Input provenance${input.from_stage ? ' · Selected for pipeline' : ''}</summary>
     <p>${esc(parameters)}</p><p class="pipeline-source-path">${esc(input.source || 'No source selected')}</p></details>
-    ${input.problem ? `<p class="inline-warning" role="status">${esc(input.problem)} Previous results do not match this input; render the required upstream result first.</p>` : ''}`;
+    ${input.problem ? `<p class="inline-warning" role="status">${esc(input.problem)} Previous results do not match this input; render the required upstream result first.</p>${earlierStepButton(key)}` : ''}`;
 }
 function pipelineDragStart(event,key) { event.dataTransfer.setData('text/plain',key); }
 function pipelineDrop(event,target) {

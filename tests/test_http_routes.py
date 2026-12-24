@@ -63,7 +63,7 @@ EXPECTED_POST_ROUTES = {
     "/api/shot-split", "/api/shot-boundary", "/api/shot-fade", "/api/shot-upscale-strength", "/api/shot-ltx-strength", "/api/reference-ltx-strength", "/api/shot-cq-luma-only", "/api/shot-cq-skip", "/api/shot-cq-guides", "/api/shot-cq-anchor", "/api/reference-regenerate",
     "/api/reference-add", "/api/reference-remove", "/api/reference-delete", "/api/reference-custom", "/api/reference-mask-sam",
     "/api/guide-frame-mask-sam", "/api/reference-edit-preview", "/api/reference-edit-accept",
-    "/api/reference-edit-revert", "/api/reference-paint-save", "/api/export-media",
+    "/api/reference-edit-revert", "/api/reference-paint-save", "/api/export-media", "/api/open-film-folder",
     "/api/outpaint-custom-mask-save", "/api/outpaint-custom-mask-clear",
     "/api/outpaint-frame-mask-save", "/api/outpaint-frame-mask-clear",
     "/api/outpaint-chunk", "/api/outpaint-chunk-regenerate", "/api/outpaint-anchor",

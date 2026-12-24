@@ -934,7 +934,7 @@ function dustByItself() {
     ${ready ? `<p class="dust-by-itself-found"><span>Frames with dust: ${Number(found.dust || 0)}</span> <span>Frames with scratches: ${Number(found.scratches || 0)}</span></p>` : ''}
     <div class="dust-by-itself-actions">
       ${enabled && hand && hand!=='painted' ? `<button type="button" data-by-itself="use" ${busy ? 'disabled' : ''}>Use the automatic repair</button>` : ''}
-      ${enabled && !hand && !ready ? `<button type="button" class="primary" data-by-itself="run" ${busy || dustInputBlocked() ? 'disabled' : ''}>Repair the film now</button>` : ''}
+      ${enabled && !hand && !ready ? `<button type="button" class="primary" data-by-itself="run" ${busy ? 'disabled' : ''}>Repair the film now</button>` : ''}
     </div>
     ${enabled && ready && places.length ? `<figure class="dust-by-itself-picture"><figcaption>
       <div class="dust-by-itself-actions" role="group" aria-label="Before and after">

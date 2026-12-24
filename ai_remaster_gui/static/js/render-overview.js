@@ -370,7 +370,7 @@ function overviewActions() {
   const progress = (state.phase_progress && state.phase_progress.global) || { percent: 0, label: 'Waiting' };
   return `
     <div class="actions">
-      <button class="primary" onclick="runAll()">Run Whole Remaster</button>
+      <button type="button" onclick="runAll()" ${state.running || state.queue_running ? 'disabled' : ''}>Run Whole Remaster</button>
       <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
     </div>
     <div id="overviewPipelineProgress">${progressHtml(progress.percent, progress.label)}</div>

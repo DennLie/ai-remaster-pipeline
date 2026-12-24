@@ -118,15 +118,10 @@ function showGerman() {
   }
 }
 
-function startLanguage() {
-  const language = programLanguage();
-  if (language === 'de') showGerman();
-  const other = language === 'de' ? ['en', 'English'] : ['de', 'Deutsch'];
-  const button = document.getElementById('languageSwitch');
-  if (!button) return;
-  button.lang = other[0];
-  button.textContent = other[1];
-  button.onclick = () => changeLanguage(other[0]);
+/* The button that changes the language says so in the other one. */
+function languageSwitchHtml() {
+  const [key, name] = programLanguage() === 'de' ? ['en', 'English'] : ['de', 'Deutsch'];
+  return `<button type="button" lang="${key}" translate="no" onclick="changeLanguage('${key}')">${name}</button>`;
 }
 
-startLanguage();
+if (programLanguage() === 'de') showGerman();

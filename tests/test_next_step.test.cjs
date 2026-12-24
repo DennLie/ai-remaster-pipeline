@@ -46,3 +46,51 @@ test('making the working copy is a step of its own',()=>{
 test('when all is up to date it leads to the result',()=>{
   assert.equal(step({phase_progress:{stages:[stage('shots'),stage('recomp')]}}).act,"selectTab('output')");
 });
+test('the line names only what is still open, and what comes after it',()=>{
+  const names=(...open)=>step({phase_progress:{stages:['dust','shots','references','colour','recomp'].map(key=>stage(key,open.includes(key) ? 0 : 100))},color_bible_waiting:{searched:false}});
+  assert.match(names('shots','references','colour').text,/^Find the shots/);
+  const stills=names('references','colour','recomp');
+  assert.equal(stills.text,'Make one coloured still for every shot and look for objects');
+  assert.deepEqual([...stills.then],['colour','recomp']);
+  assert.deepEqual([...names('dust','shots','references').then],['Shot Detection','references']);
+  assert.equal(step({phase_progress:{stages:[stage('shots'),stage('references',0),stage('colour',0)]}}).text,'Make one coloured still for every shot');
+});
+test('a page gets no button that opens it',()=>{
+  const on=(page,changes)=>context.nextStepOn(page,{...film,...changes});
+  const colour={phase_progress:{stages:[stage('colour',0)]}};
+  assert.equal(on('global',{...colour,color_bible_waiting:{searched:false}}).act,"selectTab('color_bible')");
+  assert.equal(on('color_bible',{...colour,color_bible_waiting:{searched:false}}).act,'cbAutoFind()');
+  const decide=on('color_bible',{...colour,color_bible_waiting:{searched:true,open:2}});
+  assert.equal(decide.button,'');assert.equal(decide.skipAct,"runFilms('finish',true)");
+  assert.equal(on('output',{phase_progress:{stages:[stage('shots')]}}).button,'');
+  assert.equal(on('dust',{phase_progress:{stages:[stage('dust',0)]}}).skip,'');
+});
+
+function page(state,{answer='go',active='recomp'}={}) {
+  const calls=[],asked=[];
+  const here=vm.createContext({state,active,esc:String,stage:key=>state.stages.find(item=>item.key===key),alert:text=>calls.push(['alert',text]),
+    choiceDialog:async question=>{asked.push(question);return answer;},runStage:key=>calls.push(['run',key]),selectTab:key=>calls.push(['open',key]),
+    postJson:async url=>{calls.push([url]);return {ok:true};},refresh:async()=>{}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../ai_remaster_gui/static/js/next-step.js'),'utf8'),here);
+  return {here,calls,asked};
+}
+const waiting={stages:[{key:'dust',title:'Dust & Scratches'},{key:'recomp',title:'Recomposition'}],settings:{},
+  phase_progress:{stages:[stage('dust',0),stage('recomp',0)]}};
+test('a refusal offers the step that has to come first',async()=>{
+  const refuse=async(result,options,changes)=>{const it=page({...waiting,...changes},options);await it.here.sayRefusal('recomp',{message:'Run Dust & Scratches first.',...result});return it;};
+  const run=await refuse({needs:'dust'});
+  assert.deepEqual([...run.asked[0].choices.map(item=>item.label)],['Run Dust & Scratches','Cancel']);
+  assert.equal(run.asked[0].message,'Run Dust & Scratches first.');assert.deepEqual(run.calls,[['run','dust']]);
+  assert.deepEqual((await refuse({needs:'dust'},{answer:null})).calls,[]);
+  assert.deepEqual((await refuse({needs:'dust',by_hand:true})).calls,[['open','dust']]);
+  assert.deepEqual((await refuse({needs:'dust'},{},{settings:{dust:{method:'off'}}})).calls,[['open','dust']]);
+  assert.deepEqual((await refuse({needs:'dust',by_hand:true},{active:'dust'})).calls,[['alert','Run Dust & Scratches first.']]);
+  assert.deepEqual((await refuse({needs:'',message:'The disk is full'})).calls,[['alert','The disk is full']]);
+  assert.deepEqual((await refuse({needs:''},{},{blocked_stages:['Recomposition']})).calls,[['/api/use-permitted-methods']]);
+});
+test('a page that has to wait has the button for the first open step before it',()=>{
+  assert.match(page(waiting).here.earlierStepHtml('recomp','other'),/Run Dust & Scratches first\.<[^]*onclick="runStage\('dust'\)" >Run Dust & Scratches</);
+  assert.equal(page(waiting).here.earlierStepHtml('dust','other'),'other');
+  assert.match(page({...waiting,running:true}).here.earlierStepHtml('recomp'),/disabled/);
+  assert.match(page({...waiting,settings:{dust:{method:'off'}}}).here.earlierStepHtml('recomp'),/selectTab\('dust'\)" >Go to Dust/);
+});

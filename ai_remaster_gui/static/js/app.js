@@ -2,6 +2,7 @@ function draw(followLogs = false) {
   if (active === 'global') return drawGlobal(followLogs);
   if (active === 'settings') return drawSettings();
   if (active === 'cache') return drawCache();
+  if (active === 'system') return drawSystem();
   if (active === 'output') return drawOutput();
   if (active === 'scenes') return drawScenes();
   if (active === 'shots') return drawShots(followLogs);

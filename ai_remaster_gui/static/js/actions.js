@@ -1656,6 +1656,11 @@ async function exportMedia(path) {
   if (result.saved) alert('Saved:\n' + result.saved);
 }
 
+async function openFilmFolder() {
+  const result = await postJson('/api/open-film-folder', {});
+  if (!result.ok) alert(result.error);
+}
+
 const DEFAULT_ANCHOR_PROMPT = 'Replace the black bars.';
 // The guide editor's default: it both fills auto-masked black bars and repairs painted areas.
 const GUIDE_EDIT_PROMPT = 'Repair the area under the mask. Fill black regions and fix discontinuities.';
@@ -2082,7 +2087,7 @@ async function confirmOverwrite(key) {
 async function runStage(key) {
   if (key === 'recomp') releaseFinalOutputVideos();
   if (key === 'upscale') releaseFinalOutputVideos();
-  if(!await saveStage(key)) return;
+  if (active === key && !await saveStage(key)) return;  // the fields of another page are not settings of this step
   if (key === 'references' && (settings('references').method || 'qwen') === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before running OpenAI Reference Generation.');
     active = 'settings';
@@ -2100,7 +2105,7 @@ async function runStage(key) {
   if (!(await confirmOverwrite(key))) return;
 
   const result = await postJson('/api/run', { stage: key });
-  if (!result.ok) alert(result.message);
+  if (!result.ok) await sayRefusal(key, result);
   setTimeout(() => refresh(true), 500);
 }
 

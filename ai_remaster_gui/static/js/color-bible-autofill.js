@@ -92,7 +92,7 @@ function cbAutoFindProposal(id) {
 }
 
 function cbAutoFind() {
-  cbAutoSend('find', { labels: document.getElementById('cbAutoLabels')?.value || cbAuto.data.labels });
+  cbAutoSend('find', { labels: document.getElementById('cbAutoLabels')?.value || cbAuto.data?.labels || '' });
 }
 
 async function cbAutoDecide(id, action) {
@@ -258,7 +258,7 @@ function cbAutoHtml() {
       <p class="cb-auto-lead">Decide once which colour an object has, and it gets that colour in every shot. ARP looks for objects, you decide. Nothing is coloured before that.</p>
       ${cbAutoStepsHtml(data, open.length, running)}
       ${error}
-      ${data.ready ? '' : `<p class="cb-auto-hint">${esc(data.reason)}</p>`}
+      ${data.ready ? '' : earlierStepHtml('colour', `<p class="cb-auto-hint">${esc(data.reason)}</p>`)}
       <div class="cb-auto-find">
         <label>Look for
           <input id="cbAutoLabels" value="${esc(cbAuto.labels ?? data.labels)}" oninput="cbAuto.labels = this.value" ${data.recognition ? '' : 'disabled'} aria-describedby="cbAutoFindHelp">

@@ -396,7 +396,7 @@ function qwen21LicenseWarning(useLabel) {
 function shotDetectionInputStatus(s) {
   const source = s.outpainted_video || '';
   if (!source) {
-    return '<div class="inline-warning">Complete the previous step first, or choose source material on the Overview tab.</div>';
+    return earlierStepHtml('shots', '<div class="inline-warning">Complete the previous step first, or choose source material on the Overview tab.</div>');
   }
   return `
     <div class="source-info">
@@ -827,7 +827,8 @@ function shotCards(mode) {
   const manifest = view[mode + '_manifest'] || '';
 
   if (!rows.length) {
-    return '<p class="shot-empty">No shot manifest yet. Run Shot Detection first.</p>';
+    const empty = '<p class="shot-empty">No shot manifest yet. Run Shot Detection first.</p>';
+    return mode === 'shots' ? empty : earlierStepHtml(mode, empty);
   }
 
   const listed = shotAttentionOnly && mode !== 'shots' ? rows.filter(row => shotNeedsAttention(mode, row)) : rows;

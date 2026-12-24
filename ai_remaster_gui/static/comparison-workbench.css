@@ -58,17 +58,12 @@ body { background:var(--bg); }
 header { min-height:52px; padding:6px 18px; background:#111; }
 .brand img { width:32px; height:32px; }
 .brand-title { font-size:18px; font-weight:600; }
-.brand-subtitle,.brand .root { display:none; }
-.workbench-system { position:relative; font-size:12px; }
-.workbench-system > summary { cursor:pointer; padding:8px; color:var(--muted); }
-.workbench-system > div { position:absolute; right:0; top:100%; width:min(360px,90vw); padding:16px; background:#222; border:1px solid #444; z-index:30; }
-.workbench-system .system-status { justify-content:flex-start; margin-block:12px; }
-.workbench-system .root { overflow-wrap:anywhere; }
-.workbench-system .support-link { display:inline-flex; margin-top:12px; }
+.system-page .system-status { justify-content:flex-start; margin-block:12px; }
+.system-page .root { overflow-wrap:anywhere; }
+.system-page .support-link { display:inline-flex; margin-top:12px; }
 .workbench-run-status { font-size:12px; color:var(--muted); }
 .status-badge { border:0; background:transparent; padding:2px 4px; }
 .status-badge strong { color:var(--muted); }
-.tabs { background:#111; padding-top:6px; }
 .tab { background:transparent; border-color:transparent; font-weight:400; }
 .tab.active { background:#282828; border-color:transparent; font-weight:600; }
 .pipeline-tab-menu summary { list-style:none; display:flex; align-items:center; padding:8px 5px; color:var(--muted); }
@@ -153,7 +148,6 @@ html:has(.comparison-workbench) { scroll-padding-bottom:calc(75px + env(safe-are
 .comparison-workbench .comparison-parameter-scope,
 .comparison-workbench .denoise-compare-position span,
 .comparison-workbench-title span { font-size:13px; }
-.tabs .tab { font-size:14px; }
 .comparison-analysis { margin-top:12px; border-top:1px solid var(--line); }
 .comparison-analysis > summary { padding-left:0; color:var(--muted); }
 .comparison-workbench .denoise-review-bar { min-height:0; padding:0; border:0; border-radius:0; background:#222; }
@@ -179,7 +173,6 @@ html:has(.comparison-workbench) { scroll-padding-bottom:calc(75px + env(safe-are
   .comparison-workbench[data-profile="lab"] .denoise-results-grid { grid-template-columns:minmax(0,1fr); }
 }
 @media(max-width:600px) {
-  .header-actions > button:first-child { display:none; }
   .comparison-workbench-title { display:grid; grid-template-columns:1fr auto; gap:10px; }
   .comparison-workbench-title > div:first-child { grid-column:1/-1; }
   .comparison-profile { grid-column:1; grid-row:2; justify-self:start; }

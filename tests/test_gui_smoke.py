@@ -7055,7 +7055,8 @@ class GuiSmokeTests(unittest.TestCase):
         ok, message = app.APP.run_stage("upscale")
 
         self.assertFalse(ok)
-        self.assertIn("Run Recomposition first", message)
+        # Recomposition is missing, and so is what it needs. The step to begin with is named.
+        self.assertEqual((message, message.step), ("Run Outpainting first.", "outpaint"))
 
     def test_upscale_stage_stops_before_comfy_on_unsupported_flashvsr_gpu(self) -> None:
         app.APP.settings["global"].update({

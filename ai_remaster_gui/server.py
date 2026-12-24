@@ -617,6 +617,15 @@ def remembered_project_path() -> Path | None:
     return path if path and path.is_file() else None
 
 
+class MissingStep(str):
+    """Why a step may not begin yet. The page offers `step`, which has to come before it; `by_hand` only on its own page."""
+
+    def __new__(cls, reason: str, step: str, by_hand: bool = False) -> MissingStep:
+        text = super().__new__(cls, reason)
+        text.step, text.by_hand = step, by_hand
+        return text
+
+
 class PipelineApp:
     # A queue takes one film, or several films from the list, through their stages.
     queue_running = False
@@ -4654,6 +4663,14 @@ class PipelineApp:
                 self.log.append("VRAM release requested; no active cached GPU models reported.")
         return result
 
+    def missing_step(self, stage_key: str, reason: str) -> str:
+        """A refusal because of an earlier step names the first open one, as the line at the top of the page does."""
+        row = next((row for row in self.phase_progress()["stages"] if row["key"] == stage_key or row["percent"] < 100), None)
+        if row is None or row["key"] == stage_key:
+            return reason
+        by_hand = row["key"] == "dust" and bool(self.dust_by_hand())
+        return MissingStep(reason if by_hand and reason else f"Run {row['stage']} first.", row["key"], by_hand)
+
     def run_stage(self, stage_key: str) -> tuple[bool, str]:
         if self.quitting:
             return False, "ARP is shutting down."
@@ -4667,7 +4684,7 @@ class PipelineApp:
             try:
                 self.validate_dust_adoption()
             except (OSError, ValueError, KeyError, TypeError) as exc:
-                return False, 'Calculate, inspect and adopt a matching Dust & Scratches repair first: ' + str(exc)
+                return False, MissingStep('Calculate, inspect and adopt a matching Dust & Scratches repair first: ' + str(exc), 'dust', True)
         elif stage_key == 'dust' and self.cleanup_enabled() and is_true(self.settings.get('cleanup', {}), 'ai_descratch'):
             return False, 'Disable legacy Clean Up AI DeScratch before running a second scratch repair.'
         problem = stage_issue(self.settings, stage_key) or disk_space.shortage(disk_space.TO_START)
@@ -4702,22 +4719,22 @@ class PipelineApp:
             try:
                 self.validate_dust_adoption()
             except (OSError, ValueError, KeyError, TypeError) as exc:
-                return False, str(exc)
+                return False, self.missing_step(stage_key, str(exc))
         problem = self.preprocessing_problem(stage_key)
         if problem:
-            return False, problem
+            return False, self.missing_step(stage_key, problem)
         if not (stage_plan.uses_stage_order(self.settings)) and stage_key not in {'denoise', 'deflicker', 'enhancement', 'cleanup'} and self.cleanup_enabled():
             clean_output = self.cleanup_output()
             if not clean_output or not resolve(clean_output).exists():
-                return False, "Run Clean Up first so this phase has its upstream video."
+                return False, self.missing_step(stage_key, "Run Clean Up first so this phase has its upstream video.")
         if not (stage_plan.uses_stage_order(self.settings)) and stage_key not in {'denoise', 'deflicker', 'enhancement', "cleanup", "stabilize"} and self.stabilize_enabled():
             stabilized_output = self.stabilization_output()
             if not stabilized_output or not resolve(stabilized_output).exists():
-                return False, "Run Stabilization first so this phase has its upstream video."
+                return False, self.missing_step(stage_key, "Run Stabilization first so this phase has its upstream video.")
         if not (stage_plan.uses_stage_order(self.settings)) and stage_key not in {"denoise", "deflicker", 'enhancement', "cleanup", "stabilize", "dust", "detail"} and self.detail_enabled():
             detailed_output = self.detail_output()
             if not detailed_output or not resolve(detailed_output).exists():
-                return False, "Run Detail Enhancement first so this stage has its upstream video."
+                return False, self.missing_step(stage_key, "Run Detail Enhancement first so this stage has its upstream video.")
         if stage_key == scene_settings.KEY:
             content = scene_settings.plan(self.settings, ordered_video_output)
             if not content["scenes"]:
@@ -4725,7 +4742,7 @@ class PipelineApp:
             if problem := self.prepare_scene_steps(content):
                 return False, problem
         elif stage_key not in stage_plan.VIDEO_STAGES and scene_settings.changed(self.settings) and not self.stage_is_current(scene_settings.KEY):
-            return False, "Run Single Scenes first so this stage has the film with its changed scenes."
+            return False, self.missing_step(stage_key, "Run Single Scenes first so this stage has the film with its changed scenes.")
         # MiniMax H3's licence excludes some territories, so it only runs once the user confirms a licence.
         if (
             stage_key == "outpaint"
@@ -4750,7 +4767,7 @@ class PipelineApp:
                 return False, "Enable Create Music and/or Create Sound Effects on the Audio tab."
             source_text = self.soundtrack_source_for()
             if not source_text or not resolve(source_text).exists():
-                return False, "No finished video is available to add a soundtrack to yet. Run Recomposition first when earlier phases are enabled."
+                return False, self.missing_step(stage_key, "No finished video is available to add a soundtrack to yet. Run Recomposition first when earlier phases are enabled.")
             if is_true(audio_values, "create_music", "true") and audio_values.get("compute", "local") != "runpod":
                 ok, message = stable_audio_browser_handoff(audio_values.get("music_checkpoint", STABLE_AUDIO_DEFAULT_CHECKPOINT))
                 if not ok:
@@ -4758,7 +4775,7 @@ class PipelineApp:
         if stage_key == "upscale":
             self.hydrate_stage_inputs("upscale")
             if not self.upscale_input_for():
-                return False, "Upscaling input is not available yet. Choose source material, or run Recomposition first when earlier phases are enabled."
+                return False, self.missing_step(stage_key, "Upscaling input is not available yet. Choose source material, or run Recomposition first when earlier phases are enabled.")
             if (
                 upscale_backend(self.settings.get("upscale", {})) == "flashvsr"
                 and self.settings.get("upscale", {}).get("compute", "local") != "runpod"
@@ -4785,7 +4802,13 @@ class PipelineApp:
             if self.colorize_enabled() and not values.get("colorized_video"):
                 missing.append("colorized_video")
         if missing:
-            return False, "Missing settings: " + ", ".join(missing)
+            return False, self.missing_step(stage_key, "Missing settings: " + ", ".join(missing))
+        # The paths to what earlier steps make are known before it exists. A step that begins without it only stops with an error.
+        made_before = [values.get("manifest")] if stage_key in ("references", "colour") else []
+        if stage_key == "recomp":
+            made_before = [values.get(key) for key, on in (("outpainted_video", self.outpaint_enabled()), ("colorized_video", self.colorize_enabled())) if on]
+        if any(path and not resolve(path).is_file() for path in made_before) and (waiting := self.missing_step(stage_key, "")):
+            return False, waiting
         if stage_key == "references" and values.get("method", "qwen") == "openai" and not values.get("openai_api_key", "").strip():
             return False, "Add your OpenAI API key in Settings before running OpenAI Reference Generation."
         if stage_key == "references" and values.get("method") == "qwen21" and stage_uses_runpod(stage_key, values):
@@ -4807,7 +4830,7 @@ class PipelineApp:
         if stage_key == "upscale":
             source_text = self.upscale_input_for()
             if not source_text or not resolve(source_text).exists():
-                return False, "Upscaling input is not available yet. Run Recomposition first when earlier phases are enabled."
+                return False, self.missing_step(stage_key, "Upscaling input is not available yet. Run Recomposition first when earlier phases are enabled.")
         if stage_key == "deflicker" and values.get("method", "arp") != "off":
             try:
                 source = resolve_video_source(self.processing_input('deflicker'))

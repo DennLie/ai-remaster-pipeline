@@ -120,7 +120,7 @@ ComfyUI runs in that separate console window, where its startup, progress, and a
 
 Set `AI_REMASTER_NO_COMFY_AUTOSTART=1` if you want to manage ComfyUI yourself.
 
-The page is shown in German or English, following the language of the browser. **System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
+The page is shown in German or English, following the language of the browser. **Settings → System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
 
 ### RunPod cloud compute
 
@@ -145,7 +145,7 @@ The chosen profile is passed directly into local and RunPod producers, including
 
 ## Basic Workflow
 
-The line **Next** at the top of every page says what to do now, and its button does it. Following it is enough for a black-and-white film:
+The line **Next** at the top of every page says what to do now, and its button does it. It is the only green button. The line names the first step that is still open and what comes after it. If you start a step too early on its own page, ARP names the step that has to come first and offers to run it. Following the line is enough for a black-and-white film:
 
 1. **Choose…** a film, a clip or a single scene. On Overview you can also mark the start and end of the part you want; only that part is processed.
 2. **Prepare the film** finds the shots, makes a coloured still for each and looks for objects that need one colour throughout.
@@ -194,6 +194,8 @@ Lightricks does not allow graphic violence or sex scenes and names no exception 
 The guard checks which model is selected, not the content of the file on disk, and it is no legal clearance of your film. Details: [Commercial model guard](commercial-model-guard.md) and [model licence audit](model-license-audit.md).
 
 ## Tabs
+
+The pages stand in five groups: **Film** (Overview), **Repair the film** (Single Scenes, the repair steps that are switched on, Outpainting), **Colours** (Shot Detection to Recomposition), **Finished film** (Output, the soundtrack, Upscaling) and **Settings** (Settings, Cached Files, System & info). The second row shows the pages of the chosen group, on a phone as a menu. A yellow dot marks what is still to be done.
 
 ### Overview
 
@@ -461,7 +463,11 @@ Preview and tune the final blend: outpainted video at the bottom, original sourc
 
 ### Output
 
-Once recomposition finishes, the Output tab plays the final render.
+Until every step that is switched on is done and up to date, the page says **Not finished yet**, names the steps that are missing, and shows the newest film as **Interim version**. When all of them are done, it shows the finished film under its own name:
+
+- **Before** and **After** switch between the source film and the finished one at the same moment.
+- **Open folder** opens the folder with the film, **Save as…** saves a copy where you want it. Both work on the computer that runs ARP. **Open folder** is there for films in `output/` only.
+- With **Advanced settings** shown, the page also names the file.
 
 **Format of the finished film** decides how the film is saved. All steps that write a finished film (Recomposition, the soundtrack, Upscaling) follow it, so choose it before they run: another format later makes them run again.
 
