@@ -3118,6 +3118,8 @@ class PipelineApp:
                 payload["model_envs"] = {}
         if view in {"shots", "references", "colour", "upscale"}:
             payload["shot_views"] = shot_views(settings_snapshot, view)
+        if view == "shots":
+            payload["shot_scenes"] = scenes_api.shots_state(settings_snapshot, payload["shot_views"]["shots_manifest"])
         if view == "recomp":
             values = settings_snapshot.get("recomp", {})
             manifest_text = values.get("manifest", "")
@@ -4068,6 +4070,9 @@ class PipelineApp:
             cmd.append("--force")
         if run_flags and is_true(values, "dry_run"):
             cmd.append("--dry-run")
+        # Not an input: a finished shot list stays as it is when the scenes are changed later.
+        if run_flags and stage_key == "shots" and (cuts := scenes_api.cuts_for_shots(self.settings)):
+            cmd.extend(["--cuts-from", cuts])
         return [part for part in cmd if part != ""]
 
     def command_for(self, stage_key: str) -> list[str]:

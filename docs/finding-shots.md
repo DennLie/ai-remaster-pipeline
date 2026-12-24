@@ -35,4 +35,5 @@ nothing is taken over from another shot. With the outlines they now see 275 inst
 - A shot shorter than a quarter of a second is not told from a flash. A shot shorter than a second is found only if its cuts are
   clean, without mixed pictures.
 - In very wild movement, waves that fill the picture for example, a few extra cuts remain.
+- Shot Detection takes the scenes of the page **Single Scenes** over if they were found in this film; it searches only without them.
 - A film that already has a list of scenes or shots keeps it. Press **Find scenes again** to have it made anew.

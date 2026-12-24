@@ -414,6 +414,8 @@ If you use ComfyUI portable, select either the inner folder that contains `main.
 
 Review the detected shots, inspect start/middle/end frames, merge shots that should share a reference, and nudge shot boundaries frame by frame.
 
+If **Single Scenes** has found the scenes of this film already, Shot Detection takes them over instead of searching again, with every split and join you made there. A long scene can still get a second still where its picture has changed. A finished shot list stays as it is when you change the scenes later; the page then says so and offers **Divide the film like there**, which keeps the coloured still of every shot that begins and ends as before. With search settings of its own, or with **Regenerate**, Shot Detection searches for itself.
+
 Flicker, flashes, dirt and black bars are not taken for cuts. Shots shorter than a quarter of a second are not found. See [How the cuts of a film are found](finding-shots.md).
 
 ![Shot Detection tab](../assets/screenshots/walkthrough/arp-walkthrough-shot-detection.jpg)

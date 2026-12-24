@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse, csv, io, json, os, re, shutil
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -197,16 +197,19 @@ def is_fade(sample, args):
 def near(boundaries, frame, gap):
     return any(abs(frame - boundary) < gap for boundary in boundaries)
 
-def sample_video(path, info, args):
+def sample_video(path, info, args, cuts=()):
     step = 1 if args.sample_seconds <= 0 else max(1, int(round(args.sample_seconds * info.fps)))
+    if cuts:
+        step = max(step, round(info.fps / 8))      # the cuts are known; what is left is to choose the stills
+    cuts = set(cuts)
     cap = cv2.VideoCapture(str(path))
     out = []
     idx = 0
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        if idx % step == 0:
+    while cap.grab():
+        if idx % step == 0 or idx in cuts:
+            ok, frame = cap.retrieve()
+            if not ok:
+                break
             out.append(analyze_frame(frame, idx, info.fps))
         idx += 1
     cap.release()
@@ -342,6 +345,44 @@ def detect_shots(samples, info, args):
         Shot(idx, boundaries[idx], boundaries[idx + 1], whole[places[idx]:places[idx + 1]])
         for idx in range(len(boundaries) - 1)
     ]
+
+def known_cuts(path, info):
+    """Where the scenes of the page "Single Scenes" begin, if they were found in this film; else an empty list.
+
+    They are counted on the film before its restoration, which adds and removes no picture."""
+    try:
+        content = json.loads(path.read_text(encoding='utf-8'))
+        starts, frames = sorted({0, *map(int, content['starts'])}), int(content['frames'])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f'The list of single scenes could not be read: {exc}')
+        return []
+    # What a container says about its length can be one picture off.
+    if abs(frames - info.frame_count) > 1 or starts[0] < 0 or starts[-1] >= info.frame_count:
+        print(f'The single scenes were found in {frames} pictures, but this film has {info.frame_count}. Searching for the shots.')
+        return []
+    return starts
+
+def shots_from_cuts(samples, info, args, cuts):
+    """The shots between known cuts. A long one is divided where its picture has become another one, as in detect_shots."""
+    whole, samples = samples, without_bars(samples)
+    min_frames = max(1, int(round(args.min_shot_seconds * info.fps)))
+    boundaries, last, anchor, cuts, ends = [], 0, samples[0], set(cuts), [*cuts[1:], info.frame_count]
+    for i, cur in enumerate(samples):
+        if cur.frame in cuts:
+            boundaries.append(cur.frame)
+            last, anchor = cur.frame, cur
+        elif (
+            args.anchor_threshold > 0
+            and cur.frame - last >= int(round(args.anchor_min_seconds * info.fps))
+            and transition_score(samples[i - 1], cur) >= args.anchor_adjacent_floor
+            and transition_score(anchor, cur) >= args.anchor_threshold
+            and ends[bisect_right(ends, cur.frame)] - cur.frame >= min_frames
+        ):
+            boundaries.append(cur.frame)
+            last, anchor = cur.frame, cur
+    boundaries.append(info.frame_count)
+    places = [bisect_left(whole, frame, key=lambda sample: sample.frame) for frame in boundaries]
+    return [Shot(index, boundaries[index], boundaries[index + 1], whole[places[index]:places[index + 1]]) for index in range(len(boundaries) - 1)]
 
 def representative_sample(samples,start,end,fps):
     usable=[s for s in samples if s.black_ratio<0.82 and 14<=s.mean_luma<=242]; candidates=usable or samples
@@ -538,6 +579,8 @@ def build_parser():
     parser.add_argument('--no-prune-source-frames',dest='prune_source_frames',action='store_false',default=True)
     parser.add_argument('--frame-width',type=int,default=0,help='Resize extracted reference frames to this width (e.g. delivery width to correct model-safe LTX output).')
     parser.add_argument('--frame-height',type=int,default=0,help='Resize extracted reference frames to this height (e.g. delivery height to correct model-safe LTX output).')
+    parser.add_argument('--cuts-from',type=Path,help='List of the page "Single Scenes". Its cuts are used instead of a search, if they were found in this film.')
+    parser.add_argument('--take-cuts',action='store_true',help='Use these cuts even if the shot manifest is up to date. Shots with the same frame span keep their edits.')
     parser.add_argument('--limit',type=int,help='Limit rows for smoke tests.')
     parser.add_argument('--dry-run',action='store_true')
     parser.add_argument('--force',action='store_true')
@@ -553,11 +596,12 @@ def main():
     manifest=resolve_path(args.output_manifest) if args.output_manifest else default_manifest_path(source_path)
     fingerprint=file_fingerprint(source_path)
     sig=manifest_signature(args,source_path,fingerprint)
-    if not args.force and resumable_output(manifest,sig) and frames_present(manifest):
+    if args.take_cuts and not args.cuts_from: raise SystemExit('--take-cuts needs --cuts-from.')
+    if not args.force and not args.take_cuts and resumable_output(manifest,sig) and frames_present(manifest):
         # Re-detecting rewrites every row, so an up-to-date manifest (and its edits) is left alone.
         print(f'Reuse shot manifest (same video and detection settings): {manifest}'); return 0
     info=probe_video(source_path)
-    if not args.force and cuts_still_fit(manifest,source_path,info,args):
+    if not args.force and not args.take_cuts and cuts_still_fit(manifest,source_path,info,args):
         _source,_fields,rows=read_manifest(manifest)
         print(f'Keeping all {len(rows)} shots and their edits: the video changed but its length and the detection settings did not. Refreshing the reference frames only.')
         if args.dry_run: return 0
@@ -565,8 +609,11 @@ def main():
         point_to(manifest,source_path)
         write_signature(manifest,sig)
         print(f'Reuse shot manifest: {manifest}'); return 0
-    samples=sample_video(source_path,info,args)
-    shots=detect_shots(samples,info,args)
+    cuts=known_cuts(resolve_path(args.cuts_from),info) if args.cuts_from and not args.force else []
+    if args.take_cuts and not cuts: raise SystemExit('The scenes do not fit this film. Find them again on the page "Single Scenes".')
+    if cuts: print(f'Using the {len(cuts)} scenes of the page "Single Scenes".')
+    samples=sample_video(source_path,info,args,cuts)
+    shots=shots_from_cuts(samples,info,args,cuts) if cuts else detect_shots(samples,info,args)
     rows=build_rows(args,source_path,info,shots)
     _previous_source,previous_fields,previous_rows=read_manifest(manifest) if not args.force else ('',[],[])
     kept=carry_over_rows(rows,previous_rows,info.fps)

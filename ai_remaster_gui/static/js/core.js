@@ -196,6 +196,7 @@ function renderSignature() {
     aspect_preview: state.aspect_preview,
     custom_outpaint_mask: state.custom_outpaint_mask,
     shot_views: state.shot_views,
+    shot_scenes: state.shot_scenes,
     outpaint_chunks: state.outpaint_chunks,
     audio_stems: state.audio_stems,
     cache: state.cache,
