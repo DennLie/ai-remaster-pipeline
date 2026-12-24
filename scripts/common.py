@@ -270,6 +270,11 @@ def ffprobe_for(ffmpeg: str) -> str:
     return str(path.with_name("ffprobe.exe")) if path.suffix.lower() == ".exe" else "ffprobe"
 
 
+# For a film that is read as raw pictures: number them instead of passing on their times. Where the sound begins a
+# fraction of a picture before the picture (any film with AAC sound), FFmpeg would complain about every third one.
+# That hides the messages that matter, and a process whose complaints nobody reads stands still.
+NUMBERED = "setpts=N/FRAME_RATE/TB"
+
 # Containers in which jumping to a time was measured to land on the right frame. MPEG-TS does not.
 SEEKABLE = frozenset({".mkv", ".webm", ".mp4", ".m4v", ".mov"})
 

@@ -20,6 +20,7 @@ from typing import Any
 
 from comfy_api import extract_output_files, ensure_node_types, queue_prompt, wait_for_comfy, wait_for_prompt
 from common import (
+    NUMBERED,
     ROOT,
     file_fingerprint,
     find_ffmpeg,
@@ -497,7 +498,7 @@ def prepare_devignette(
         print("DeVignette processor: CPU (OpenCV/NumPy), one frame at a time.", flush=True)
 
     decoder = subprocess.Popen(
-        [ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn",
+        [ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", NUMBERED,
          "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

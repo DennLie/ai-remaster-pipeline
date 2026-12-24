@@ -13,7 +13,7 @@ import math
 import subprocess
 from pathlib import Path
 
-from common import file_fingerprint, find_ffmpeg, resolve_path, resumable_output, root_relative, write_signature
+from common import NUMBERED, file_fingerprint, find_ffmpeg, resolve_path, resumable_output, root_relative, write_signature
 from intermediate_video import canonical_profile, codec_args, container_args
 from stream_copy import count_video_packets
 
@@ -131,7 +131,7 @@ def run(source: Path, target: Path, *, method: str = "richardson_lucy",
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.stem + ".partial.mkv")
     decode = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-              "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn",
+              "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", NUMBERED,
               "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     encode = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
               "-f", "rawvideo", "-pixel_format", "rgb24",

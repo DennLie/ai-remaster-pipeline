@@ -98,7 +98,7 @@ def check(shot: dict[str, Any], video: Path, info: dict[str, Any]) -> ShotCheck:
     ffmpeg = colorize_video.find_ffmpeg(None)
     source, trim = colorize_video.frame_range_input(ffmpeg, video, shot["start"], shot["end"])
     command = [
-        ffmpeg, "-v", "error", *source, "-an", "-vf", f"{trim},setpts=PTS-STARTPTS,scale={WIDTH}:{height}:flags=area",
+        ffmpeg, "-v", "error", *source, "-an", "-vf", f"{trim},setpts=N/FRAME_RATE/TB,scale={WIDTH}:{height}:flags=area",
         "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]
     return check_shot(read_frames(command, WIDTH, height), shot["end"] - shot["start"], stills, shot["objects"])

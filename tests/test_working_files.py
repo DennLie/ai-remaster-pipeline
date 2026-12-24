@@ -54,6 +54,29 @@ class WorkingFileTests(unittest.TestCase):
         self.assertGreater(10 * np.log10(255**2 / np.mean(off**2)), 41)
         self.assertLess(np.quantile(places, 0.99), 1, "smooth areas are off, which shows as blocks and unrest")
 
+    def test_a_film_whose_sound_begins_first_is_read_without_a_word(self) -> None:
+        """AAC sound begins 21 ms before the picture. FFmpeg then complained about every third picture that it passed on:
+        tens of thousands of lines for a film, and a step that does not read them stood still for ever."""
+        with tempfile.TemporaryDirectory() as folder_text:
+            folder = Path(folder_text)
+            film, output = folder / "film.mkv", folder / "bright.mkv"
+            subprocess.run([
+                FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=gray:s=64x48:r=24:d=125,vignette=PI/3", "-c:v", "ffv1", str(folder / "silent.mkv"),
+            ], check=True)
+            subprocess.run([
+                FFMPEG, "-v", "error", "-itsoffset", "0.021", "-i", str(folder / "silent.mkv"), "-f", "lavfi", "-i", "sine=d=125",
+                "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "flac", str(film),
+            ], check=True)
+            shared = [sys.executable, "-u"]
+            for command in (
+                [*shared, str(ROOT / "scripts" / "cleanup_video.py"), "--source", str(film), "--output", str(output), "--devignette", "--no-dearchive", "--repair-device", "cpu"],
+                [*shared, str(ROOT / "scripts" / "denoise_video.py"), "--source", str(film), "--output", str(folder / "clean.mkv"), "--method", "motion"],
+            ):
+                with self.subTest(Path(command[2]).name):
+                    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=90)
+                    self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                    self.assertNotIn("non monoton", done.stdout + done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

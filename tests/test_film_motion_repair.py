@@ -231,6 +231,12 @@ class StageTests(unittest.TestCase):
             writer.close()
             self.assertEqual(dust.run(source, {'preset': 'motion_standard'}, 'mask')['metadata']['frames'], 3)
 
+    def test_large_pictures_use_only_as_many_cores_as_the_memory_feeds(self):
+        for gigabytes, cores in ((8, 2), (16, 5), (64, 8)):
+            with patch.object(motion.os, 'cpu_count', lambda: 16), patch.object(motion, '_memory', lambda size=gigabytes: size * 2**30):
+                self.assertEqual((motion._cores(3840 * 2160), motion._cores(0)), (cores, 8))
+        self.assertGreater(motion._memory(), 2**30)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from common import replace_with_retry
+from common import NUMBERED, replace_with_retry
 from dependency_manager import WAN_DISTILL_LORA, WAN_TEXT_ENCODER, WAN_VACE_GGUF_MODEL, WAN_VAE
 from intermediate_video import audio_codec_args, codec_args, comfy_video_combine_inputs, container_args
 
@@ -263,7 +263,7 @@ class FrameReader:
         self.frame_bytes = width * height * 3
         vf = f"select=gte(n\\,{int(start_frame)})," if start_frame else ""
         self.process = subprocess.Popen(
-            [ffmpeg, "-v", "error", "-i", str(path), "-vf", f"{vf}scale={width}:{height}:flags=neighbor",
+            [ffmpeg, "-v", "error", "-i", str(path), "-vf", f"{vf}scale={width}:{height}:flags=neighbor,{NUMBERED}",
              "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
             stdout=subprocess.PIPE,
         )

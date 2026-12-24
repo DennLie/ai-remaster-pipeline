@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from common import ROOT, file_fingerprint, find_ffmpeg, resumable_output, root_relative, signature_path, write_signature
+from common import NUMBERED, ROOT, file_fingerprint, find_ffmpeg, resumable_output, root_relative, signature_path, write_signature
 from intermediate_video import canonical_profile, codec_args, container_args
 from stream_copy import count_video_packets
 import detail_enhance_video as classical
@@ -55,7 +55,7 @@ def neural_video(source, target, selected, profile, ffmpeg):
         raise ValueError('Neural Deblur currently requires constant-frame-rate input.')
     # The full worker is streaming: no all-film RGB array or PNG frame directory.
     model = load_model(selected['method'])
-    decode = [ffmpeg, '-v', 'error', '-nostdin', '-i', str(source), '-map', '0:v:0', '-an',
+    decode = [ffmpeg, '-v', 'error', '-nostdin', '-i', str(source), '-map', '0:v:0', '-an', '-vf', NUMBERED,
               '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']
     encode = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
               '-s', f'{width}x{height}', '-r', info['avg_frame_rate'], '-i', 'pipe:0', '-i', str(source),

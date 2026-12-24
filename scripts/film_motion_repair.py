@@ -6,6 +6,7 @@ Everything is streamed: a few frames are held, never a whole shot.
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import threading
 from collections import deque
@@ -44,13 +45,38 @@ _at_work = 0
 _threads_before = 0
 
 
-def side_by_side(work: Callable[..., Any], jobs: Iterable[tuple]) -> Iterator[Any]:
+MEMORY_PER_PIXEL = 200      # bytes that one more core needs, measured with the dust repair in 4K
+
+
+def _memory() -> int:
+    """The memory of this computer in bytes."""
+    try:
+        if os.name == "nt":
+            status = (ctypes.c_ulonglong * 8)()     # MEMORYSTATUSEX: its size and the load share the first place
+            status[0] = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+                return int(status[1])
+        else:
+            return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        pass
+    return 16 * 2**30
+
+
+def _cores(pixels: int) -> int:
+    """How many pictures of this size are computed at once: one core stays free, and so does half of the memory."""
+    cores = max(1, min(8, (os.cpu_count() or 2) - 1))
+    return max(1, min(cores, _memory() // 2 // (MEMORY_PER_PIXEL * pixels))) if pixels else cores
+
+
+def side_by_side(work: Callable[..., Any], jobs: Iterable[tuple], pixels: int = 0) -> Iterator[Any]:
     """The results in the order of the jobs, computed on several cores. Only a few pictures are held at a time.
 
+    ``pixels`` is the size of a picture. Without it the pictures are taken to be small.
     OpenCV itself uses one thread meanwhile. Its motion search gives slightly different results with another number.
     """
     global _at_work, _threads_before
-    workers = max(1, min(8, (os.cpu_count() or 2) - 1))
+    workers = _cores(pixels)
     with _one_thread:
         if not _at_work:
             _threads_before = cv2.getNumThreads()

@@ -185,7 +185,7 @@ def _from_around(plane: np.ndarray, where: tuple[slice, slice], spot: np.ndarray
         part[spot] = cv2.inpaint(part.copy(), spot.astype(np.uint8) * 255, radius, cv2.INPAINT_TELEA)[spot]
 
 
-def repaired(pictures: Iterable[Picture], lines: damage.Lines, *, sensitivity: float, repair: str, grow: int, radius: int, count: Count) -> Iterator[Picture]:
+def repaired(pictures: Iterable[Picture], lines: damage.Lines, *, sensitivity: float, repair: str, grow: int, radius: int, count: Count, pixels: int = 0) -> Iterator[Picture]:
     aligner = damage.Aligner()
 
     def with_damage() -> Iterator[damage.Frame]:
@@ -195,14 +195,14 @@ def repaired(pictures: Iterable[Picture], lines: damage.Lines, *, sensitivity: f
             for index, near in damage.windows(damage.load(pictures, gray_of=gray_of)):
                 frames.append(near[0])
                 yield near, lines.get(index, []), aligner, sensitivity, grow
-        for found in damage.side_by_side(find, jobs()):
+        for found in damage.side_by_side(find, jobs(), pixels):
             frame = frames.pop(0)
             frame.found = found
             count.dust += found.dust
             count.scratches += found.scratch
             count.shares.append(float(np.count_nonzero(found.mask)) / found.mask.size)
             yield frame
-    yield from damage.side_by_side(mend, ((near, repair, radius) for _, near in damage.windows(with_damage())))
+    yield from damage.side_by_side(mend, ((near, repair, radius) for _, near in damage.windows(with_damage())), pixels)
 
 
 def clean_video(ffmpeg: str, source: Path, target: Path, *, sensitivity: float = 0.65, repair: str = "motion_fill", grow: int = 0,
@@ -212,7 +212,8 @@ def clean_video(ffmpeg: str, source: Path, target: Path, *, sensitivity: float =
     low = min(damage.WORK_HEIGHT, film.height)
     small = film.pictures(max(16, round(film.width * low / film.height)), low)
     lines = damage.survey_scratches(gray_of(picture) for picture in film.told(small, label, 0, SURVEY_SHARE))
-    result = repaired(film.told(film.pictures(), label, SURVEY_SHARE, 100), lines, sensitivity=sensitivity, repair=repair, grow=grow, radius=radius, count=count)
+    pictures = film.told(film.pictures(), label, SURVEY_SHARE, 100)
+    result = repaired(pictures, lines, sensitivity=sensitivity, repair=repair, grow=grow, radius=radius, count=count, pixels=film.width * film.height)
     require_frames(ffmpeg, target, film.write(target, profile, result), "The repaired film")
     return count
 

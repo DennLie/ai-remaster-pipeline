@@ -17,7 +17,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from common import ffprobe_for
+from common import NUMBERED, ffprobe_for
 from film_motion_repair import Frame, same_shot, side_by_side, thumbnail, windows
 from intermediate_video import canonical_profile, codec_args, container_args
 from stream_copy import count_video_packets, require_frames
@@ -241,7 +241,7 @@ class Denoiser:
 def denoise(pictures: Iterable[Picture], height: int, width: int, preset: str) -> Iterator[Picture]:
     worker = Denoiser(height, width, STRENGTHS[preset])
     # The noise is learnt in the order of the film; the work on each picture then runs side by side.
-    yield from side_by_side(worker.clean, ((near, worker.learn(near)) for _, near in windows(load(pictures))))
+    yield from side_by_side(worker.clean, ((near, worker.learn(near)) for _, near in windows(load(pictures))), height * width)
 
 
 # ------------------------------------------------------------------------------ remove flicker
@@ -417,7 +417,7 @@ def _read(ffmpeg: str, source: Path, width: int, height: int, matrix: str) -> It
     total = sum(h * w for h, w in sizes)
     decoder = subprocess.Popen(
         [ffmpeg, "-v", "error", "-nostdin", "-i", str(source), "-map", "0:v:0",
-         "-vf", f"scale={width}:{height}:flags=area:out_range=tv{matrix},format=yuv420p10le", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+         "-vf", f"scale={width}:{height}:flags=area:out_range=tv{matrix},format=yuv420p10le,{NUMBERED}", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE,
     )
     try:
@@ -520,7 +520,7 @@ def clean_video(ffmpeg: str, source: Path, target: Path, *, work: str, preset: s
         small = film.pictures(max(16, round(film.width * low / film.height)), low)
         factors = follow_light(film.told(small, label, 0, 50))
         numbered = enumerate(film.told(film.pictures(), label, 50, 100))
-        result = side_by_side(even_light, ((picture, factors[min(number, len(factors) - 1)]) for number, picture in numbered))
+        result = side_by_side(even_light, ((picture, factors[min(number, len(factors) - 1)]) for number, picture in numbered), film.width * film.height)
     else:
         raise ValueError(f"Unknown work: {work}")
     count = film.write(target, profile, result)
