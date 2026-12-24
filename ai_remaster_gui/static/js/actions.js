@@ -1401,11 +1401,12 @@ async function mergeShot(manifest, index, button = null) {
 }
 
 async function splitShot(manifest, index, button = null) {
-  if (!confirm('Split this shot at its midpoint? Existing generated references for the two halves will be cleared.')) return;
+  const frame = Number(document.getElementById(`shotSplitRange_${index}`)?.value);
+  if (!confirm(`Split this shot at frame ${frame}? The coloured stills of both halves have to be made again.`)) return;
 
   const snap = captureScrollState();
   markShotActionBusy(button, 'Splitting...');
-  const result = await postJson('/api/shot-split', { manifest, index });
+  const result = await postJson('/api/shot-split', { manifest, index, frame });
   if (!result.ok) {
     restoreShotActionButton(button);
     return alert(result.error || 'Could not split shot');
@@ -1590,6 +1591,15 @@ function requestShotThumb(manifest, elementId, frame) {
       + '&time=' + encodeURIComponent(target / fps)
       + '&frame=' + encodeURIComponent(target)
   ), 60);
+}
+
+function updateShotSplitPreview(manifest, index, frame, dataset) {
+  const picture = Number(frame);
+  const imgId = `shotMiddleImg_${index}`;
+  document.getElementById(`shotSplitLabel_${index}`).textContent = `In between: frame ${picture}`;
+  if (readyShotSheets(manifest)) return paintShotThumb(manifest, imgId, picture, '', true);
+  queueShotPreview(imgId, () => '?manifest=' + encodeURIComponent(manifest) + '&index=' + index
+    + '&time=' + encodeURIComponent(picture / Number(dataset.fps)) + '&frame=' + picture, 80);
 }
 
 function updateShotBoundaryPreview(manifest, index, frame, imgId, labelId, dataset) {
@@ -2238,8 +2248,8 @@ async function deleteCacheFile(path) {
 }
 
 async function clearCacheCategory(category, title) {
-  const message = 'Clear every cached file in "' + title + '"?\n\n'
-    + 'This removes generated intermediate files in that category and cannot be undone.';
+  const message = category === 'output' ? 'Delete all finished films? They are gone then, and this cannot be undone.'
+    : 'Delete all files in "' + title + '"?\n\n' + 'ARP has to compute them again when it needs them.';
   if (!confirm(message)) return;
 
   const result = await postJson('/api/cache-delete', { category });
@@ -2251,10 +2261,9 @@ async function clearCacheCategory(category, title) {
 }
 
 async function clearAllCache() {
-  const message = 'Clear ALL ARP cached/intermediate files?\n\n'
-    + 'This deletes generated previews, Clean Up chunks, outpaint chunks, prepared videos, references, colorized intermediates, and manifests. '
-    + 'Source videos, installed tools, and downloaded models are left alone.\n\n'
-    + 'This cannot be undone.';
+  const message = 'Delete all temporary files?\n\n'
+    + 'ARP has to compute them again when you go on with a film. That can take many hours.\n\n'
+    + 'Your films, the finished films, the coloured stills and the lists of shots stay.';
   if (!confirm(message)) return;
 
   const result = await postJson('/api/cache-delete', { all: true });

@@ -209,9 +209,13 @@ While no repair stage is switched on and nothing has been made yet, the **Next**
 
 ![Overview tab](../assets/screenshots/walkthrough/arp-walkthrough-overview.jpg)
 
+### The result of a repair step
+
+**Remove Noise**, **Light Deflicker**, **Detail Enhancement** and **Stabilization** open with what they made: **Before** and **After** at nine places of the film, as pictures, or as short pieces of the film where a still would show nothing. **Looks good** leads back to Overview. **Try another method** opens the comparison desk that the next sections describe; **Back to the result** closes it. A step that has not run yet, or whose settings have changed since, says so and offers to run it.
+
 ### Remove Noise
 
-Enable **Remove Noise** on Overview, then open its tab. The recommended method, **Along the motion**, compares every picture with its neighbours, measures the noise by itself and needs only a strength. **Run Remove Noise** renders one selected method/preset. **Render all 9 variants** instead runs all three methods—Along the motion, HQDN3D and NLMeans—at Gentle, Balanced and Strong settings. The nine output videos are independent, preserve the source timing/geometry and are stored under `intermediate/denoised/`. Repeated batch runs reuse completed videos only when the source fingerprint, method, strength and intermediate master profile still match. This runs on the processor and, for long films or lossless profiles, can take substantial time and disk space. The selected single-method settings are not overwritten by the batch.
+Enable **Remove Noise** on Overview, then open its tab and press **Try another method**. The recommended method, **Along the motion**, compares every picture with its neighbours, measures the noise by itself and needs only a strength. **Run Remove Noise** renders one selected method/preset. **Render all 9 variants** instead runs all three methods—Along the motion, HQDN3D and NLMeans—at Gentle, Balanced and Strong settings. The nine output videos are independent, preserve the source timing/geometry and are stored under `intermediate/denoised/`. Repeated batch runs reuse completed videos only when the source fingerprint, method, strength and intermediate master profile still match. This runs on the processor and, for long films or lossless profiles, can take substantial time and disk space. The selected single-method settings are not overwritten by the batch.
 
 **Create frame grids as ZIP** creates a frame-index-aligned quality-review contact sheet from the completed variants for the *currently selected source*. Leave the frame input blank to choose about 10%, 50% and 90% of the clip automatically, or enter one to five different, 1-based frame numbers such as `1, 24, 72`. Click **Download ZIP** when rendering finishes. The ZIP is stored under `output/denoise_comparisons/` and contains `overview_all_frames.png` (all chosen frames side by side), a separate labelled method/preset grid per frame, uncompressed-resolution pixel-difference PNGs, `measurement.csv`, and a README. The grids themselves are downscaled so all nine rows remain readable. The individual difference PNGs retain the source dimensions, but their colors are deliberately amplified (32× + gamma) for visibility. The numerical measures are unamplified; neither pixel differences nor those measures prove that noise was removed or fine film grain was preserved. Use the original-versus-result stills for that judgment.
 
@@ -414,7 +418,7 @@ If you use ComfyUI portable, select either the inner folder that contains `main.
 
 ### Shot Detection
 
-Review the detected shots, inspect start/middle/end frames, merge shots that should share a reference, and nudge shot boundaries frame by frame.
+Review the detected shots, inspect start/middle/end frames, merge shots that should share a reference, and nudge shot boundaries frame by frame. To split a shot, move the middle slider to the picture where the new shot begins, then press **Split at this picture**. Both halves get a new still from their middle, and Reference Generation counts as open until they are coloured.
 
 If **Single Scenes** has found the scenes of this film already, Shot Detection takes them over instead of searching again, with every split and join you made there. A long scene can still get a second still where its picture has changed. A finished shot list stays as it is when you change the scenes later; the page then says so and offers **Divide the film like there**, which keeps the coloured still of every shot that begins and ends as before. With search settings of its own, or with **Regenerate**, Shot Detection searches for itself.
 
@@ -438,14 +442,14 @@ Pick the primary reference frame inside each shot, regenerate individual Qwen/Op
 
 An image model can make the same jacket grey in one shot and brown in the next. In the Color Bible you decide once which colour it has, and it gets that colour in every shot. ARP looks for the objects, you decide; nothing is coloured before that.
 
-1. **Find objects.** ARP looks through the stills for what is in **Look for** (clothes, vehicles and so on; add words separated by commas) and recognises the same object in other shots. This needs Florence-2, which you install once in Settings. With SAM 2.1 installed as well, Florence-2 only finds the places and SAM 2.1 draws the outlines, which is much faster and more exact. Without Florence-2, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
+1. **Find objects.** ARP looks through the stills for what is ticked under **Look for** (clothes, cars and so on; with the advanced settings you can add words of your own, separated by commas) and recognises the same object in other shots. This needs Florence-2; **Install the recognition** on the page does that once. With SAM 2.1 installed as well, Florence-2 only finds the places and SAM 2.1 draws the outlines, which is much faster and more exact. Without Florence-2, or for anything it misses, use **Paint an object**: paint over it in one shot, and ARP looks for it in the others.
 2. **Decide on colours.** Each card shows one object, the shots it is in and the colours the stills gave it. Name it, pick the right colour, untick shots where it is something else, then press **Use in … shots**. **Not useful** puts it aside. Give the same name twice to join two cards into one entry.
 3. **Make masks.** A mask tells ARP where the object is in every frame. SAM 2.1 follows it if installed; otherwise ARP follows the motion of the picture, which suits calm shots.
 4. **Colourise.** Only the shots concerned are coloured again.
 
 Look through the cards yourself: recognition misses objects, especially people who are small or in a crowd. A colour you choose here is a decision, not a historical fact.
 
-**All entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely.
+**Advanced: all entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely.
 
 ### Colorization
 
@@ -488,6 +492,10 @@ A film that was only restored stays a working file at first (**As ARP works with
 **Subtitles** of the source film are taken over into the finished film, also for a part of the film, where they start at the right moment. Text subtitles fit into every format. Subtitles that are pictures, as on DVD and Blu-ray, do not fit into MP4 and MOV files: the page and the log name the ones that are left out. A film that was only restored and stays as ARP works with it is saved as `.mkv` and keeps them all.
 
 ![Output tab](../assets/screenshots/walkthrough/arp-walkthrough-output.jpg)
+
+### Cached Files
+
+Shows how much room the files take that ARP made on the way, one line for each step; **Show the files** names them. **Delete temporary files** deletes what ARP can make again, and never a finished film. Those stand in a group of their own, **Finished films**, with their own button.
 
 ### Upscaling and source motion
 

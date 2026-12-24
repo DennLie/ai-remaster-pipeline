@@ -53,6 +53,7 @@ from .references import (
     add_reference_frame,
     delete_color_reference,
     extract_reference_frame,
+    give_missing_stills,
     install_custom_color_reference,
     merge_manifest_shots,
     preview_reference_frame,
@@ -913,7 +914,10 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/shot-split":
             def split_shot() -> dict:
                 manifest, index = str(data.get("manifest", "")), int(data.get("index", 0))
-                return edit_shots(state.APP.settings, manifest, lambda: split_manifest_shot(manifest, index), split=index)
+                frame = int(data["frame"]) if data.get("frame") is not None else None
+                result = edit_shots(state.APP.settings, manifest, lambda: split_manifest_shot(manifest, index, frame=frame), split=index)
+                give_missing_stills(manifest)
+                return result
 
             self._send_result("Shot split", lambda: {**split_shot(), "state": state.APP.state("shots")})
         elif parsed.path == "/api/shot-boundary":

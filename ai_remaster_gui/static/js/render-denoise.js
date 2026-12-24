@@ -351,7 +351,7 @@ function drawDenoise(st, settings, expected, progress) {
       </section>
     </div>
   `;
-  if(shared) mountComparisonLayout(st.title);
+  if(shared) {mountComparisonLayout(st.title);markStepDesk(st.key);}
   bindStageFields(st.key);
   showCommand(st.key);
   renderDenoiseComparePlayers(candidates);

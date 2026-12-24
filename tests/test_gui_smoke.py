@@ -5057,6 +5057,13 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual([(item["percent"], item["label"]) for item in stages],
                          [(100, "Ready"), (12, "1 of 8"), (0, "Waiting"), (0, "Changed since the last run")])
 
+    def test_what_follows_a_changed_step_is_not_finished(self) -> None:
+        app.APP.settings["global"].update({"expand_outpaint": "false", "colorize": "true", "upscale": "false"})
+        rows = [{"stage": title, "done": 1, "total": 1, "changed": title == "Colorization"} for title in ("Shot Detection", "Reference Generation", "Colorization", "Recomposition")]
+        self.assertEqual([item["percent"] for item in app.APP.phase_progress(rows)["stages"]], [100, 100, 0, 0])
+        self.assertEqual(app.APP.phase_progress(rows)["stages"][-1]["label"], "Changed since the last run")
+        self.assertEqual([item["percent"] for item in app.APP.phase_progress([{**row, "changed": False} for row in rows])["stages"]], [100] * 4)
+
     def test_opening_squareish_sd_source_enables_outpaint_and_upscale_defaults(self) -> None:
         app.APP.settings["global"]["commercial_model_guard"] = "false"
         with tempfile.TemporaryDirectory() as tmp_text:
@@ -9355,6 +9362,27 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(stored, ["", "", "", "20;0"])
         self.assertEqual(renumbered, [4, 1])
         self.assertEqual(cleared, [])
+
+    def test_a_shot_is_split_at_the_chosen_picture_and_both_halves_need_a_still(self) -> None:
+        with tempfile.TemporaryDirectory(dir=app.ROOT) as tmp_text:
+            still = Path(tmp_text) / "still.png"
+            still.write_bytes(b"picture")
+            manifest = Path(tmp_text) / "shots.csv"
+            manifest.write_text(f"enabled,start_frame,end_frame,color_reference\ntrue,0,40,{app.rel(still)}\ntrue,40,80,{app.rel(still)}\nfalse,80,90,\n", encoding="utf-8")
+            text = app.rel(manifest)
+            self.assertEqual(references.shots_without_still(text), [])
+            references.split_manifest_shot(text, 0, frame=7)
+            with manifest.open(encoding="utf-8", newline="") as handle:
+                rows = [(row["start_frame"], row["end_frame"]) for row in csv.DictReader(handle)]
+            self.assertEqual(rows, [("0", "7"), ("7", "40"), ("40", "80"), ("80", "90")])
+            self.assertEqual(references.shots_without_still(text), [0, 1])
+            app.APP.settings["global"].update({"expand_outpaint": "false", "colorize": "true", "upscale": "false"})
+            app.APP.settings["references"]["manifest"] = text
+            row = next(item for item in app.APP.progress() if item["stage"] == "Reference Generation")
+            self.assertEqual((row["done"], row["total"], row["status"]), (1, 3, "Waiting"))
+            with mock.patch.object(references, "extract_reference_frame") as take:
+                references.give_missing_stills(text)
+            self.assertEqual([(call.args[1], call.args[3]) for call in take.call_args_list], [(0, 3), (1, 23)])
 
     def test_shot_cq_anchor_endpoint_writes_the_shot_list_column(self) -> None:
         server = app.create_server("127.0.0.1", 0)

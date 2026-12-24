@@ -130,16 +130,19 @@ test('colorization retains all three real substeps while unmatched pipeline work
  const grouped=context.workflowStageProgressHtml('globalColorize',true);
  for(const title of ['Shot Detection','Reference Generation','Colorization']) assert.match(grouped,new RegExp(title));
  assert.equal([...grouped.matchAll(/class="workflow-status-entry"/g)].length,3);
- const extra=context.overviewProgressTable();assert.match(extra,/Recomposition/);assert.doesNotMatch(extra,/Reference Generation|Shot Detection|Colorization/);
- context.state.progress=[];assert.equal(context.overviewProgressTable(),'');
+ const extra=context.overviewFixedStages();assert.match(extra,/Recomposition/);assert.doesNotMatch(extra,/Reference Generation|Shot Detection|Colorization/);
+ assert.match(extra,/data-fixed-stage="recomp"/);assert.doesNotMatch(extra,/<input|<label/,'ARP adds this step by itself');
+ context.state.phase_progress.stages=[];assert.equal(context.overviewFixedStages(),'');
 });
-test('stage status rows use current progress and escape output without hard-coded stages',()=>{
- const context=setup();context.stageProgressByTitle=()=>({percent:61,label:'Current work'});
+test('a step that ARP adds itself tells the same as the line at the top, and escapes its output',()=>{
+ const context=setup();
  context.progressHtml=(percent,label)=>`<progress value="${percent}">${label}</progress>`;
- context.state.progress=[{stage:'Test <stage>',status:'Running',latest:'output/"frame"<1>.mkv'},{stage:'Another stage',status:'Waiting',latest:''}];
- const html=context.overviewProgressTable();
- assert.equal([...html.matchAll(/class="overview-progress-stage"/g)].length,2);
- assert.match(html,/Status: Running/);assert.match(html,/value="61"/);
+ context.state.phase_progress={stages:[{key:'recomp',stage:'Test <stage>',percent:61,label:'Current work'},{key:'film',stage:'Another stage',percent:0,label:'Changed since the last run'}]};
+ context.state.progress=[{stage:'Test <stage>',status:'Running',latest:'output/"frame"<1>.mkv'},{stage:'Another stage',status:'Ready',latest:''}];
+ const html=context.overviewFixedStages();
+ assert.equal([...html.matchAll(/data-fixed-stage=/g)].length,2);
+ assert.match(html,/Current work/);assert.match(html,/value="61"/);
+ assert.match(html,/Changed since the last run/);assert.doesNotMatch(html,/Ready/,'a result from before a change is not finished');
  assert.match(html,/Test &lt;stage>/);assert.match(html,/output\/&quot;frame&quot;&lt;1>\.mkv/);
  assert.match(html,/Latest output: —/);assert.doesNotMatch(html,/<table|Neighbors|29%/);
 });

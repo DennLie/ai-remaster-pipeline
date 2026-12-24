@@ -173,6 +173,7 @@ function drawScenes() {
   const { source, starts, changed } = sceneList();
   if (scenesFilm !== source) { scenesFilm = source; scenesChosen.clear(); scenePage = 0; sceneFilter = ''; }
   for (const start of scenesChosen) if (!starts.includes(start)) scenesChosen.delete(start);
+  const waiting = (state.phase_progress?.stages || []).find(item => item.key === 'scenes')?.percent !== 100;
   const find = first => `<button type="button" ${first ? 'class="primary"' : ''} onclick="findScenes()" ${sceneBusy() || (source ? '' : 'disabled')}>${first ? 'Find scenes' : 'Find scenes again'}</button>`;
   document.getElementById('app').innerHTML = `
     <section class="card scenes-page">
@@ -180,9 +181,10 @@ function drawScenes() {
       <p>Repair single scenes more strongly, more gently or not at all. All others follow the settings of the film. Only the scenes that differ are computed again.</p>
       ${starts.length ? `
         <div class="actions">
-          <button type="button" class="${changed.length ? 'primary' : ''}" onclick="runStage('scenes')" ${sceneBusy() || (changed.length ? '' : 'disabled')}>Put changed scenes into the film (${changed.length})</button>
+          ${changed.length ? `<button type="button" class="${waiting ? 'primary' : 'expert-only'}" onclick="runStage('scenes')" ${sceneBusy()}>Put changed scenes into the film (${changed.length})</button>` : ''}
           ${find(false)}
         </div>
+        ${changed.length && !waiting ? '<p class="field-help">The scenes that you changed are in the film.</p>' : ''}
         ${sceneAdviceHtml()}
         <div class="scene-columns"><div id="sceneGrid">${sceneGridHtml()}</div><aside id="scenePanel" class="scene-panel">${scenePanelHtml()}</aside></div>`
     : `<div class="actions">${find(true)}</div><p class="field-help">${source ? 'ARP looks through the film once: where its cuts are, and how much every scene is damaged. A long film takes a while.' : 'Choose a film on the Overview tab first.'}</p>`}

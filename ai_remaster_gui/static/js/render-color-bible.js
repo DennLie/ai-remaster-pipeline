@@ -119,7 +119,7 @@ function drawColorBible(followLogs = false) {
       ${cbAutoHtml()}
 
       <details class="cb-by-hand" ${cbState.byHand ? 'open' : ''} ontoggle="cbState.byHand = this.open">
-      <summary>All entries, and editing by hand</summary>
+      <summary>Advanced: all entries, and editing by hand</summary>
       <!-- Top Toolbar -->
       <section class="card color-bible-top-bar">
         <div class="cb-top-left">
@@ -130,11 +130,11 @@ function drawColorBible(followLogs = false) {
             </select>
             <button type="button" class="small" onclick="cbPromptNewFilm()">+ New Film</button>
           </div>
-          <button type="button" class="accent" onclick="cbSyncManifest()" title="Import or sync shots from current project manifest">&#128259; Sync Manifest</button>
+          <button type="button" class="accent expert-only" onclick="cbSyncManifest()" title="Import or sync shots from current project manifest">&#128259; Sync Manifest</button>
           <button type="button" class="small" onclick="cbRefresh()" title="Refresh database">&#8635; Refresh</button>
         </div>
 
-        <div class="cb-top-right">
+        <div class="cb-top-right expert-only">
           <div class="cb-hash-badge-wrap">
             <span class="cb-hash-label">Snapshot Hash:</span>
             <code class="cb-hash-code" id="cbSnapshotHashDisplay" title="${esc(data.snapshot_hash || 'No approved references/assignments')}">${data.snapshot_hash ? esc(data.snapshot_hash.slice(0, 19) + '…') : 'None'}</code>

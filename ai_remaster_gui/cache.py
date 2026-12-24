@@ -134,8 +134,8 @@ def cache_categories() -> tuple[dict, ...]:
         },
         {
             "key": "output",
-            "title": "Output",
-            "description": "Finished output movies shown on the Output tab.",
+            "title": "Finished films",
+            "description": "The films on the Output tab. They are not temporary: the button above leaves them alone.",
             "folders": (ROOT / "output" / "reassembled", ROOT / "output" / "finished"),
         },
     )
@@ -214,6 +214,8 @@ def delete_cache_category(category_key: str) -> dict:
     if category_key == "all":
         total = {"deleted": 0, "bytes": 0}
         for category in cache_categories():
+            if category["key"] == "output":
+                continue  # a finished film goes only with its own button
             result = delete_cache_category(category["key"])
             total["deleted"] += result["deleted"]
             total["bytes"] += result["bytes"]

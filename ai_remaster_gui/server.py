@@ -157,6 +157,8 @@ from .references import (
     frames_for_more_stills,
     color_reference_for_source,
     color_reference_outputs,
+    give_missing_stills,
+    shots_without_still,
     colorized_output_for_manifest,
     colorized_outputs_for_manifest,
     delete_color_reference,
@@ -2487,7 +2489,8 @@ class PipelineApp:
                     existing = []
             if stage.key in (stage_plan.VIDEO_STAGES if stage_plan.video_configured(self.settings) else PREPROCESSING_STAGES) and not comparison_output_ready(self, stage.key):
                 existing = []
-            ready = bool(expected) and len(existing) == len(expected)
+            missing = len(shots_without_still(self.settings.get("references", {}).get("manifest", ""))) if stage.key == "references" else 0
+            ready = bool(expected) and len(existing) == len(expected) and not missing
             latest = None
             if existing:
                 try:
@@ -2496,7 +2499,7 @@ class PipelineApp:
                     latest = None
             rows.append({
                 "stage": stage.title, "status": "Ready" if ready else "Waiting", "latest": rel(latest) if latest else "",
-                "done": len(existing), "total": len(expected), "changed": ready and self.stage_has_changed(stage.key),
+                "done": len(existing), "total": len(expected) + missing, "changed": ready and self.stage_has_changed(stage.key),
             })
         return rows
 
@@ -2513,6 +2516,7 @@ class PipelineApp:
         active_label = ""
         active = self.active_stages()
         progress_rows = self.progress() if progress_rows is None else progress_rows
+        earlier_open = False  # what was made before a step that is still open does not hold its result yet
         for stage in active:
             title = stage.title
             row = next((item for item in progress_rows if item["stage"] == title), {})
@@ -2528,8 +2532,10 @@ class PipelineApp:
                 percent = int(100 * done / total)
                 label = f"{done} of {total}"
             else:
-                percent = 0 if row.get("changed") else 100
-                label = "Changed since the last run" if row.get("changed") else "Ready"
+                old = row.get("changed") or earlier_open
+                percent = 0 if old else 100
+                label = "Changed since the last run" if old else "Ready"
+            earlier_open = earlier_open or not done or done < total or bool(row.get("changed"))
             completed += percent / 100
             stages.append({"key": stage.key, "stage": title, "percent": percent, "label": label})
         global_percent = int(round((completed / max(1, len(active))) * 100))
@@ -4841,6 +4847,8 @@ class PipelineApp:
             return False, "Add your OpenAI API key in Settings before running OpenAI Cloud Colorization."
         if stage_key in film_output.WRITERS and (problem := film_output.problem(self.settings)):
             return False, problem
+        if stage_key == "references":
+            give_missing_stills(values.get("manifest", ""))
         try:
             self.ensure_pipeline_source()
         except Exception as exc:

@@ -1,28 +1,30 @@
+const cacheOpen = new Set();  // groups whose files are shown; it survives a redraw
+
 function drawCache() {
   const cache = state.cache || { categories: [], count: 0, total_label: '0 B' };
+  const kept = (cache.categories || []).filter(category => category.files?.length);
 
   document.getElementById('app').innerHTML = `
     <section class="card cache-page">
       <div class="cache-header">
         <div>
           <h2>Cached Files</h2>
-          <p class="shot-empty">Generated previews, chunks, intermediate renders, references, and manifests stored by ARP.</p>
+          <p class="shot-empty">What ARP keeps so that it does not have to compute everything again. Deleting makes room; ARP makes these files again when it needs them, and that can take long. Your film, the coloured stills and the lists of shots are not among them.</p>
         </div>
         <div class="cache-summary">
           <strong>${esc(cache.total_label)}</strong>
           <span>${cache.count || 0} files</span>
-          <button class="warn" type="button" onclick="clearAllCache()" ${(cache.count || 0) ? '' : 'disabled'}>Clear Cache</button>
+          <button class="warn" type="button" onclick="clearAllCache()" ${kept.some(category => category.key !== 'output') ? '' : 'disabled'}>Delete temporary files</button>
         </div>
       </div>
       <div class="cache-categories">
-        ${(cache.categories || []).map(cacheCategoryHtml).join('')}
+        ${kept.map(cacheCategoryHtml).join('') || '<p class="shot-empty">There is nothing here yet.</p>'}
       </div>
     </section>
   `;
 }
 
 function cacheCategoryHtml(category) {
-  const files = category.files || [];
   return `
     <section class="cache-category">
       <div class="cache-category-head">
@@ -33,10 +35,10 @@ function cacheCategoryHtml(category) {
         <div class="cache-category-total">
           <strong>${esc(category.total_label)}</strong>
           <span>${category.count || 0} files</span>
-          <button class="icon-button inline" type="button" title="Clear ${esc(category.title)}" onclick='clearCacheCategory(${jsArg(category.key)},${jsArg(category.title)})' ${files.length ? '' : 'disabled'}>&#128465;</button>
+          <button type="button" aria-label="Delete ${esc(category.title)}" onclick='clearCacheCategory(${jsArg(category.key)},${jsArg(category.title)})'>Delete</button>
         </div>
       </div>
-      ${files.length ? cacheFileTable(category) : '<p class="shot-empty">No cached files in this category.</p>'}
+      <details ${cacheOpen.has(category.key) ? 'open' : ''} ontoggle='cacheOpen[this.open ? "add" : "delete"](${jsArg(category.key)})'><summary>Show the files</summary>${cacheFileTable(category)}</details>
     </section>
   `;
 }

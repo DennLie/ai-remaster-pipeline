@@ -80,12 +80,12 @@ function drawShotStage({ key, heading, runLabel, outputLimit, afterRender }) {
         ${stageActionsHtml(key, runLabel)}
         ${key === 'shots' ? shotScenesHtml() : ''}
         ${fields(true)}
-        ${key === 'references' ? renderDdcolorEnvStatusHtml(s) : ''}
         ${key === 'references' ? referenceGenerationOptionsHtml(s) : ''}
         ${key === 'colour' ? colourQcSummaryHtml() : ''}
         ${key === 'colour' && s.method !== 'osi_masked_lab' ? colorizationMethodWarning(s) : ''}
         ${advancedHtml(`
           ${key === 'shots' ? shotDetectionInputStatus(s) : ''}
+          ${key === 'references' ? renderDdcolorEnvStatusHtml(s) : ''}
           ${(key === 'references' || key === 'colour') ? activeColorBibleBannerHtml(key) : ''}
           ${key === 'colour' ? osiMaskStatusHtml(s) : ''}
           ${fields(false)}
@@ -260,10 +260,15 @@ function shotThumbFrames(row) {
   };
 }
 
+function splitFrame(row) {
+  const slider = document.getElementById(`shotSplitRange_${row.index}`);
+  return slider ? Number(slider.value) : shotThumbFrames(row).middle;
+}
+
 function paintShotRowThumbs(manifest, row) {
   const frames = shotThumbFrames(row);
   paintShotThumb(manifest, `shotBoundaryImg_start_${row.index}`, frames.start, row.start_preview);
-  paintShotThumb(manifest, `shotMiddleImg_${row.index}`, frames.middle, row.middle_preview);
+  paintShotThumb(manifest, `shotMiddleImg_${row.index}`, splitFrame(row), row.middle_preview);
   paintShotThumb(manifest, `shotBoundaryImg_end_${row.index}`, frames.end, row.end_preview);
 }
 
@@ -961,20 +966,40 @@ function shotBoundaryCard(context) {
   const mergeButton = row.can_merge_next
     ? `<button type="button" onclick="mergeShot(${jsArg(manifest)},${idx},this)">Merge Next</button>`
     : '';
-  const splitButton = row.can_split
-    ? `<button type="button" onclick="splitShot(${jsArg(manifest)},${idx},this)">Split</button>`
-    : '';
-
   return `
     <article class="shot-card" data-shot-card-mode="shots" data-shot-card-index="${idx}">
-      ${shotSummary(context, `<div class="shot-tools">${mergeButton}${splitButton}</div>`)}
+      ${shotSummary(context, `<div class="shot-tools">${mergeButton}</div>`)}
       ${boundaryFrameCard(context, 'start')}
-      <div>
-        <label>Middle</label>
-        ${scrubThumbHtml(`shotMiddleImg_${idx}`, shotThumbFrames(row).middle, row.middle_preview)}
-      </div>
+      ${splitFrameCard(context)}
       ${boundaryFrameCard(context, 'end')}
     </article>
+  `;
+}
+
+/* The picture in the middle, or the one that the slider shows: there the shot is split. */
+function splitFrameCard({ manifest, row, idx }) {
+  const { start, middle, end } = shotThumbFrames(row);
+  const picture = scrubThumbHtml(`shotMiddleImg_${idx}`, middle, row.middle_preview);
+  if (!row.can_split) return `<div><label>Middle</label>${picture}</div>`;
+  return `
+    <div>
+      <label id="shotSplitLabel_${idx}">In between: frame ${middle}</label>
+      ${picture}
+      <input
+        id="shotSplitRange_${idx}"
+        type="range"
+        min="${start + 1}"
+        max="${end}"
+        step="1"
+        value="${Math.max(start + 1, middle)}"
+        aria-labelledby="shotSplitLabel_${idx}"
+        data-fps="${Math.max(1, Number(row.fps || 24))}"
+        oninput="updateShotSplitPreview('${esc(manifest)}',${idx},this.value,this.dataset)"
+      >
+      <div class="shot-tools">
+        <button type="button" onclick="splitShot(${jsArg(manifest)},${idx},this)">Split at this picture</button>
+      </div>
+    </div>
   `;
 }
 
@@ -1077,10 +1102,10 @@ function colourSegmentCard(context) {
     : '';
   const fps = Number(row.fps || 24) || 24;
   const qcNote = row.qc_note && qcStatus !== 'pass'
-    ? `<p class="shot-time">${esc(row.qc_note)}${row.qc_frame ? ` At ${formatSeconds(Number(row.qc_frame) / fps)}.` : ''}</p>` : '';
+    ? `<p class="shot-time">${esc(row.qc_note)}${row.qc_frame ? ` <span>At ${formatSeconds(Number(row.qc_frame) / fps)}.</span>` : ''}</p>` : '';
   const maskBadge = hasMasks
     ? `<span class="approval-badge approved">Masks ready</span>`
-    : '<span class="shot-time">No Color Bible object</span>';
+    : '<span class="shot-time expert-only">No Color Bible object</span>';
   const colourCfg = settings('colour');
   const segmenter = colourCfg.segmenter || 'sam21';
   const segLabel = segmenterShortLabel(segmenter);
@@ -1108,7 +1133,7 @@ function colourSegmentCard(context) {
         ${colourVideo ? `<video src="${mediaClip(colourVideo, start, end, 'colour_' + idx)}" controls preload="metadata"></video>` : missingImage('Not coloured yet')}
       </div>
       <div>
-        <label>Colour check and masks</label>
+        <label>Colour check</label>
         ${maskActionHtml}
       </div>
       ${method === 'ltx' ? ltxShotControlsHtml(context.manifest, row) : ''}
@@ -1188,6 +1213,7 @@ function colorBibleChips(entities) {
 function referenceCard(context) {
   const { manifest, row, idx } = context;
   const items = row.reference_items || [];
+  const coloured = items.filter(item => item.color_reference && item.color_reference_mtime).length;
   const primaryTime = Number(row.selected_time || row.start || 0);
   const primaryFrame = Number(row.selected_frame || row.start_frame || 0);
 
@@ -1219,7 +1245,7 @@ function referenceCard(context) {
 
   return `
     <article class="shot-card reference-shot-card" data-shot-card-mode="references" data-shot-card-index="${idx}">
-      ${shotSummary(context, `<p class="shot-empty">${items.length} reference frame${items.length === 1 ? '' : 's'}</p>`)}
+      ${shotSummary(context, `<p class="shot-empty">${coloured ? `${coloured} reference frame${coloured === 1 ? '' : 's'}` : 'No coloured still yet'}</p>`)}
       <div class="reference-shot-workspace">
         ${reviewSection}
         <div class="reference-use-note expert-only">
@@ -1233,7 +1259,7 @@ function referenceCard(context) {
           <button type="button" onclick="addReferenceAtCurrentFrame('${esc(manifest)}',${idx},${primaryTime},${primaryFrame})">+ Add Reference</button>
           <span class="shot-time">Add a reference, then scrub its frame slider and press Use Frame.</span>
         </div>
-        <div class="reference-shot-prompt">${referencePromptTools(context)}</div>
+        ${referenceRunHtml(context)}
       </div>
     </article>
   `;
@@ -1350,7 +1376,13 @@ function patchShotBoundaryCard(manifest, row) {
     if (label) label.textContent = `${geometry.label} frame ${geometry.displayFrame}`;
     paintShotThumb(manifest, `shotBoundaryImg_${edge}_${row.index}`, frames[edge], row[edge + '_preview']);
   }
-  paintShotThumb(manifest, `shotMiddleImg_${row.index}`, frames.middle, row.middle_preview);
+  const split = document.getElementById(`shotSplitRange_${row.index}`);
+  if (split) {
+    split.min = String(frames.start + 1);
+    split.max = String(frames.end);
+    document.getElementById(`shotSplitLabel_${row.index}`).textContent = `In between: frame ${splitFrame(row)}`;
+  }
+  paintShotThumb(manifest, `shotMiddleImg_${row.index}`, splitFrame(row), row.middle_preview);
   return true;
 }
 
@@ -1381,24 +1413,12 @@ function colorReferenceThumb(manifest, idx, colorUrl, reference, referenceIndex 
   `;
 }
 
-function referencePromptTools({ manifest, row, idx }) {
-  const regenerating = state.running_reference
+// The buttons themselves stand below each still.
+function referenceRunHtml({ manifest, idx }) {
+  const running = state.running_reference
     && state.running_reference.index === idx
     && state.running_reference.manifest === manifest;
-  const rp = stageProgress('references');
-
-  return `
-    <div class="shot-tools">
-      <button type="button" onclick="chooseCustomReference('${esc(manifest)}',${idx})">
-        Use Custom Image
-      </button>
-      <button type="button" onclick="regenerateReference('${esc(manifest)}',${idx})" ${state.running ? 'disabled' : ''}>
-        ${regenerating ? 'Generating...' : 'Generate Reference'}
-      </button>
-      ${regenerating ? '<span class="spinner" aria-label="In progress"></span>' : ''}
-    </div>
-    ${regenerating ? referenceProgress(rp) : ''}
-  `;
+  return running ? referenceProgress(stageProgress('references')) : '';
 }
 
 function referenceProgress(progress) {
@@ -1414,7 +1434,6 @@ function referenceProgress(progress) {
 function missingImage(text) {
   return `
     <div class="missing-image" role="img" aria-label="${esc(text)}">
-      <div class="missing-icon">[ ]</div>
       <div>${esc(text)}</div>
     </div>
   `;
