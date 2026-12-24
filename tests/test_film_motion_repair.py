@@ -286,6 +286,48 @@ class WornFilmTests(unittest.TestCase):
         self.assertTrue(motion._rushes(box, spot, quick, None, still, 1.0))
         self.assertFalse(motion._rushes(box, spot, still, None, still, 1.0))
 
+    def test_a_ball_that_bounces_is_told_from_a_blotch(self):
+        """It gets faster, turns round and is drawn out by its speed, so nothing about it goes on evenly."""
+        way = ((30, 60), (46, 76), (82, 94), (130, 112), (100, 140), (72, 166), (62, 190), (70, 212), (92, 230))
+        flight, blotch = scene(9, 71, speed=0), scene(9, 71, speed=0)
+        where = []
+        for t, (y, x) in enumerate(way):
+            y0, x0 = way[max(0, t - 1)]
+            ball = np.zeros((H, W), np.uint8)
+            cv2.ellipse(ball, (x, y), (8, 6 + abs(y - y0) // 8), np.degrees(np.arctan2(x0 - x, y - y0)), 0, 360, 255, -1, cv2.LINE_AA)
+            where.append(ball > 0)
+            flight[t] = np.where(ball > 0, 235, flight[t]).astype(np.uint8)
+            if t == 4:
+                blotch[t] = np.where(ball > 0, 235, blotch[t]).astype(np.uint8)
+        found = find(flight)
+        self.assertLess(max((found[t].dust[where[t]] > 0).mean() for t in range(1, 8)), 0.1)
+        self.assertGreater((find(blotch)[4].dust[where[4]] > 0).mean(), 0.9)
+
+    def test_large_blotches_in_every_picture_are_still_found(self):
+        """Many of them have a like one near by in both neighbours, but by chance."""
+        rng = np.random.default_rng(72)
+        clean = scene(9, 72, speed=1, grain=3)
+        dirty, damage = [], []
+        for frame in clean:
+            marked, where = frame.astype(np.float32), np.zeros((H, W), bool)
+            for y, x in rng.uniform((20, 20), (H - 20, W - 20), (7, 2)):
+                mask = np.zeros((H, W), np.uint8)
+                cv2.ellipse(mask, (int(x), int(y)), tuple(int(v) for v in rng.integers(5, 11, 2)), float(rng.uniform(0, 180)), 0, 360, 255, -1, cv2.LINE_AA)
+                marked += mask / 255 * rng.choice([-1, 1]) * rng.uniform(50, 90)
+                where |= mask > 128
+            dirty.append(np.clip(marked, 0, 255).astype(np.uint8))
+            damage.append(where)
+        found = find(dirty)
+        self.assertGreater(np.mean([(found[t].dust[damage[t]] > 0).mean() for t in range(1, 8)]), 0.7)
+
+    def test_half_a_hand_is_told_from_a_blotch(self):
+        off, spot = np.zeros((H, W), np.float32), np.zeros((H, W), np.uint8)
+        off[80:120, 100:160] = -50
+        spot[80:120, 100:135] = 1
+        self.assertTrue(motion._goes_on(spot, off, np.abs(off), 1.0))
+        spot[80:120, 100:160] = 1
+        self.assertFalse(motion._goes_on(spot, off, np.abs(off), 1.0))
+
     def test_a_rope_that_swings_is_told_from_a_hair(self):
         wall = texture(66)[:H, :W].astype(np.float32)
         here, one, other, spot = wall.copy(), wall.copy(), wall.copy(), np.zeros((H, W), np.uint8)

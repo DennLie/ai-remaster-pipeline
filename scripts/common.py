@@ -462,6 +462,18 @@ def replace_with_retry(source: Path, target: Path, label: str | None = None, att
             time.sleep(delay)
 
 
+def delete_with_retry(path: Path, attempts: int = 20, delay: float = 0.5) -> None:
+    """Delete a working file. Windows refuses while a program that just ended or a virus scanner has it open; that must not end a long run."""
+    for attempt in range(attempts):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt < attempts - 1:
+                time.sleep(delay)
+    print(f"{path.name} is still in use by another program and stays in {path.parent}.", flush=True)
+
+
 def run_ffmpeg_with_progress(command: list[str], total_frames: int, label: str, interval: float = 2.0) -> None:
     """Run a long ffmpeg encode, printing "<label>: N% (frames, fps), ETA m:ss" as it goes.
 

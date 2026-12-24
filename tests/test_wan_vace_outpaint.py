@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -157,6 +158,35 @@ def write_video(ffmpeg: str, path: Path, frames: list[np.ndarray], fps: float = 
 def read_video(ffmpeg: str, path: Path, width: int, height: int) -> list[np.ndarray]:
     with wan.FrameReader(ffmpeg, path, width, height) as reader:
         return [frame.copy() for frame in reader]
+
+
+class LockedFileTests(unittest.TestCase):
+    """Windows does not delete a file that FFmpeg or a virus scanner still has open."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "rendered.mkv"
+        self.path.write_bytes(b"x")
+
+    def test_a_file_in_use_is_deleted_as_soon_as_it_is_free(self) -> None:
+        delete, tries = Path.unlink, []
+
+        def unlink(path: Path, missing_ok: bool = False) -> None:
+            tries.append(path)
+            if len(tries) < 3:
+                raise PermissionError(32, "in use")
+            delete(path, missing_ok=missing_ok)
+        with mock.patch.object(Path, "unlink", unlink):
+            common.delete_with_retry(self.path, delay=0)
+        self.assertEqual(len(tries), 3)
+        self.assertFalse(self.path.exists())
+        common.delete_with_retry(self.path, delay=0)
+
+    def test_a_file_that_stays_in_use_does_not_end_the_run(self) -> None:
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(32, "in use")), mock.patch("builtins.print") as said:
+            common.delete_with_retry(self.path, attempts=2, delay=0)
+        self.assertIn("rendered.mkv", said.call_args.args[0])
 
 
 class WanRenderChunkTests(unittest.TestCase):

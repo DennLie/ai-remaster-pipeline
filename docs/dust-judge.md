@@ -18,6 +18,9 @@ What either of them finds is dropped again when it
   shoulder that turns),
 - is large and lies where things move too fast to be followed (a waving hand, a kicking leg),
 - is large and lies beside a cut, where only one side is known, and something moves there,
+- has no edge: a large find beyond whose border the picture goes on differing is a piece of something, half a hand for example,
+- is in both neighbours as well somewhere near, as bright or with as much contrast and about as large, while such things are rare
+  in these pictures. That is a ball or a hat that is thrown: it gets too far for its motion to be measured, and it bounces and turns,
 - is one of many that move, such as rain, snow or leaves.
 
 A running scratch is found separately: it lasts for many pictures and moves against the scene. In a still scene a line that
@@ -46,10 +49,10 @@ there only one side is known, and a real shot has far fewer of them.
 
 | Spots in a picture | Removed before | Removed now | Worst scene before | Worst scene now | Changed before | Changed now |
 |---|---|---|---|---|---|---|
-| 0 | | | | | 0.13 of 10,000 | 0.13 of 10,000 |
-| 3 | 84 % | 96 % | 14 % | 86 % | 0.12 | 0.13 |
-| 8 | 80 % | 92 % | 9 % | 67 % | 0.12 | 0.16 |
-| 60 | 73 % | 86 % | 3 % | 58 % | 0.15 | 0.35 |
+| 0 | | | | | 0.13 of 10,000 | 0.12 of 10,000 |
+| 3 | 84 % | 94 % | 14 % | 86 % | 0.12 | 0.12 |
+| 8 | 80 % | 91 % | 9 % | 66 % | 0.12 | 0.15 |
+| 60 | 73 % | 84 % | 3 % | 55 % | 0.15 | 0.33 |
 
 Twelve pieces of real films of the 1920s (six of *Robinson Crusoe*, six of *Neighbors*) were looked at by eye, place by
 place, for the largest changes. In most of them several times as many places are repaired as before. The old finder also took
@@ -59,8 +62,13 @@ a door frame and a tie in *Neighbors* for running scratches; the new one does no
 
 - In a fast scene a small part of something that moves can still be taken for dust in a single picture: a strand of hair, a
   crease in a pair of trousers, a corner of a collar. Among the sixty largest changes in 600 pictures of *Neighbors* about
-  seven were such places. Asking whether a neighbour shows a like thing a little farther away does not help: on worn film
-  that is so for about half of the true blotches too, because the next picture has blotches of its own.
+  seven were such places. Asking whether both neighbours show a like thing a little farther away is not enough: on worn film
+  that is so for about half of the true blotches too, because the next picture has blotches of its own. So it also has to be
+  unlikely that they do by chance. On six pieces of *Robinson Crusoe* (966 pictures) that leaves 25 more places unrepaired, and in
+  the table above it costs one to two points; five of about 670 blotches had a like one on both sides by chance. In return the ball in
+  the baseball scene of *Neighbors*, which was damaged in ten pictures before, now is in two: where it comes into view and where
+  it hits the ground. A hand, a sheet of paper and a stick that vanished for a picture stay as well.
+- A thrown thing that has a like one in only one of the neighbours, as it comes into view or flies out, is still taken for dust.
 - Large blotches right beside a fast movement are left alone on purpose, because a missing hand is worse than a spot.
 - Faint, fine, short streaks in a bright sky partly remain.
 - Full HD takes about half a second for a picture on four cores, about 2.3 times as long as before.

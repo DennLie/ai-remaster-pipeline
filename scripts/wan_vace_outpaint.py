@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from common import NUMBERED, replace_with_retry
+from common import NUMBERED, delete_with_retry, replace_with_retry
 from dependency_manager import WAN_DISTILL_LORA, WAN_TEXT_ENCODER, WAN_VACE_GGUF_MODEL, WAN_VAE
 from intermediate_video import audio_codec_args, codec_args, comfy_video_combine_inputs, container_args
 
@@ -558,13 +558,13 @@ def render_chunk(
                         finished.append((written + offset, composite))
                 written = end
                 for path in (control_path, mask_path, rendered):
-                    path.unlink(missing_ok=True)
+                    delete_with_retry(path)
     except BaseException:
         try:
             writer.close()
         except RuntimeError:
             pass
-        partial.unlink(missing_ok=True)
+        delete_with_retry(partial)
         raise
     writer.close()
     replace_with_retry(partial, output, f"{settings.label} chunk {output.name}")

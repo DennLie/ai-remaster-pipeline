@@ -386,8 +386,14 @@ def find_dust(
 
     def rushes(box: tuple[int, int, int, int], spot: np.ndarray) -> bool:
         return _rushes(box, spot, own_motion, None if one_sided else unlike, error, unit)
-    dust = _without_scene(chance > sure, (chance > sure / 2) | edge, elsewhere, rushes, unit)
-    dust |= _without_scene(strong, weak, elsewhere, rushes, unit, lambda where, spot: _stands_out(spot, rest[where], still[where], unit))
+    small = (max(1, round(w / max(1, unit))), max(1, round(h / max(1, unit))))
+    overview = [cv2.resize(image, small, interpolation=cv2.INTER_AREA) for image in (x, a, b)]
+
+    def moves(where: tuple[slice, slice], spot: np.ndarray, thick: bool) -> bool:
+        off, size = (x - (a + b) / 2)[where], np.count_nonzero(spot)
+        return size > 500 * unit * unit and _goes_on(spot, off, differs[where], unit) or _flies(where, spot, off, x, overview, 0.02 if thick else 0.003, unit)
+    dust = _without_scene(chance > sure, (chance > sure / 2) | edge, elsewhere, rushes, moves, unit)
+    dust |= _without_scene(strong, weak, elsewhere, rushes, moves, unit, lambda where, spot: _stands_out(spot, rest[where], still[where], unit))
     _fill_holes(dust, np.maximum(as_it_was, differs) > np.maximum(10, 3 * noise), margin(2, unit))
     if np.count_nonzero(dust) > 0.05 * h * w:
         return empty, 'too much of the frame differs from its neighbours'
@@ -395,8 +401,8 @@ def find_dust(
     return cv2.dilate(dust.astype(np.uint8) * 255, np.ones((3, 3), np.uint8), iterations=grow), ''
 
 
-def _without_scene(strong: np.ndarray, weak: np.ndarray, elsewhere: Callable[..., bool], rushes: Callable[..., bool], unit: float,
-                   stands_out: Callable[..., bool] | None = None) -> np.ndarray:
+def _without_scene(strong: np.ndarray, weak: np.ndarray, elsewhere: Callable[..., bool], rushes: Callable[..., bool], moves: Callable[..., bool],
+                   unit: float, stands_out: Callable[..., bool] | None = None) -> np.ndarray:
     """Places that are ``strong`` somewhere, as large as they are ``weak``, without those that move with the scene.
 
     ``rushes`` is asked about what is large and no thin scratch.
@@ -423,6 +429,8 @@ def _without_scene(strong: np.ndarray, weak: np.ndarray, elsewhere: Callable[...
             keep[label] = False
         elif elsewhere(where, spot):
             moving[label] = True
+        elif moves(where, spot, thick[label]):
+            keep[label] = False
     moving |= _streaks(labels, stats, keep, unit)
     keep &= ~moving
     if moving.any() and keep.any():
@@ -464,6 +472,48 @@ def _rushes(box: tuple[int, int, int, int], spot: np.ndarray, own_motion: np.nda
         return float(own_motion[around(16 * unit)].max()) > 1
     others = np.count_nonzero(unlike[around(max(24 * unit, width, height))]) - np.count_nonzero(unlike[around(0)] & spot)
     return float(error[around(16 * unit)].max()) > 4 and others > 0.2 * np.count_nonzero(spot)
+
+
+def _goes_on(spot: np.ndarray, off: np.ndarray, differs: np.ndarray, unit: float) -> bool:
+    """A blotch has an edge. Where the picture is off beyond the edge of a large find too, it is a piece of something, half a hand say."""
+    inner, outer = (cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin(r, unit),) * 2) for r in (2.5, 6))
+    ring = (cv2.dilate(spot, outer) > 0) & (cv2.dilate(spot, inner) == 0)
+    contrast = float(off[spot > 0].mean())
+    return bool(ring.any()) and float(((differs > max(8, 0.4 * abs(contrast))) & (off * contrast > 0))[ring].mean()) > 0.1
+
+
+def _flies(where: tuple[slice, slice], spot: np.ndarray, off: np.ndarray, brightness: np.ndarray, overview: list[np.ndarray], limit: float, unit: float) -> bool:
+    """A ball or a hat that is thrown gets too far from picture to picture for its motion to be measured, and it bounces and turns.
+
+    Both neighbours show a like thing somewhere near. On worn film they do so for many a blotch as well, but then by chance: like
+    things are all over the picture. ``limit`` is how likely such a chance may be. ``overview`` is the picture and both neighbours, small.
+    """
+    core = cv2.erode(spot, np.ones((3, 3), np.uint8), iterations=max(1, round(unit)), borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
+    if np.count_nonzero(core) <= 5:
+        core = spot > 0
+    contrast = float(off[core].mean())
+    rows, cols = np.nonzero(core)
+    if np.count_nonzero(spot) < (4 * unit) ** 2 or abs(contrast) < 12 or np.ptp(rows) > 3 * np.ptp(cols):     # upright and thin: worn film
+        return False
+    shrink, sign = max(1.0, unit), np.sign(contrast)
+    size, place = len(rows) / shrink ** 2, np.array([cols.mean() + where[1].start, rows.mean() + where[0].start]) / shrink
+    x, a, b = overview
+    level = float(brightness[where][spot > 0].mean())
+    chance = 1.0
+    for one, other in ((a, b), (b, a)):
+        only_there = np.minimum(sign * (one - x), sign * (one - other))
+        count, labels, stats, centres = cv2.connectedComponentsWithStats((only_there > max(8, 0.4 * abs(contrast))).astype(np.uint8))
+        strength, shine = (np.bincount(labels.ravel(), values.ravel(), count) / np.maximum(stats[:, 4], 1) for values in (only_there, one))
+        # It looks the same against the background, or it is as bright as here and the background is another one.
+        same = np.abs(strength / abs(contrast) - 1.1) < 0.5
+        same |= np.abs(shine - level) < 0.25 * abs(contrast)
+        like = same & (stats[:, 4] >= max(4, 0.18 * size)) & (stats[:, 4] <= 3 * size)
+        like[0] = False
+        far = np.linalg.norm(centres[like] - place, axis=1).min(initial=np.inf) * shrink / unit
+        if far > FAR:
+            return False
+        chance *= (np.count_nonzero(like) - 0.5) * np.pi * (max(far, 12) * unit / shrink) ** 2 / x.size
+    return chance < limit
 
 
 def _fade(x: np.ndarray, *neighbour: np.ndarray) -> float:
