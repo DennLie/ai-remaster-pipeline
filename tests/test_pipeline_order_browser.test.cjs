@@ -13,7 +13,9 @@ test('tab bar has draggable video stages, keyboard menu and fixed artifact tabs'
   const {context,elements}=setup();context.drawTabs();
   assert.equal((elements.tabs.innerHTML.match(/draggable="true"/g)||[]).length,4);
   assert.match(elements.tabs.innerHTML,/Reorder Light Deflicker/);
-  assert.match(elements.tabs.innerHTML,/Move earlier/);assert.match(elements.tabs.innerHTML,/Fixed pipeline position/);
+  assert.match(elements.tabs.innerHTML,/Move earlier/);assert.doesNotMatch(elements.tabs.innerHTML,/Fixed pipeline position/);
+  vm.runInContext("active='color_bible'",context);context.drawTabs();
+  assert.doesNotMatch(elements.tabs.innerHTML,/Move earlier/);assert.match(elements.tabs.innerHTML,/Fixed pipeline position/);
 });
 test('moving a tab saves actual global order and refreshes Overview as well as navigation',async()=>{
   const {context,calls}=setup();await context.movePipelineStage('deflicker',-1);

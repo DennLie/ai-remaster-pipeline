@@ -120,7 +120,7 @@ ComfyUI runs in that separate console window, where its startup, progress, and a
 
 Set `AI_REMASTER_NO_COMFY_AUTOSTART=1` if you want to manage ComfyUI yourself.
 
-The page is shown in German or English, following the language of the browser. **System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
+The page is shown in German or English, following the language of the browser. **Settings → System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
 
 ### RunPod cloud compute
 
@@ -194,6 +194,8 @@ Lightricks does not allow graphic violence or sex scenes and names no exception 
 The guard checks which model is selected, not the content of the file on disk, and it is no legal clearance of your film. Details: [Commercial model guard](commercial-model-guard.md) and [model licence audit](model-license-audit.md).
 
 ## Tabs
+
+The pages stand in five groups: **Film** (Overview), **Repair the film** (Single Scenes, the repair steps that are switched on, Outpainting), **Colours** (Shot Detection to Recomposition), **Finished film** (Output, the soundtrack, Upscaling) and **Settings** (Settings, Cached Files, System & info). The second row shows the pages of the chosen group, on a phone as a menu. A yellow dot marks what is still to be done.
 
 ### Overview
 
