@@ -63,7 +63,7 @@ The line **Next** at the top of every page says what to do now, and its button d
 - **Shots are the unit of work.** References, strengths, fades and upscale strength all live on the shot list, so a fix touches only the shots it changes.
 - **Fits a 24 GB card.** GGUF Q4 transformers, offloaded text encoders, chunked rendering and tiling keep each stage within one consumer GPU. Chunk lengths respect each model's frame-count rules.
 - **Everything resumes.** Each output records a signature of its inputs and settings. Reruns reuse anything that still matches, down to the chunk, and re-render only what changed.
-- **No needless generations.** Intermediates are 10-bit AV1 or FFV1 masters. Joins and trims are stream copies, and every join is checked for frame count. Neutral grey is fed to colourisers so Dearchive's tint can't leak in.
+- **No needless generations.** Intermediates are 10-bit VP9 or FFV1 masters. Joins and trims are stream copies, and every join is checked for frame count. Neutral grey is fed to colourisers so Dearchive's tint can't leak in.
 
 ## Screenshots
 

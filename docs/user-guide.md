@@ -136,12 +136,10 @@ The first cloud phase is intentionally slower because it builds the worker and d
 
 Settings controls video written inside the processing chain and the master produced by each complete phase:
 
-- **Small files** uses 10-bit AV1 at CRF 30. Some fine detail is lost.
-- **Medium** uses 10-bit AV1 at CRF 22.
-- **High quality** uses 10-bit AV1 at CRF 12 and is the recommended restoration default.
-- **Without any loss** uses preservation-oriented FFV1 v3. The files are very large.
-
-ARP tries once whether FFmpeg writes AV1 and OpenCV reads it on this computer, and uses 10-bit VP9 (CRF 36, 27 and 18) where it does not. Files that were made in VP9 before stay valid. The pieces of film that a model in ComfyUI is given are always VP9 or FFV1.
+- **Low bitrate** uses 10-bit VP9 at CRF 36.
+- **Medium bitrate** uses 10-bit VP9 at CRF 27.
+- **High bitrate** uses 10-bit VP9 at CRF 18 and is the recommended restoration default.
+- **Lossless** uses preservation-oriented FFV1 v3.
 
 The chosen profile is passed directly into local and RunPod producers, including temporary scaling, chunk normalization and stitching. This avoids a hidden H.264 generation in operations such as the 720p-to-704p LTX outpainting preparation, and avoids a redundant post-stage transcode. Processing masters use Matroska (`.mkv`); final delivery remains MP4/MOV, and lightweight H.264 browser previews remain separate and compact.
 

@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import encode_parts  # noqa: E402
-import intermediate_video  # noqa: E402
 import scene_insert  # noqa: E402
 from intermediate_video import codec_args  # noqa: E402
 
@@ -83,16 +82,15 @@ class WrittenInPartsTests(unittest.TestCase):
             media.ensure_source_section_clip(settings)
         copy = media.source_section_output_for(settings)
         self.assertEqual([path.name for path in copy.parent.iterdir()], [copy.name], "nothing else is left")
-        return copy, sum(codec_args("high")[1] in call.args[0] for call in started.call_args_list)
+        return copy, sum("libvpx-vp9" in call.args[0] for call in started.call_args_list)
 
     def test_every_picture_and_its_time_is_that_of_a_single_run(self) -> None:
-        for name, repair, section, av1 in (
-            ("part.mp4", "as_is", {"section_start": "1.5", "section_end": "11"}, True),
-            ("old.mp4", "as_is", {"section_start": "1.5", "section_end": "11"}, False),
-            ("twice.mkv", "once@20@24", {}, True),
-            ("halves.mkv", "whole@tff@24", {"section_start": "0.7", "section_end": "10"}, True),
+        for name, repair, section in (
+            ("part.mp4", "as_is", {"section_start": "1.5", "section_end": "11"}),
+            ("twice.mkv", "once@20@24", {}),
+            ("halves.mkv", "whole@tff@24", {"section_start": "0.7", "section_end": "10"}),
         ):
-            with self.subTest(name), mock.patch.object(intermediate_video, "av1_works", return_value=av1 and intermediate_video.av1_works()):
+            with self.subTest(repair):
                 film = self.film(300, *(["-vf", "settb=1/120,setpts=6*N,fps=24"] if repair.startswith("once") else []), name=name)
                 copy, encoders = self.copy(film, source_frames=repair, **section)
                 self.assertEqual(encoders, 4)
@@ -187,7 +185,7 @@ class WrittenInPartsTests(unittest.TestCase):
         film = self.film(300, "-map", "0:v", "-map", "1:a", "-output_ts_offset", "0", "-vf", "setpts=PTS+2/TB")
         with mock.patch.object(subprocess, "Popen", side_effect=subprocess.Popen) as started:
             copy = scene_insert.working_film(FFMPEG, film, self.folder / "work", "high")
-        self.assertEqual(sum(codec_args("high")[1] in call.args[0] for call in started.call_args_list), 4)
+        self.assertEqual(sum("libvpx-vp9" in call.args[0] for call in started.call_args_list), 4)
         self.assertEqual(numbers(copy), list(range(300)))
         self.assertEqual([path.name for path in copy.parent.iterdir()], [copy.name])
         self.assertEqual(stored(copy, "v:0", "packet=pts_time").split(), sorted(stored(film, "v:0", "packet=pts_time").split(), key=float))

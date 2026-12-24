@@ -13,8 +13,6 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-import cv2
-
 from ai_remaster_gui import project_io, scene_run, scene_settings, scenes_api, server, stage_plan
 from ai_remaster_gui.commercial_policy import stage_issue
 from ai_remaster_gui.models import STAGES
@@ -284,11 +282,7 @@ class SceneRunTests(SceneCase):
             scene_run.run(self.app, scene_settings.plan(self.settings, server.ordered_video_output), True)
 
     def test_a_film_with_far_keyframes_is_changed_only_inside_the_scenes(self) -> None:
-        # A film that ARP wrote stays in its format, whatever it would write today.
-        for name, codec in (
-            ("a.mkv", ("-c:v", "ffv1")), ("b.mp4", ("-c:v", "libx264", "-g", "250", "-strict", "-2")),
-            ("new.mkv", scene_insert.codec_args("high", "av1")), ("old.mkv", scene_insert.codec_args("high", "vp9")),
-        ):
+        for name, codec in (("a.mkv", ("-c:v", "ffv1")), ("b.mp4", ("-c:v", "libx264", "-g", "250", "-strict", "-2"))):
             with self.subTest(name):
                 film, work, output = make_film(self.folder / name, *codec), self.folder / f"work_{name}", self.folder / f"out_{name}.mkv"
                 scenes = []
@@ -301,12 +295,6 @@ class SceneRunTests(SceneCase):
                 before, after = checksums(scene_insert.working_film(FFMPEG, film, work, "high")), checksums(output)
                 inside = [at for scene in scenes for at in range(scene.start, scene.end)]
                 self.assertEqual([at for at in range(72) if before[at] != after[at]], inside)
-                if name in {"new.mkv", "old.mkv"}:
-                    self.assertEqual(scene_insert.stream_format(FFMPEG, output)[0], scene_insert.stream_format(FFMPEG, film)[0])
-                    reader = cv2.VideoCapture(str(output))
-                    shown = [picture.mean() for found, picture in (reader.read() for _ in range(72)) if found]
-                    reader.release()
-                    self.assertEqual(len(shown), 72, "OpenCV reads across the places where the pieces meet")
 
     def test_a_scene_that_lost_the_shape_of_the_film_still_fits_into_it(self) -> None:
         film = self.folder / "squeezed.mkv"

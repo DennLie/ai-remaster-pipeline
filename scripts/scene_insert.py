@@ -21,17 +21,13 @@ from common import (
     WORKING_COLOURS, ffprobe_for, file_fingerprint, frame_range_input, resolve_path, root_relative, signature_path, store_colours, stored_colours,
 )
 from encode_parts import write_in_parts
-from intermediate_video import WORKING_CODECS, audio_codec_args, codec_args, container_args
+from intermediate_video import audio_codec_args, codec_args, container_args
 from stream_copy import copy_join, count_video_packets, require_frames, stream_format
 
 CUT_CODEC = ["-c:v", "ffv1", "-level", "3", "-coder", "1", "-context", "1", "-g", "1", "-slicecrc", "1"]
-# The faster an encoder searches, the more often it rounds a few colour values even in its lossless mode. Every piece is
+# The faster libvpx searches, the more often it rounds a few colour values even in its lossless mode. Every piece is
 # compared with the film, and written again in the next way if a pixel is off.
-LOSSLESS = {
-    "ffv1": [CUT_CODEC],
-    "vp9": [["-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", way, "-cpu-used", speed, "-row-mt", "1"] for way, speed in (("realtime", "4"), ("good", "2"), ("good", "0"))],
-    "av1": [["-c:v", "libaom-av1", "-aom-params", "lossless=1", "-crf", "0", "-b:v", "0", "-usage", way, "-cpu-used", speed, "-row-mt", "1"] for way, speed in (("realtime", "8"), ("allintra", "8"), ("allintra", "6"))],
-}
+VP9_LOSSLESS = [["-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", way, "-cpu-used", speed, "-row-mt", "1"] for way, speed in (("realtime", "4"), ("good", "2"), ("good", "0"))]
 SAME_COLOURS = {"", WORKING_COLOURS, "bt470bg"}
 
 
@@ -140,7 +136,7 @@ def _like_film(ffmpeg: str, scene: Scene, film_format: tuple, encode: list[str],
 
 def working_film(ffmpeg: str, film: Path, folder: Path, profile: str) -> Path:
     """The film in ARP's own format, which can be cut without loss. A film file as chosen may not be."""
-    if stream_format(ffmpeg, film)[0] in WORKING_CODECS and stored_colours(ffmpeg, film) in {*SAME_COLOURS, "gbr"}:
+    if stream_format(ffmpeg, film)[0] in {"vp9", "ffv1"} and stored_colours(ffmpeg, film) in {*SAME_COLOURS, "gbr"}:
         return film
     stat = film.stat()
     copy = folder / f"film_{stat.st_size:x}_{stat.st_mtime_ns:x}_{profile}.mkv"
@@ -182,8 +178,8 @@ def _segments(
 ) -> list[Path]:
     film_format = stream_format(ffmpeg, film)
     ffv1 = film_format[0] == "ffv1"
-    encode = CUT_CODEC if ffv1 else codec_args("high" if profile == "lossless" else profile, film_format[0])
-    lossless = LOSSLESS[film_format[0]]
+    encode = CUT_CODEC if ffv1 else codec_args("high" if profile == "lossless" else profile)
+    lossless = [CUT_CODEC] if ffv1 else VP9_LOSSLESS
     parts: list[Path] = []
     jobs: list[tuple[Callable[..., Any], tuple]] = []
     frame_range_input(ffmpeg, film, len(known.sizes) - 1, len(known.sizes))  # reads the film's timing once for all pieces

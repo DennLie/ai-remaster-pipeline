@@ -60,7 +60,7 @@ from dependency_manager import (
 from prepare_outpaint_input import default_output as default_prepared_output
 from prepare_outpaint_input import even, parse_aspect, probe_video
 from stream_copy import copy_head, count_video_packets
-from intermediate_video import MODELS_READ, WORKING_CODECS, audio_codec_args as intermediate_audio_codec_args, codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, existing_comfy_render
+from intermediate_video import audio_codec_args as intermediate_audio_codec_args, codec_args as intermediate_codec_args, comfy_video_combine_inputs, container_args, existing_comfy_render
 from outpaint_geometry import source_placement
 from ltx_outpaint_workflow_adapter import (
     ADAPTER_ID as LTX_WORKFLOW_ADAPTER,
@@ -357,7 +357,7 @@ def prepare_ltx25_frame_rate(ffmpeg: str, prepared: Path, mode: str, force: bool
     subprocess.run([
         ffmpeg, "-y", *inputs, *audio_args, *video_args,
         *(["-frames:v", str(expected_frames)] if expected_frames else []),
-        "-r", f"{output_fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile, MODELS_READ),
+        "-r", f"{output_fps:.8f}", "-fps_mode", "cfr", *intermediate_codec_args(intermediate_profile),
         *container_args(str(partial), intermediate_profile), str(partial),
     ], check=True)
     replace_with_retry(partial, output, "LTX 2.5 frame-rate preparation")
@@ -3149,7 +3149,7 @@ def split_chunk(ffmpeg: str, prepared: Path, chunk_path: Path, start_frame: int,
     command.extend([
         "-frames:v", str(generation_frames),
         "-r", f"{fps:.8f}", "-fps_mode", "cfr",
-        *intermediate_codec_args(intermediate_profile, MODELS_READ),
+        *intermediate_codec_args(intermediate_profile),
     ])
     if has_audio:
         command.extend(intermediate_audio_codec_args(intermediate_profile, bitrate="192k"))
@@ -3257,8 +3257,9 @@ def _cut_in_overlap(ffmpeg: str, chunk: Path, overlap: int) -> int | None:
 
 def _same_codec_as_pieces(ffmpeg: str, source: Path, intermediate_profile: str) -> bool:
     """True when ``source`` is already in the codec that stitch pieces are encoded with."""
-    encoder = intermediate_codec_args(intermediate_profile)[1]
-    wanted = next(codec for codec, name in WORKING_CODECS.items() if name == encoder)
+    args = intermediate_codec_args(intermediate_profile)
+    wanted = args[args.index("-c:v") + 1] if "-c:v" in args else ""
+    wanted = {"libvpx-vp9": "vp9"}.get(wanted, wanted)
     probe = subprocess.run([ffmpeg, "-hide_banner", "-i", str(source)], capture_output=True, text=True, errors="replace")
     match = re.search(r"Video: (\w+)", probe.stderr)
     return bool(match) and match.group(1) == wanted
@@ -3268,7 +3269,7 @@ def make_piece(ffmpeg: str, source: Path, target: Path, start_frame: int, frame_
     # A piece from the start of its chunk (the first chunk, or a whole one-chunk clip) only cuts
     # the end, so its packets are copied; a later start needs a keyframe there, hence an encode.
     # Copying is only safe when the chunk already uses the pieces' codec: ComfyUI renders are
-    # H.264 for the lossy profiles while re-encoded pieces are AV1, and the concat join cannot
+    # H.264 for the lossy profiles while re-encoded pieces are VP9, and the concat join cannot
     # switch decoders mid-stream (it failed with "Invalid data" after the first piece).
     if start_frame == 0 and _same_codec_as_pieces(ffmpeg, source, intermediate_profile) and copy_head(ffmpeg, source, target, frame_count, container_args(str(target), intermediate_profile)):
         return

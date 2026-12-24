@@ -203,14 +203,13 @@ function workingFilesSettingsHtml(cloud) {
     <label for="intermediateFormat">Intermediate Stage Video</label>
     <select id="intermediateFormat" data-setting="cloud.intermediate_format">
       ${[
-        ['low', 'Small files, some detail is lost'],
-        ['medium', 'Medium'],
-        ['high', 'High quality (recommended)'],
-        ['lossless', 'Without any loss, very large files'],
+        ['low', 'Low bitrate — VP9 10-bit, CRF 36'],
+        ['medium', 'Medium bitrate — VP9 10-bit, CRF 27'],
+        ['high', 'High bitrate — VP9 10-bit, CRF 18 (recommended)'],
+        ['lossless', 'Lossless — FFV1 v3'],
       ].map(([value, label]) => `<option value="${value}" ${format === value ? 'selected' : ''}>${label}</option>`).join('')}
     </select>
-    <small class="field-help">For the videos between the steps. Previews and the finished film have settings of their own.</small>
-    <small class="field-help expert-only">AV1 in 10 bit, or VP9 where AV1 does not work; without loss FFV1 v3. All of them in Matroska.</small>
+    <small class="field-help">Applied to Matroska stage masters and processing-chain conversions, including the model-safe 720p→704p outpainting canvas. Low/Medium/High use VP9; Lossless uses preservation-oriented FFV1 v3. Browser-only previews and final MP4/MOV exports stay separate.</small>
     ${settingTick('global.auto_free_vram', 'Auto-free ComfyUI &amp; in-process VRAM after stages', settingOn(settings('global'), 'auto_free_vram', 'true'))}
     <label for="colorBibleDb">Default Color Bible DB path</label>
     <input id="colorBibleDb" data-setting="global.color_bible_db" data-default="manifests/color_bible.db" value="${esc(settings('global').color_bible_db || 'manifests/color_bible.db')}">

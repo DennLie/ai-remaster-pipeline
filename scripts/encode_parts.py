@@ -1,10 +1,10 @@
 """Write a film in several parts at the same time and join them, with the pictures of a single run.
 
-One encoder keeps two to three cores busy, however many there are. So several of them write a film, each its own part.
+One libvpx keeps two to three cores busy, however many there are. So several of them write a film, each its own part.
 Every part reads the film from the beginning, puts all of it through the same filters and keeps only its share of what
 comes out. That way the pictures are those of a single run, whatever the filters do and however the film is stored:
 nothing depends on a jump to the right place. To read a picture and drop it takes a thirtieth of the time that it takes
-to write one in VP9, and a sixteenth in AV1. See docs/working-files-measured.md.
+to write one. See docs/working-files-measured.md.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from stream_copy import count_video_packets
 
 AT_MOST = 8
 PIXELS_AT_ONCE = 25_000_000  # with what reads the film for it, an encoder takes 0.35 GB of memory in Full HD and four times that in 4K
-READING = 0.06  # what it takes to read a picture and drop it, where writing one is 1
+READING = 0.03  # what it takes to read a picture and drop it, where writing one is 1
 READ_AHEAD = 30  # seconds of the film that FFmpeg may have read but not yet written while it joins the parts
 
 
@@ -48,11 +48,11 @@ def write_in_parts(
     picture; there ``given`` is input 1. ``told`` hears how many pictures are written. The processes are in ``running``
     while they run, for whoever wants to end them; ``stopped`` says that this has happened.
 
-    False if this film has to be written in one go: it is too short, it is not written in VP9 or AV1, it was stopped, or it
+    False if this film has to be written in one go: it is too short, it is not written by libvpx, it was stopped, or it
     has fewer pictures than was thought.
     """
     starts = starts_of(pictures, pixels)
-    if len(starts) < 2 or not {"libvpx-vp9", "libaom-av1"} & set(codec):
+    if len(starts) < 2 or "libvpx-vp9" not in codec:
         return False
     shutil.rmtree(folder, ignore_errors=True)  # from a run that was killed
     folder.mkdir(parents=True)
@@ -76,7 +76,7 @@ def write_in_parts(
             share = f"trim=start_frame={first}" + (f":end_frame={until}" if until else "")
             jobs.append([
                 "-threads", "2", *given, "-map", "0:v:0", "-vf", f"{filters},{share}", *codec,
-                # Without its look ahead, of which this way of encoding makes no use, an encoder gives the same pictures with half the memory.
+                # Without its look ahead, of which this way of encoding makes no use, libvpx gives the same pictures with half the memory.
                 "-lag-in-frames", "0", "-threads", str(threads), "-map_chapters", "-1", "-f", "matroska", str(path),
             ])
         if not _run(ffmpeg, jobs, writing, running, stopped):
