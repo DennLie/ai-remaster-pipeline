@@ -48,6 +48,8 @@ test('the page says what ARP found, and sets it up on request',async()=>{
   assert.doesNotMatch(done.places.app.innerHTML,/Set it up like this/);assert.match(done.places.app.innerHTML,/This is how it is set up/);
   const clean=setup({condition:{levels:{},counts:{noise:0},film:[],scenes:[],open:false}});clean.context.drawScenes();
   assert.match(clean.places.app.innerHTML,/nothing that has to be repaired/);
+  const light=setup({condition:{levels:{},counts:{noise:0},light_dust:true,film:['Dust & Scratches'],scenes:[],open:true}});light.context.drawScenes();
+  assert.match(light.places.app.innerHTML,/dirt here and there all over the film/);assert.match(light.places.app.innerHTML,/Set it up like this/);
 });
 test('scenes with the same damage are shown and chosen together',()=>{
   const {context}=setup({condition});vm.runInContext("sceneFilter='dust'",context);

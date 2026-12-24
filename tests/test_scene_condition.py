@@ -134,6 +134,14 @@ class AdviceTests(SceneCase):
         self.assertEqual(advice["film"], {})
         self.assertEqual({start: {step: choice["mode"] for step, choice in steps.items()} for start, steps in advice["scenes"].items()}, {100: {"stabilize": "own", "dust": "own"}})
 
+    def test_a_print_that_is_a_little_dirty_all_over_is_cleaned(self) -> None:
+        self.found({"dust": 0.5}, {"dust": 1.0}, {}, {})        # so the newsreel of 1918, with dirt in every third picture
+        self.assertEqual(self.advice(), {"film": {"dust": {}}, "scenes": {}})
+        shown = scenes_api.state(self.app)["condition"]
+        self.assertEqual((shown["film"], shown["counts"]["dust"], shown["light_dust"]), (["Dust & Scratches"], 0, True))
+        self.apply()
+        self.assertFalse(scenes_api.state(self.app)["condition"]["open"])
+
     def test_the_stabiliser_leaves_out_what_stands_still(self) -> None:
         self.found({"weave": 1.0}, {"weave": 0.5}, {}, {"weave": 0.5})
         advice = self.advice()

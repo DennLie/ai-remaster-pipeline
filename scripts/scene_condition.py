@@ -36,6 +36,11 @@ LEVELS = {
     "scratches": (0.45, 2.0),    # lines in a picture
 }
 
+# Dirt belongs to the print, not to a scene. A film that shows a spot in this share of its pictures is worth cleaning,
+# even if no scene stands out. A clean film full of quick movement can reach it too: light dirt and false finds differ
+# neither in number nor in size nor in contrast. That costs time, but hardly changes the picture.
+LIGHT_DUST = 0.25
+
 
 @dataclass
 class Look:
@@ -214,6 +219,12 @@ def of_scene(looks: list[Look], start: int, end: int) -> dict[str, float]:
             values, counts = np.array(known, float).T
             result[name] = round(float((values * counts).sum() / counts.sum()), 2)
     return result
+
+
+def lightly_dirty(looks: list[Look]) -> bool:
+    """Whether there is a spot to see here and there all over the film. One very dirty scene is not enough."""
+    seen = [min(look.dust, 1.0) for look in looks if look.dust is not None]
+    return bool(seen) and sum(seen) / len(seen) >= LIGHT_DUST
 
 
 def level(name: str, value: float | None) -> int:

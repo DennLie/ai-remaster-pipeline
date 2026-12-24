@@ -49,6 +49,7 @@ const GERMAN = {
   'already restored': 'schon restauriert',
   'ARP looks through the film once: where its cuts are, and how much every scene is damaged. A long film takes a while.': 'ARP sieht sich den Film einmal ganz an: wo die Schnitte liegen und wie stark jede Szene beschädigt ist. Bei einem langen Film dauert das eine Weile.',
   'Find the scenes again, and ARP also judges their condition.': 'Such die Szenen neu, dann beurteilt ARP auch ihren Zustand.',
+  'A little dirt here and there all over the film': 'Hier und da etwas Schmutz, über den ganzen Film verteilt',
   'What the film needs': 'Was der Film braucht',
   'ARP found nothing that has to be repaired.': 'ARP hat nichts gefunden, was repariert werden muss.',
   'Found': 'Gefunden',

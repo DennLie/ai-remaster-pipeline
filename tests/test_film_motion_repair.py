@@ -303,6 +303,20 @@ class WornFilmTests(unittest.TestCase):
         self.assertLess(max((found[t].dust[where[t]] > 0).mean() for t in range(1, 8)), 0.1)
         self.assertGreater((find(blotch)[4].dust[where[4]] > 0).mean(), 0.9)
 
+    def test_a_title_that_trembles_in_the_gate_is_alike_and_a_moved_hand_is_not(self):
+        card = np.full((H, W), 22, np.uint8)
+        for y in (60, 100, 140, 180):
+            cv2.putText(card, "CREAM PICTURE", (24, y), cv2.FONT_HERSHEY_DUPLEX, 1.0, 215, 2, cv2.LINE_AA)
+        card = cv2.GaussianBlur(card, (0, 0), 1)
+
+        def moved(image, by):
+            return cv2.warpAffine(image, np.float32([[1, 0, by], [0, 1, by / 2]]), (W, H)).astype(np.float32)
+        self.assertLess(motion._unlike(moved(card, 0), moved(card, 0.4), 1.0, 1.0)[20:-20, 20:-20].mean(), 0.01)
+        hand = np.zeros((H, W), np.uint8)
+        cv2.circle(hand, (150, 120), 15, 200, -1, cv2.LINE_AA)
+        hand = cv2.GaussianBlur(hand, (0, 0), 1)
+        self.assertGreater(motion._unlike(moved(hand, 0), moved(hand, 12), 1.0, 1.0).sum(), 300)
+
     def test_large_blotches_in_every_picture_are_still_found(self):
         """Many of them have a like one near by in both neighbours, but by chance."""
         rng = np.random.default_rng(72)

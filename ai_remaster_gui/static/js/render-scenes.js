@@ -39,13 +39,13 @@ function sceneAdviceHtml() {
   const { condition, starts } = sceneList();
   if (!condition) return '<p class="field-help">Find the scenes again, and ARP also judges their condition.</p>';
   const counts = Object.entries(SCENE_FINDINGS).filter(([name]) => condition.counts[name]);
-  if (!counts.length) return '<div class="scene-advice"><h2>What the film needs</h2><p>ARP found nothing that has to be repaired.</p></div>';
+  if (!counts.length && !condition.light_dust) return '<div class="scene-advice"><h2>What the film needs</h2><p>ARP found nothing that has to be repaired.</p></div>';
   const how = { own: 'only in', strong: 'more strongly in', skip: 'not in' };
   return `
     <div class="scene-advice">
       <h2>What the film needs</h2>
       <dl>
-        <dt>Found</dt><dd>${counts.map(([name, title]) => `<span><span>${title}</span> <span>in ${condition.counts[name]} of ${starts.length} scenes</span></span>`).join('')}</dd>
+        <dt>Found</dt><dd>${counts.map(([name, title]) => `<span><span>${title}</span> <span>in ${condition.counts[name]} of ${starts.length} scenes</span></span>`).join('')}${condition.light_dust ? '<span>A little dirt here and there all over the film</span>' : ''}</dd>
         ${condition.film.length ? `<dt>For the whole film</dt><dd>${condition.film.map(title => `<span>${esc(title)}</span>`).join('')}</dd>` : ''}
         ${condition.scenes.length ? `<dt>For single scenes</dt><dd>${condition.scenes.map(({ title, count, mode }) => `<span><span>${esc(title)}</span> <span>${how[mode]} ${count} ${count === 1 ? 'scene' : 'scenes'}</span></span>`).join('')}</dd>` : ''}
       </dl>

@@ -1,7 +1,8 @@
 """What a film needs, judged from the condition of its scenes.
 
 A step that hardly touches a clean picture is switched on for the whole film as soon as a good part of the film needs
-it. The stabiliser does touch one: a pan that it takes for weave gets worse. It is used only where a scene weaves.
+it. The dust repair is switched on as well where the whole print is a little dirty and no single scene stands out. The
+stabiliser does touch a clean picture: a pan that it takes for weave gets worse. It is used only where a scene weaves.
 """
 
 from __future__ import annotations
@@ -48,13 +49,14 @@ def suggest(settings: scene_settings.Settings, scenes: scene_settings.SceneList)
     for step, names in NEEDS.items():
         worst = {start: max((found.get(start, {}).get(name, 0) for name in names), default=0) for start in scenes.starts}
         needing = [start for start, level in worst.items() if level]
-        if not needing:
+        dusty = step == "dust" and condition.lightly_dirty(scenes.looks)
+        if not needing and not dusty:
             continue
         first = dict(FIRST_CHOICE.get(step, {}))
         if step == "denoise" and _share(scenes, [start for start in needing if worst[start] == 2]) >= 0.5:
             first = dict(STRONG)
         on = stage_plan.flag(settings, step) and settings.get(step, {}).get("method") != "off"
-        whole = on or _share(scenes, needing) >= WHOLE_FILM[step]
+        whole = on or dusty or _share(scenes, needing) >= WHOLE_FILM[step]
         if whole and not on:
             film[step] = first
         now = {**scene_settings.values_of(settings, step), **({} if on else first)}
@@ -102,6 +104,7 @@ def state(settings: scene_settings.Settings, scenes: scene_settings.SceneList, t
     return {
         "levels": {start: shown for start, shown in found.items() if shown},
         "counts": {name: sum(name in shown for shown in found.values()) for name in condition.LEVELS},
+        "light_dust": condition.lightly_dirty(scenes.looks) and not any("dust" in shown for shown in found.values()),
         "film": [titles[step] for step in on],
         "scenes": [
             {"title": titles[step], "count": len(choices), "mode": "skip" if choices[0]["mode"] == scene_settings.SKIP else "strong" if step in on else "own"}

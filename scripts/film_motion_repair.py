@@ -381,7 +381,7 @@ def find_dust(
 
     def elsewhere(where: tuple[slice, slice], spot: np.ndarray) -> bool:
         return _seen_elsewhere(near, pair, (a, b), where, spot, x, light, unit)
-    unlike = (cv2.GaussianBlur(np.abs(a - b), (0, 0), unit) > np.maximum(8, 3 * noise)).astype(np.uint8)
+    unlike = _unlike(a, b, noise, unit)
     unlike = cv2.morphologyEx(unlike, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin(3, unit),) * 2)) > 0   # no dust
 
     def rushes(box: tuple[int, int, int, int], spot: np.ndarray) -> bool:
@@ -454,6 +454,12 @@ def _fill_holes(dust: np.ndarray, off: np.ndarray, bay: int) -> None:
         hole = labels[where] == label
         if label and 0 < left and 0 < top and left + width < dust.shape[1] and top + height < dust.shape[0] and off[where][hole].mean() > 0.5:
             dust[where] |= hole
+
+
+def _unlike(a: np.ndarray, b: np.ndarray, noise: np.ndarray | float, unit: float) -> np.ndarray:
+    """Where the two neighbours differ. An edge that is half a pixel off does not count: the letters of a title tremble in the gate."""
+    slight = cv2.morphologyEx(cv2.GaussianBlur((a + b) / 2, (0, 0), unit), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) * unit / 2
+    return (cv2.GaussianBlur(np.abs(a - b), (0, 0), unit) > np.maximum(np.maximum(8, 3 * noise), slight)).astype(np.uint8)
 
 
 def _rushes(box: tuple[int, int, int, int], spot: np.ndarray, own_motion: np.ndarray, unlike: np.ndarray | None, error: np.ndarray,
