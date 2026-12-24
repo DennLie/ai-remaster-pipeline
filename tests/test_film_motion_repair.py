@@ -286,6 +286,33 @@ class WornFilmTests(unittest.TestCase):
         self.assertTrue(motion._rushes(box, spot, quick, None, still, 1.0))
         self.assertFalse(motion._rushes(box, spot, still, None, still, 1.0))
 
+    def test_torn_scratches_that_jump_sideways_are_found(self):
+        """Rubbed film has them in every picture, each time a little beside the place. That is no movement in the scene."""
+        rng = np.random.default_rng(2)
+        places, dirty, damage = np.array([70.0, 110.0, 220.0]), [], []
+        for frame in scene(9, 97, speed=1, grain=2):
+            marked, where = frame.astype(np.float32), np.zeros((H, W), bool)
+            for at, tone in enumerate((110, -80, 120)):
+                places[at] = np.clip(places[at] + rng.normal(0, 10), 20, W - 20)
+                x, top, line = int(places[at]), int(rng.integers(20, 100)), np.zeros((H, W), np.float32)
+                line[top:top + 90, x:x + 4] = np.repeat(rng.choice([0.5, 1.0], (18, 1)), 5, axis=0)
+                line = cv2.GaussianBlur(line, (0, 0), 0.8)
+                marked += tone * line
+                where |= line > 0.5
+            dirty.append(np.clip(marked, 0, 255).astype(np.uint8))
+            damage.append(where)
+        found = find(dirty)
+        self.assertGreater(np.mean([(found[t].dust[damage[t]] > 0).mean() for t in range(1, 8)]), 0.8)
+
+    def test_a_torn_line_is_upright_and_a_leg_is_not(self):
+        places = np.zeros((H, W), bool)
+        for top in (20, 45, 70, 100):
+            places[top:top + 14, 50:55] = True
+        torn = places.copy()
+        places[20:100, 120:160] = True
+        cv2.line(leaning := np.zeros((H, W), np.uint8), (220, 20), (270, 100), 1, 5)
+        np.testing.assert_array_equal(motion._upright(places | (leaning > 0), 1.0) & places, torn)
+
     def test_a_ball_that_bounces_is_told_from_a_blotch(self):
         """It gets faster, turns round and is drawn out by its speed, so nothing about it goes on evenly."""
         way = ((30, 60), (46, 76), (82, 94), (130, 112), (100, 140), (72, 166), (62, 190), (70, 212), (92, 230))

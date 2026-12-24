@@ -354,7 +354,8 @@ def find_dust(
 
     sure = min(0.95, 1.25 - sensitivity)
     chance = JUDGE(x, a, b, unmoved, noise, error)
-    chance[(error > 4) & (own_motion > 8 * unit)] = 0       # the motion could not be followed there
+    # Where the motion could not be followed. A torn scratch is no such place: it lies beside itself in the neighbours and only looks as if it moved.
+    chance[(error > 4) & (own_motion > 8 * unit) & ~_upright(chance > sure, unit)] = 0
     rows, cols = np.mgrid[0:h, 0:w].astype(np.float32)
     for to in (to_a, to_b):       # what has only just come into the picture is in no neighbour
         chance[(rows + to[..., 1] < 0) | (rows + to[..., 1] > h - 1) | (cols + to[..., 0] < 0) | (cols + to[..., 0] > w - 1)] = 0
@@ -383,13 +384,18 @@ def find_dust(
         return _seen_elsewhere(near, pair, (a, b), where, spot, x, light, unit)
     unlike = _unlike(a, b, noise, unit)
     unlike = cv2.morphologyEx(unlike, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin(3, unit),) * 2)) > 0   # no dust
+    unlike_but_torn = unlike & ~_upright(unlike, unit)
 
     def rushes(box: tuple[int, int, int, int], spot: np.ndarray) -> bool:
-        return _rushes(box, spot, own_motion, None if one_sided else unlike, error, unit)
+        # A torn scratch jumps sideways from picture to picture. It lies in the neighbours too, beside the place, and that is no motion.
+        others = unlike_but_torn if box[3] > 2.5 * box[2] else unlike
+        return _rushes(box, spot, own_motion, None if one_sided else others, error, unit)
     small = (max(1, round(w / max(1, unit))), max(1, round(h / max(1, unit))))
     overview = [cv2.resize(image, small, interpolation=cv2.INTER_AREA) for image in (x, a, b)]
 
     def moves(where: tuple[slice, slice], spot: np.ndarray, thick: bool) -> bool:
+        if _upright(spot, unit).any():
+            return False
         off, size = (x - (a + b) / 2)[where], np.count_nonzero(spot)
         return size > 500 * unit * unit and _goes_on(spot, off, differs[where], unit) or _flies(where, spot, off, x, overview, 0.02 if thick else 0.003, unit)
     dust = _without_scene(chance > sure, (chance > sure / 2) | edge, elsewhere, rushes, moves, unit)
@@ -478,6 +484,13 @@ def _rushes(box: tuple[int, int, int, int], spot: np.ndarray, own_motion: np.nda
         return float(own_motion[around(16 * unit)].max()) > 1
     others = np.count_nonzero(unlike[around(max(24 * unit, width, height))]) - np.count_nonzero(unlike[around(0)] & spot)
     return float(error[around(16 * unit)].max()) > 4 and others > 0.2 * np.count_nonzero(spot)
+
+
+def _upright(places: np.ndarray, unit: float) -> np.ndarray:
+    """The thin upright lines among the places, those too that are torn into pieces."""
+    joined = cv2.morphologyEx(places.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((margin(20, unit), 1), np.uint8))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
+    return (labels > 0) & ((stats[:, 3] > 4 * stats[:, 2]) & (stats[:, 2] < 24 * unit))[labels]
 
 
 def _goes_on(spot: np.ndarray, off: np.ndarray, differs: np.ndarray, unit: float) -> bool:

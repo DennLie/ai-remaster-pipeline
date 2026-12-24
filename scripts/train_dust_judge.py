@@ -158,6 +158,49 @@ def wear(rng: np.random.Generator, count: float, bright: float, power: float, st
     return added, scratched
 
 
+def streaks(rng: np.random.Generator, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Rubbed film: upright streaks side by side that jump sideways from picture to picture, torn to pieces, black and white in turn.
+
+    Also where a picture has one in the same place as the picture before or after it: there no neighbour shows what is below.
+    """
+    added = np.zeros((n, HEIGHT, WIDTH), np.float32)
+    rows, cols = np.arange(HEIGHT, dtype=np.float32)[:, None], np.arange(WIDTH, dtype=np.float32)[None]
+    middle, spread = (rng.choice([0, WIDTH]) if rng.random() < 0.4 else rng.uniform(0, WIDTH)), between(rng, 10, 250)
+    jump, run = between(rng, 2, 30), rng.normal(0, 25)
+    for _ in range(int(rng.integers(1, 7))):
+        x, y, length = middle + rng.normal(0, spread), rng.uniform(0, HEIGHT), between(rng, 30, 900)
+        width, power, lean = between(rng, 0.5, 3.5), between(rng, 12, 170), rng.normal(0, 0.015)
+        torn, sign, mixed = rng.uniform(1.5, 25), rng.choice([-1, 1]), rng.random() < 0.5
+        for t in range(n):
+            x, y = x + rng.normal(0, jump), y + run + rng.normal(0, 15)
+            if rng.random() < 0.15:
+                continue
+            tone = cv2.GaussianBlur(rng.normal(0, 1, (HEIGHT, 1)).astype(np.float32), (0, 0), sigmaX=0.1, sigmaY=torn)
+            tone = tone / (tone.std() + 1e-6) + (0 if mixed else 1.2)
+            tone = np.clip(tone, -1.6 if mixed else 0, 1.6) * np.clip((length / 2 - np.abs(rows - y)) / 6 + 0.5, 0, 1)
+            path = x + lean * (rows - y) + 0.6 * np.cumsum(rng.normal(0, 0.3, (HEIGHT, 1)), 0)
+            added[t] += sign * power * tone * np.exp(-0.5 * ((cols - path) / width) ** 2)
+    there = np.stack([cv2.dilate((np.abs(one) > 3).astype(np.uint8), np.ones((3, 5), np.uint8)) > 0 for one in added])
+    covered = np.zeros_like(there)
+    covered[1:] |= there[1:] & there[:-1]
+    covered[:-1] |= there[:-1] & there[1:]
+    return added, covered
+
+
+def card(rng: np.random.Generator, n: int) -> np.ndarray:
+    """A title between the scenes: letters and lines on black. Where there is nothing but black, the motion search finds anything."""
+    drawn = np.zeros((HEIGHT, WIDTH), np.uint8)
+    for _ in range(int(rng.integers(0, 4))):
+        inset = int(rng.integers(8, 90))
+        cv2.rectangle(drawn, (inset, inset), (WIDTH - inset, HEIGHT - inset), int(rng.integers(120, 256)), int(rng.integers(1, 6)), cv2.LINE_AA)
+    for line in range(int(rng.integers(1, 7))):
+        text = "".join(rng.choice(list("ABCDEFGHIKLMNOPRSTUVWabcdefghiklmnoprstuvw  .,"), int(rng.integers(4, 30))))
+        cv2.putText(drawn, text, (int(rng.integers(60, 240)), 90 + 52 * line), int(rng.choice([0, 3, 4, 5, 6])), rng.uniform(0.7, 1.6), 255,
+                    int(rng.integers(1, 4)), cv2.LINE_AA)
+    ground, light = rng.uniform(4, 45), rng.uniform(170, 250)
+    return np.repeat((ground + (light - ground) * cv2.GaussianBlur(drawn.astype(np.float32) / 255, (0, 0), rng.uniform(0.4, 1.2)))[None], n, 0)
+
+
 def old_film(rng: np.random.Generator, ffmpeg: str, source: str, last: int, harder: bool) -> tuple[np.ndarray, ...]:
     """Some pictures of a worn film, how much the damage changed, its short scratches, and what is not to be learned from."""
     step = int(rng.choice([1, 2, 3], p=[0.3, 0.45, 0.25] if harder else [0.45, 0.4, 0.15]))     # silent films move further from picture to picture
@@ -178,11 +221,13 @@ def old_film(rng: np.random.Generator, ffmpeg: str, source: str, last: int, hard
     film = dark + film * (light - dark) / 255
     # What happens in the scene.
     skip = np.zeros(film.shape, bool)
-    if harder and rng.random() < 0.4:
+    if harder and (titled := rng.random() < 0.08):
+        film = card(rng, n)
+    if harder and not titled and rng.random() < 0.4:
         film, skip = flying(rng, film)
     if harder and rng.random() < 0.15:
         film = film * np.linspace(1, rng.uniform(0, 0.8), n)[::int(rng.choice([1, -1]))][:, None, None]
-    if harder and rng.random() < 0.3:       # a flat sky or wall, on which the motion search finds nothing
+    if harder and not titled and rng.random() < 0.3:       # a flat sky or wall, on which the motion search finds nothing
         edge = np.cumsum(rng.normal(0, 1.2, WIDTH))
         edge = cv2.GaussianBlur((edge - edge.mean() + rng.uniform(0.25, 0.75) * HEIGHT).astype(np.float32)[None], (0, 0), rng.uniform(2, 20))[0]
         rows = np.arange(HEIGHT, dtype=np.float32)[:, None]
@@ -215,6 +260,9 @@ def old_film(rng: np.random.Generator, ffmpeg: str, source: str, last: int, hard
         streaky, count = rng.uniform(0.3, 0.9), count * int(rng.integers(1, 3))
     parts = [wear(rng, count, bright, power, streaky) for _ in range(n)]
     added, scratched = np.stack([part[0] for part in parts]), np.stack([part[1] for part in parts])
+    if harder and rng.random() < 0.35:
+        torn, covered = streaks(rng, n)
+        added, skip = added + torn, skip | covered
     for _ in range(rng.poisson(1.5) if rng.random() < 0.5 else 0):      # scratches that run on are followed elsewhere
         x, width, strength = rng.uniform(5, WIDTH - 5), rng.uniform(0.5, 2), rng.choice([-1, 1]) * rng.uniform(5, 80)
         top, bottom = (0, HEIGHT) if rng.random() < 0.5 else sorted(rng.integers(0, HEIGHT, 2))
@@ -341,6 +389,32 @@ def pieces(files: list[Path]):
     return torch.from_numpy(seen), torch.from_numpy(answers)
 
 
+def shares_above(net, seen, answers) -> tuple[np.ndarray, np.ndarray]:
+    """For the chances 0, 0.001 ... 1: which share of the clean and of the damaged points gets more than that."""
+    import torch
+    counts = np.zeros((2, 1001))
+    with torch.no_grad():
+        for at in range(0, len(seen), 64):
+            chance = torch.sigmoid(net(seen[at:at + 64].float() / 32))[:, 0].numpy()
+            for kind in (0, 1):
+                counts[kind] += np.bincount((chance[answers[at:at + 64].numpy() == kind] * 1000).astype(int), minlength=1001)
+    wrong, right = (values[::-1].cumsum()[::-1] / max(1, values.sum()) for values in counts)
+    return wrong, right
+
+
+def save(net, seen, answers, target: Path) -> None:
+    """Write the .onnx. How sure a network is depends on its practice material, and the search goes by fixed limits. So the
+    answers are shifted until a chance of 0.5 means what it always meant: 10 of 10,000 clean points get more."""
+    import torch
+    half = int(np.argmax(shares_above(net, seen, answers)[0] * 1e4 < 10)) / 1000
+    with torch.no_grad():
+        net.out.bias -= math.log(half / (1 - half))
+    print(f"what was {half} is now 0.5")
+    axes = {name: {2: "height", 3: "width"} for name in ("seen", "answer")}
+    torch.onnx.export(net.eval(), torch.zeros(1, 9, HEIGHT, WIDTH), str(target), input_names=["seen"],
+                      output_names=["answer"], dynamic_axes=axes, opset_version=13, dynamo=False)
+
+
 def learn(args: argparse.Namespace) -> None:
     import torch
     from torch.nn import functional
@@ -362,13 +436,7 @@ def learn(args: argparse.Namespace) -> None:
     sign = torch.tensor([-1.0] * 7 + [1.0, 1.0]).view(1, 9, 1, 1)                       # a negative of the film
 
     def check() -> str:
-        counts = np.zeros((2, 1001))
-        with torch.no_grad():
-            for at in range(0, len(check_seen), 64):
-                chance = torch.sigmoid(net(check_seen[at:at + 64].float() / 32))[:, 0].numpy()
-                for kind in (0, 1):
-                    counts[kind] += np.bincount((chance[check_answers[at:at + 64].numpy() == kind] * 1000).astype(int), minlength=1001)
-        wrong, right = (values[::-1].cumsum()[::-1] / max(1, values.sum()) for values in counts)
+        wrong, right = shares_above(net, check_seen, check_answers)
         limits = [(share, int(np.argmax(wrong * 1e4 < share))) for share in (1, 3, 10, 30)]
         return ", ".join(f"{100 * right[at]:.0f}% at {share} wrong of 10,000 (above {at / 1000})" for share, at in limits)
 
@@ -403,9 +471,7 @@ def learn(args: argparse.Namespace) -> None:
             torch.save(net.state_dict(), args.weights)
     torch.save(net.state_dict(), args.weights)
     print(f"{step} steps: found {check()}")
-    axes = {name: {2: "height", 3: "width"} for name in ("seen", "answer")}
-    torch.onnx.export(net.eval(), torch.zeros(1, 9, HEIGHT, WIDTH), str(Path(args.weights).with_suffix(".onnx")), input_names=["seen"],
-                      output_names=["answer"], dynamic_axes=axes, opset_version=13, dynamo=False)
+    save(net, check_seen, check_answers, Path(args.weights).with_suffix(".onnx"))
 
 
 def main() -> None:
