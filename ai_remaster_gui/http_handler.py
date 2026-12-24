@@ -313,7 +313,6 @@ class Handler(BaseHTTPRequestHandler):
                     "mtime": path.stat().st_mtime if exists else 0,
                     "running": state.APP.process is not None and state.APP.process.poll() is None,
                     "running_stage": state.APP.running_stage,
-                    "log_count": len(state.APP.log),
                 }
             )
         elif parsed.path == "/api/comfy":
@@ -929,7 +928,6 @@ class Handler(BaseHTTPRequestHandler):
                     **result,
                     "rows": shot_rows_for_indices(manifest, (index - 2, index - 1, index, index + 1)),
                     "log": "\n".join(state.APP.log[-800:]),
-                    "log_count": len(state.APP.log),
                 }
             self._send_result("Shot boundary update", update_boundary_result)
         elif parsed.path == "/api/shot-fade":

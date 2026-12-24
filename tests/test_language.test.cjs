@@ -56,6 +56,8 @@ test('texts with numbers, names and several parts are translated', () => {
     'Nicht kommerziell erlaubt: das gewählte Verfahren bei Hochskalieren, Einfärben');
   assert.equal(german('HQDN3D · Balanced, not rendered'), 'HQDN3D · Ausgewogen, noch nicht berechnet');
   assert.equal(german('Motion check · dust, blotches and scratches · [Operational]'), 'Vergleich mit Nachbarbildern · Staub, Flecken und Kratzer · [einsatzbereit]');
+  assert.equal(german('Dust & Scratches stopped with an error'), '„Staub & Kratzer“ ist mit einem Fehler stehen geblieben');
+  assert.equal(german('The Kid.mkv: Colorization stopped with an error'), 'The Kid.mkv: „Einfärben“ ist mit einem Fehler stehen geblieben');
   assert.equal(german('Could not save project: disk full'), 'Das Projekt konnte nicht gespeichert werden: disk full');
 });
 

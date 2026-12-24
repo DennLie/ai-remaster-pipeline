@@ -5,6 +5,13 @@ async function postJson(path, payload) {
   });
 }
 
+/* Saves something on the side. A refusal is told here, because nothing else on the page would say it. */
+async function saveOrSay(path, payload) {
+  const result = await postJson(path, payload);
+  if (!result?.ok) alert(result?.error || 'Settings could not be saved.');
+  return Boolean(result?.ok);
+}
+
 function choiceDialog({ title, message, choices }) {
   return new Promise(resolve => {
     const existing = document.getElementById('choiceDialogModal');
@@ -1432,7 +1439,6 @@ async function saveShotBoundary(manifest, index, edge, frame) {
   }
   mergeShotRows('shots', result.rows);
   if (typeof result.log === 'string') state.log = result.log;
-  if (Number.isFinite(Number(result.log_count))) state.log_count = Number(result.log_count);
   result.rows.forEach(updated => {
     if (!patchShotBoundaryCard(manifest, updated)) refreshShotRows('shots', [Number(updated.index)]);
   });
@@ -1661,7 +1667,7 @@ async function autoSaveGuideFrame(chunkIndex, guideIndex) {
   if (!slider) return;
   const frame_idx = Number(slider.value);
   const strength = strEl ? Number(strEl.value) : 0.7;
-  await postJson('/api/guide-frame-save', { chunk_index: chunkIndex, guide_index: guideIndex, frame_idx, strength });
+  await saveOrSay('/api/guide-frame-save', { chunk_index: chunkIndex, guide_index: guideIndex, frame_idx, strength });
 }
 
 async function guideFrameRedraw(result, snap) {
@@ -1765,7 +1771,7 @@ async function submitGuideFrameGenerate() {
   closeGuideFrameGenerateModal();
 
   // Save current frame_idx and strength before generating.
-  await postJson('/api/guide-frame-save', { chunk_index: chunkIndex, guide_index: guideIndex, frame_idx: frameIdx, strength: Number(document.getElementById(`gfStrength_${chunkIndex}_${guideIndex}`)?.value || 0.7) });
+  await saveOrSay('/api/guide-frame-save', { chunk_index: chunkIndex, guide_index: guideIndex, frame_idx: frameIdx, strength: Number(document.getElementById(`gfStrength_${chunkIndex}_${guideIndex}`)?.value || 0.7) });
 
   const result = await postJson('/api/guide-frame-generate', { chunk_index: chunkIndex, guide_index: guideIndex, frame_idx: frameIdx, prompt });
   if (!result.ok) return alert(result.error || result.message || 'Could not generate guide frame image');
@@ -1808,7 +1814,7 @@ function formValues() {
 }
 
 async function saveGlobal() {
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'global',
     values: { source: document.getElementById('globalSource').value },
   });
@@ -1825,7 +1831,7 @@ async function saveGlobal() {
 async function saveGlobalPipelineOptions() {
   const guardChecked = Boolean(document.getElementById('globalCommercialModelGuard')?.checked);
   const snap = captureScrollState();
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'global',
     values: {
       commercial_model_guard: String(guardChecked),
@@ -1854,7 +1860,7 @@ async function saveGlobalPipelineOptions() {
 
 async function saveGlobalSection() {
   const end = document.getElementById('sectionEnd');
-  await postJson('/api/settings', {
+  await saveOrSay('/api/settings', {
     stage: 'global',
     values: {
       section_start: document.getElementById('sectionStart')?.value || '0',
@@ -2271,7 +2277,7 @@ async function openColorBibleForShot(filmId, shotIndex) {
   }
   if (activeFilm) {
     try {
-      await postJson('/api/color-bible/select-film', { film_id: activeFilm });
+      await saveOrSay('/api/color-bible/select-film', { film_id: activeFilm });
     } catch (_) {}
   }
   active = 'color_bible';

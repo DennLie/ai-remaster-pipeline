@@ -1368,9 +1368,7 @@ function logClass(line) {
   return '';
 }
 
-async function copyRunLog() {
-  const text = state.log || '';
-
+async function copyRunLog(text = state.log || '') {
   try {
     await navigator.clipboard.writeText(text);
   } catch {

@@ -1624,6 +1624,8 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .next-step strong { margin-right:6px; font-weight:600; }
 .next-step small { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
 .next-step progress { width:180px; height:8px; }
+.run-failure strong { color:#ff9d9d; }
+.run-failure small { overflow-wrap:anywhere; }
 .cb-auto { padding:16px; }
 .cb-auto h1 { margin:0 0 4px; font-size:22px; font-weight:600; }
 .cb-auto h2 { margin:0 0 4px; font-size:18px; font-weight:600; }

@@ -621,6 +621,8 @@ class PipelineApp:
     queue_stop = ""  # why the queue ends early
     film_run: dict[str, Any] = {}
     preparing: dict[str, Any] = {}  # progress of the working copy while a step waits for it
+    failed_run: dict[str, str] = {}  # the last run that ended with an error; every page shows it
+    stopped_process: subprocess.Popen[str] | None = None  # ended by the user, which is no error
 
     def __init__(self) -> None:
         self.settings = load_settings()
@@ -2963,12 +2965,12 @@ class PipelineApp:
                 "running": running or bool(self.preparing),
                 "running_stage": self.running_stage,
                 "running_progress": self.estimate_running_progress() if running else {},
+                "failed_run": self.failed_run if self.queue_running or not running else {},
                 "running_reference": {
                     "manifest": self.running_reference_manifest,
                     "index": self.running_reference_index,
                 } if self.running_reference_index is not None else None,
                 "log": "\n".join(self.log[-800:]),
-                "log_count": len(self.log),
             }
         payload["films"] = film_list.state(self, payload["phase_progress"]["global"]["percent"])
         if view == "dust":
@@ -5495,6 +5497,7 @@ class PipelineApp:
             self._stop_console_progress_reporter(stop_progress, reporter)
         with self.lock:
             self.log.append(f"Process finished with exit code {code}.")
+            self._note_exit(code)
             release_keep_awake()
             self.running_stage = ""
             self.running_stage_key = ""
@@ -5523,6 +5526,7 @@ class PipelineApp:
             self._stop_console_progress_reporter(stop_progress, reporter)
         with self.lock:
             self.log.append(f"Process finished with exit code {code}.")
+            self._note_exit(code)
             release_keep_awake()
             self.running_stage = ""
             self.running_stage_key = ""
@@ -5552,7 +5556,7 @@ class PipelineApp:
         with self.lock:
             if getattr(self, 'queue_running', False):
                 return False, 'Whole remaster queue is already running.'
-            self.queue_running, self.queue_stop = True, ""
+            self.queue_running, self.queue_stop, self.failed_run = True, "", {}
         def worker():
             try:
                 self._run_all_worker(keep_shots=keep_shots)
@@ -5612,6 +5616,16 @@ class PipelineApp:
         return ""
 
     def _run_queued_stage(self, stage: Stage, keep_shots: bool) -> str:
+        known = self.failed_run
+        try:
+            problem = self._take_queued_stage(stage, keep_shots)
+        except Exception as exc:
+            problem = str(exc)
+        if problem and not self.queue_stop and self.failed_run is known:
+            self.note_failure(stage.title, problem)  # it did not even begin
+        return problem
+
+    def _take_queued_stage(self, stage: Stage, keep_shots: bool) -> str:
         if stage.key == "colour" and (problem := self.make_waiting_masks()):
             return problem
         if keep_shots and self.kept_shot_stage(stage.key):
@@ -5687,7 +5701,27 @@ class PipelineApp:
         except Exception as exc:
             with self.lock:
                 self.log.append(f"ARP could not finish its own work after this step: {exc}")
+                self.note_failure(self.running_stage, str(exc))
                 self._forget_running_stage()
+
+    def note_failure(self, title: str, reason: str, film: str = "") -> None:
+        """Every page says so until the next run. The log of the run goes along, because the log itself moves on."""
+        begin = max((number for number, line in enumerate(self.log) if line.startswith("> ")), default=0)
+        if self.film_run.get("total", 0) > 1:
+            film = film or Path(self.settings.get("global", {}).get("source", "")).name
+        self.failed_run = {
+            "id": str(time.time_ns()), "stage": title, "film": film, "reason": reason[:300],
+            "log": "\n".join(self.log[begin:][-60:]) if self.running_stage else "",  # what was refused has none
+        }
+
+    def _note_exit(self, code: int) -> None:
+        if code and self.process is not self.stopped_process:
+            # A program says last why it gave up. One that crashed did not get to say anything.
+            said = next((line.strip() for line in reversed(self.log[:-1]) if line.strip()), "") if 0 < code < 256 else ""
+            said = re.sub(r"^[\w.]*(?:Error|Exception): ", "", said)  # Python puts the kind of the error in front
+            self.note_failure(self.running_stage, "" if said.startswith(("> ", "Command '")) else said)
+        elif not code and not self.queue_running:
+            self.failed_run = {}
 
     def _forget_running_stage(self) -> None:
         release_keep_awake()
@@ -5732,6 +5766,7 @@ class PipelineApp:
                 freed_message = f"Unloaded ComfyUI models after {stage_key} (freed {freed_mb:.0f} MiB VRAM)."
         with self.lock:
             self.log.append(f"Process finished with exit code {code}.")
+            self._note_exit(code)
             if freed_message:
                 self.log.append(freed_message)
             self._forget_running_stage()
@@ -5831,7 +5866,7 @@ class PipelineApp:
         with self.lock:
             if self.queue_running or self.running_stage or self.running_stage_key:
                 return False, "Another step is still running."
-            self.queue_running, self.queue_stop = True, ""
+            self.queue_running, self.queue_stop, self.failed_run = True, "", {}
 
         def worker() -> None:
             try:
@@ -5845,6 +5880,7 @@ class PipelineApp:
                         return
             except Exception as exc:
                 self.log.append(f"The marked shots are not finished: {exc}")
+                self.note_failure("Colorization", str(exc))
             finally:
                 self.queue_running, self.queue_stop = False, ""
 
@@ -5914,7 +5950,9 @@ class PipelineApp:
         while not stop.wait(1.0):
             if shortage := disk_space.shortage(disk_space.TO_CONTINUE):
                 self.log.append(f"Stopped. {shortage}")
+                title = self.running_stage
                 self.stop(f"Stopped. {shortage}")
+                self.note_failure(title, shortage)
                 return
             progress = self.estimate_running_progress()
             if progress:
@@ -5935,10 +5973,12 @@ class PipelineApp:
 
     def stop(self, reason: str = "Stopped.") -> None:
         self.queue_stop = reason if self.queue_running else ""  # also between two stages, when no process is running
+        self.failed_run = {}
         if self.preparing:
             stop_source_section_trims()
         with self.lock:
             if self.process and self.process.poll() is None:
+                self.stopped_process = self.process
                 command = getattr(self.process, 'args', [])
                 if self.running_stage_key == 'dust' and isinstance(command, list) and '--cancel-file' in command:
                     cancel = Path(command[command.index('--cancel-file') + 1])

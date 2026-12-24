@@ -708,10 +708,7 @@ async function cbChangeFilm(filmId) {
   cbState.selectedVariantId = null;
   if (filmId) {
     try {
-      await api('/api/color-bible/select-film', {
-        method: 'POST',
-        body: JSON.stringify({ film_id: filmId })
-      });
+      await saveOrSay('/api/color-bible/select-film', { film_id: filmId });
       state = await api(stateUrl());
     } catch (_) {}
   }
@@ -750,7 +747,8 @@ async function cbBrowsePath(inputId, kind) {
       method: 'POST',
       body: JSON.stringify({ field: inputId, kind: kind || 'file', title: 'Select reference image' })
     });
-    if (res && res.ok && res.path) {
+    if (!res.ok) throw new Error(res.error);
+    if (res.path) {
       const inp = document.getElementById(inputId);
       if (inp) inp.value = res.path;
     }

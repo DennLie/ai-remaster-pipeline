@@ -3,7 +3,6 @@ let active = 'global';
 let selected = {};
 let lastRenderSignature = '';
 let lastOutpaintVisualSignature = '';
-let lastSeenLogCount = null;
 let quitting = false;
 let tabEpoch = 0;
 let tabLoading = false;
@@ -70,11 +69,11 @@ async function _refreshInner(force = false) {
   if(stopButton) stopButton.disabled=!state.running && !state.queue_running;
   syncWorkflowOrderControls();
   drawNextStep();
+  drawRunFailure();
   const navSignature=JSON.stringify([state.stages.map(item=>item.key),state.settings.global.pipeline_order,state.settings.global.video_order,state.settings.global.preprocessing_order,Boolean(state.running || state.queue_running)]);
   if(navSignature!==pipelineNavSignature) { pipelineNavSignature=navSignature;drawTabs(); }
   pruneSelected();
   if (!availableTabs().includes(active)) active = 'global';
-  notifyNewLogErrors();
 
   document.getElementById('root').textContent = state.root + (
     state.running ? '  |  Running: ' + state.running_stage : ''
@@ -397,41 +396,40 @@ function updateRunLogs() {
   });
 }
 
-function notifyNewLogErrors() {
-  const count = Number(state && state.log_count);
-  const lines = String((state && state.log) || '').split('\n');
-  if (!Number.isFinite(count)) return;
-  if (lastSeenLogCount === null) {
-    lastSeenLogCount = count;
-    return;
-  }
-  if (count <= lastSeenLogCount) return;
+/* A run that ended with an error is told on every page, in a line that stays until someone has read it. What a
+   page asked for itself and did not get is told there and then, by the button that asked. */
+let failureRead = '';
+const FAILURE_READ_KEY = 'arp-failure-read';
 
-  const firstLineNumber = Math.max(0, count - lines.length);
-  const startOffset = Math.max(0, lastSeenLogCount - firstLineNumber);
-  const newLines = lines.slice(startOffset);
-  lastSeenLogCount = count;
-
-  const errorIndex = newLines.findIndex(isLogErrorLine);
-  if (errorIndex === -1) return;
-
-  const excerptStart = Math.max(0, errorIndex - 8);
-  const excerptEnd = Math.min(newLines.length, errorIndex + 18);
-  const excerpt = newLines.slice(excerptStart, excerptEnd).join('\n').trim();
-  showErrorPopup(excerpt || newLines[errorIndex]);
+function runFailureText(failure) {
+  if (!failure.stage) return `${failure.film} could not be worked on`;
+  return `${failure.film ? failure.film + ': ' : ''}${failure.stage} stopped with an error`;
 }
 
-function isLogErrorLine(line) {
-  const lower = String(line || '').toLowerCase();
-  if (lower.includes('polling temporarily failed')) return false;
-  // Lines a tool explicitly labels "Warning:"/"Notice:" are non-fatal by intent, even when
-  // their text contains words like "failed" (e.g. the outpaint black-margin notice). Don't
-  // raise the error popup for them.
-  if (/^\s*(warning|notice):/.test(lower)) return false;
-  return /traceback|runtimeerror|exception|error|failed|refused|exit code [1-9]|filenotfound|permissionerror/.test(lower);
+function drawRunFailure() {
+  const place = document.getElementById('runFailure');
+  if (!place) return;
+  const failure = state.failed_run || {};
+  let read = failureRead;
+  try { read = localStorage.getItem(FAILURE_READ_KEY) || read; } catch { /* private window */ }
+  const html = !failure.id || failure.id === read ? '' : `
+    <span class="next-step-text"><strong>${esc(runFailureText(failure))}</strong>${failure.reason ? ` <small>${esc(failure.reason)}</small>` : ''}</span>
+    ${failure.log ? '<button type="button" onclick="showRunFailure()">Show the log</button>' : ''}
+    <button type="button" onclick="closeRunFailure()">Understood</button>`;
+  if ((place.dataset.drawn || '') === html) return;
+  place.dataset.drawn = html;
+  place.innerHTML = html;
+  updateStickyOffsets();
 }
 
-function showErrorPopup(excerpt) {
+function closeRunFailure() {
+  failureRead = String(state.failed_run?.id || '');
+  try { localStorage.setItem(FAILURE_READ_KEY, failureRead); } catch { /* lasts until the page is closed */ }
+  closeErrorPopup();
+  drawRunFailure();
+}
+
+function showRunFailure() {
   let modal = document.getElementById('logErrorModal');
   if (!modal) {
     modal = document.createElement('div');
@@ -441,22 +439,23 @@ function showErrorPopup(excerpt) {
       <div class="image-modal-backdrop" onclick="closeErrorPopup()"></div>
       <div class="prompt-modal-panel error-modal-panel">
         <div class="image-modal-heading">
-          <strong>ARP Noticed An Error</strong>
+          <strong id="logErrorTitle"></strong>
           <button type="button" onclick="closeErrorPopup()">Close</button>
         </div>
-        <p class="shot-empty">A new error appeared in the ARP command-prompt console. The stage may need attention before continuing.</p>
+        <p class="shot-empty">These are the last lines that the step wrote. The reason is usually at the end.</p>
         <pre id="logErrorExcerpt" class="log error-popup-log"></pre>
         <div class="actions">
-          <button class="primary" type="button" onclick="copyRunLog()">Copy Log</button>
-          <button type="button" onclick="closeErrorPopup()">Dismiss</button>
+          <button class="primary" type="button" onclick="copyRunLog(state.failed_run?.log)">Copy Log</button>
         </div>
       </div>
     `;
     document.body.appendChild(modal);
   }
-  const excerptEl = document.getElementById('logErrorExcerpt');
-  if (excerptEl) excerptEl.textContent = excerpt;
+  document.getElementById('logErrorTitle').textContent = runFailureText(state.failed_run || {});
   modal.classList.remove('hidden');
+  const excerpt = document.getElementById('logErrorExcerpt');
+  excerpt.textContent = state.failed_run?.log || '';
+  excerpt.scrollTop = excerpt.scrollHeight;
 }
 
 function closeErrorPopup() {
@@ -504,6 +503,7 @@ function drawTabs() {
   const tabs = availableTabs().map(tabButton).join('');
   document.getElementById('tabs').innerHTML = tabs;
   drawNextStep();
+  drawRunFailure();
 
   function tabButton(tab) {
     const label = names[tab] || stage(tab).title;
