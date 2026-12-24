@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from . import disk_space, source_frames, state
+from . import disk_space, repeated_pictures, source_frames, state
 from .cache import human_size
 from .config import ASPECT_PREVIEW_DIR, FILE_PREVIEW_DIR, IMAGE_EXTS, MEDIA_CLIP_DIR, PREVIEW_DIR, ROOT, SCRIPTS, SOURCE_PLAYBACK_DIR, VIDEO_EXTS
 from .file_dialogs import browse_path, parse_duration
@@ -1103,8 +1103,23 @@ def trim_source_section(
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
     has_audio = source_has_audio_stream(ffmpeg, source)
-    repair = source_frames.filters(source_frames.repair_of(settings))
     part = source_section_is_active(settings)
+    given = [*(["-ss", f"{start:.3f}", "-t", f"{duration:.3f}"] if part else []), "-i", str(source)]
+    wanted = source_frames.repair_of(settings)
+    label = f"{'Making the working copy' if wanted else 'Trimming source section'} ({format_timecode(duration)})"
+    done = 0  # percent
+    differences: list[float] = []
+    if source_frames.needs_differences(wanted):
+        done = 30
+
+        def looked_at(seconds: float) -> None:
+            if progress:
+                progress(min(done - 1, int(seconds * done / duration)), label)
+
+        differences = repeated_pictures.changes(given, ffmpeg, looked_at, _section_processes)
+    repair = source_frames.filters(wanted, differences)
+    if differences and not repair:
+        log_media_message("The pictures that seemed to be repeated are not the same everywhere, so the working copy keeps all of them.")
     command = [
         ffmpeg,
         "-y",
@@ -1116,10 +1131,7 @@ def trim_source_section(
         "-progress",
         "pipe:1",
         "-nostats",
-        *(["-ss", f"{start:.3f}"] if part else []),
-        "-i",
-        str(source),
-        *(["-t", f"{duration:.3f}"] if part else []),
+        *given,
         "-map",
         "0:v:0",
         "-map",
@@ -1141,9 +1153,8 @@ def trim_source_section(
         # A repaired picture starts at zero, so sound that starts later keeps its distance as silence.
         audio_args = ["-af", "aresample=async=1:first_pts=0" if repair else "asetpts=PTS-STARTPTS", *intermediate_audio_codec_args(profile, bitrate=bitrate)]
         command[command.index("-sn"):command.index("-sn")] = audio_args
-    label = f"{'Making the working copy' if repair else 'Trimming source section'} ({format_timecode(duration)})"
     if progress:
-        progress(0, label)
+        progress(done, label)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     with _section_jobs_lock:
         _section_processes.add(process)
@@ -1160,7 +1171,7 @@ def trim_source_section(
                 except ValueError:
                     continue
                 if progress:
-                    progress(min(99, int(seconds * 100 / duration)), label)
+                    progress(min(99, done + int(seconds * (100 - done) / duration)), label)
             elif line and "=" not in line:
                 errors.append(line)
         process.wait()

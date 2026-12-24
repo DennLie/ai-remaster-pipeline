@@ -4,11 +4,13 @@ Television and DVD store every picture as two halves, odd and even lines. When t
 same moment, moving edges look like combs, and no later stage can work with them. NTSC discs spread four film
 pictures over five in this way. Phones write pictures at an uneven pace, which moves the sound against them.
 The points of a television picture are wider or narrower than high, and every stage after this one, the colour
-models included, takes them for square: the film would come out squeezed.
+models included, takes them for square: the film would come out squeezed. Copies of silent films hold some pictures
+twice, see ``repeated_pictures``.
 
 ``look`` tells from a few samples which of these a file has. The answer is kept as the setting ``source_frames``:
 ``as_is``, ``pair@bff@25``, ``whole@tff@25``, ``film@tff@24000/1001`` or ``even@30``, that is what to do, which
-half comes first, and the frame rate afterwards. ``square@768x576`` gives the size of the picture with square
+half comes first, and the frame rate afterwards; or ``once@16@24``, the pace of the film and that of its file.
+``square@768x576`` gives the size of the picture with square
 points; it can stand alone or follow another one after a ``+``. The working copy of the film is then made with ``filters``.
 """
 
@@ -21,6 +23,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
+
+from . import repeated_pictures
 
 AS_IS = "as_is"
 SETTING = "source_frames"
@@ -35,6 +39,8 @@ TEXTS = {
     "whole": "This film is stored in half pictures (interlaced). ARP works on a copy with whole pictures.",
     "film": "This film was stretched to 30 pictures a second for NTSC television. ARP works on a copy with its own 24.",
     "even": "The pictures of this file come at an uneven pace. ARP works on a copy with an even one, so that the sound stays in time.",
+    "once": "Films of this age have fewer pictures a second than their files. This file makes up for it by showing some pictures twice. "
+            "ARP works on a copy with each picture once, at the pace of the film. Length and sound stay as they are.",
     "square": "This film is stored squeezed, as on DVD, and only the player stretches it. ARP works on a copy in its true shape.",
 }
 
@@ -49,13 +55,23 @@ def texts(repair: str) -> list[str]:
     return [TEXTS[kind] for part in repair.split("+") if (kind := part.split("@")[0]) in TEXTS]
 
 
-def filters(repair: str) -> list[str]:
-    """FFmpeg filters for a repair, for the front of the filter chain."""
-    return [step for part in repair.split("+") for step in _filters(part)]
+def filters(repair: str, differences: list[float] | None = None) -> list[str]:
+    """FFmpeg filters for a repair, for the front of the filter chain.
+
+    ``differences`` are those of the pictures that will go through them, for a repair that ``needs_differences``.
+    """
+    return [step for part in repair.split("+") for step in _filters(part, differences or [])]
 
 
-def _filters(repair: str) -> list[str]:
+def needs_differences(repair: str) -> bool:
+    return any(part.startswith("once@") for part in repair.split("+"))
+
+
+def _filters(repair: str, differences: list[float]) -> list[str]:
     kind, _, rest = repair.partition("@")
+    if kind == "once":
+        film, _, rate = rest.partition("@")
+        return repeated_pictures.filters(differences, Fraction(rate), Fraction(film))
     if kind == "square":
         return [f"scale={rest.replace('x', ':')}:flags=lanczos", "setsar=1"]
     if kind == "even":
@@ -129,7 +145,23 @@ def _look(source: Path, ffmpeg: str, ffprobe: str) -> str:
             return f"whole@{first}@{_known(rate)}"
         # Other halves change nothing and most pictures are whole: the combs are a pattern in the picture.
     steps = [step for sample in times for step in sample]
-    return f"even@{pace}" if (pace := _uneven_pace(steps, rates)) else AS_IS
+    if pace := _uneven_pace(steps, rates):
+        return f"even@{pace}"
+    return _repeated(source, ffmpeg, _known(rate), length)
+
+
+def _repeated(source: Path, ffmpeg: str, rate: Fraction, length: float) -> str:
+    """Whether some pictures of the film are in the file twice."""
+    seconds = 10.0
+    starts = [length * place for place in SAMPLES] if length > 5 * seconds else [0.0]
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            samples = list(pool.map(lambda start: repeated_pictures.changes(
+                ["-ss", f"{start:.3f}", "-t", f"{seconds if len(starts) > 1 else 60:g}", "-i", str(source)], ffmpeg), starts))
+    except (OSError, subprocess.SubprocessError):
+        return AS_IS
+    film = repeated_pictures.pace(samples, rate)
+    return f"once@{film}@{rate}" if film else AS_IS
 
 
 def _basics(source: Path, ffprobe: str) -> tuple[int, list[Fraction], float]:
