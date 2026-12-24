@@ -771,7 +771,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_result("Permitted methods", lambda: {"replaced": state.APP.use_permitted_methods()})
         elif parsed.path == "/api/run":
             ok, message = state.APP.run_all(keep_shots=bool(data.get("keep_shots"))) if data.get("all") else state.APP.run_stage(str(data.get("stage", "")))
-            self.send_json({"ok": ok, "message": message})
+            self.send_json({"ok": ok, "message": message, "needs": getattr(message, "step", ""), "by_hand": getattr(message, "by_hand", False)})
         elif parsed.path == "/api/denoise-batch":
             self._send_action("Remove Noise batch",
                               lambda: state.APP.run_denoise_batch(data.get("variants")), view="denoise")

@@ -145,7 +145,7 @@ The chosen profile is passed directly into local and RunPod producers, including
 
 ## Basic Workflow
 
-The line **Next** at the top of every page says what to do now, and its button does it. Following it is enough for a black-and-white film:
+The line **Next** at the top of every page says what to do now, and its button does it. It is the only green button. The line names the first step that is still open and what comes after it. If you start a step too early on its own page, ARP names the step that has to come first and offers to run it. Following the line is enough for a black-and-white film:
 
 1. **Choose…** a film, a clip or a single scene. On Overview you can also mark the start and end of the part you want; only that part is processed.
 2. **Prepare the film** finds the shots, makes a coloured still for each and looks for objects that need one colour throughout.

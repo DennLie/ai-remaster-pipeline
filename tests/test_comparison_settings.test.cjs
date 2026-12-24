@@ -3,9 +3,11 @@ const read=name=>fs.readFileSync(path.join(__dirname,'../ai_remaster_gui/static/
 
 test('runStage never requests rendering after failed settings persistence',async()=>{
   const calls=[];
-  const context=vm.createContext({saveStage:async()=>false,postJson:async()=>{calls.push('run');return {ok:true}},confirmOverwrite:async()=>true});
+  const context=vm.createContext({active:'deflicker',saveStage:async()=>false,postJson:async()=>{calls.push('run');return {ok:true}},confirmOverwrite:async()=>true,setTimeout(){}});
   vm.runInContext('async function runStage('+read('actions.js').split('async function runStage(')[1].split('\nasync function generateUpscalePreview')[0],context);
   await context.runStage('deflicker');assert.deepEqual(calls,[]);
+  // The fields of the open page are not settings of another step, so nothing is saved for it.
+  await context.runStage('denoise');assert.deepEqual(calls,['run']);
 });
 
 test('shared refresh keeps a real processing preset instead of the synthetic comparison preset',()=>{

@@ -646,7 +646,7 @@ function processingInputHtml(key) {
     <p><strong>Stage input:</strong> ${esc(input.label || 'Selected processing input')}</p>
     <details class="comparison-provenance"><summary>Input provenance${input.from_stage ? ' · Selected for pipeline' : ''}</summary>
     <p>${esc(parameters)}</p><p class="pipeline-source-path">${esc(input.source || 'No source selected')}</p></details>
-    ${input.problem ? `<p class="inline-warning" role="status">${esc(input.problem)} Previous results do not match this input; render the required upstream result first.</p>` : ''}`;
+    ${input.problem ? `<p class="inline-warning" role="status">${esc(input.problem)} Previous results do not match this input; render the required upstream result first.</p>${earlierStepButton(key)}` : ''}`;
 }
 function pipelineDragStart(event,key) { event.dataTransfer.setData('text/plain',key); }
 function pipelineDrop(event,target) {

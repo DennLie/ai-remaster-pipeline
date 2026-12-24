@@ -450,6 +450,7 @@ class DDColorReferenceTests(unittest.TestCase):
         app_inst.stabilize_enabled = lambda: False
         app_inst.detail_enabled = lambda: False
         app_inst.preprocessing_problem = lambda _: ""
+        app_inst.missing_step = lambda *_: ""
         app_inst.ensure_pipeline_source = lambda: None
         app_inst.lock = MagicMock()
         app_inst.process = None

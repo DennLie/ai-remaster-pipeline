@@ -7,7 +7,7 @@
 .workbench-navigation .brand img { width:24px; height:24px; border-radius:3px; }
 .workbench-navigation .brand-title { font-size:15px; font-weight:600; }
 .workbench-navigation .workbench-run-status { font-size:13px; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.workbench-navigation .header-actions { display:flex; align-items:center; }
+.workbench-navigation .header-actions { display:flex; align-items:center; gap:8px; }
 .workbench-navigation .header-actions > button { min-height:36px; font-size:14px; padding:6px 10px; }
 /* The groups of pages, and below them the pages of the chosen group. */
 .workbench-navigation .tabs { display:block; min-width:0; padding:0; border:0; position:static; background:none; }
@@ -168,7 +168,7 @@ header{min-height:68px;display:flex;align-items:center;justify-content:space-bet
 main{padding:18px}.grid{display:grid;grid-template-columns:360px minmax(260px,1fr) minmax(420px,1.25fr);gap:16px;align-items:start}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}.hero{font-size:32px;font-weight:800;margin:0 0 5px}.hero-logo{width:min(920px,100%);max-height:170px;object-fit:contain;display:block;margin:0 auto 14px}
 label{display:block;color:var(--muted);font-size:12px;margin:10px 0 5px}input,select,textarea{width:100%;background:#202930;color:var(--text);border:1px solid #3b4b55;border-radius:6px;padding:8px}
-button{background:#26333b;color:var(--text);border:1px solid #43545f;border-radius:6px;padding:8px 12px;cursor:pointer}button:hover{background:#30404a}.primary{background:var(--accent);border-color:#44a995;font-weight:700}.warn{background:#5b4322;border-color:#8a6830}.danger{background:#5b2326;border-color:#8a3034}
+button{background:#26333b;color:var(--text);border:1px solid #43545f;border-radius:6px;padding:8px 12px;cursor:pointer}button:hover{background:#30404a}.warn{background:#5b4322;border-color:#8a6830}.danger{background:#5b2326;border-color:#8a3034}
 .button-like{display:inline-flex;align-items:center;justify-content:center;background:#26333b;color:var(--text);border:1px solid #43545f;border-radius:6px;padding:7px 11px;text-decoration:none}.button-like:hover{background:#30404a}
 .quit-screen{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:40px}.quit-screen img{width:96px;height:96px;border-radius:12px;opacity:.92}.quit-screen h1{margin:0;font-size:26px}.quit-screen p{margin:0;color:var(--muted)}
 .row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.field-row{display:flex;gap:8px;align-items:center}.field-row input,.field-row select{flex:1}.field-row button{flex:0 0 auto}.checks label,.checkbox-field{display:inline-flex;gap:6px;align-items:center;margin-right:12px}.checks input,.checkbox-field input{width:auto}
@@ -1440,10 +1440,14 @@ select:disabled {
   cursor:not-allowed;
 }
 button:disabled:hover {background:#26333b}
-.primary {background:#1f6f61;border-color:#44a995}
-.primary:hover {background:#237a6b;border-color:#5cc4ae}
-.primary:disabled,
-.primary:disabled:hover {background:#1f6f61;border-color:#44a995}
+/* The main action of a page stands out a little. Green is only the next step, and the answer to a question. */
+.primary {background:#34444d;border-color:#7d929d;font-weight:700}
+.primary:hover {background:#40525c}
+.primary:disabled:hover {background:#34444d}
+.next-step .primary,
+.choice-dialog-panel .primary {background:#1f6f61;border-color:#44a995}
+.next-step .primary:hover,
+.choice-dialog-panel .primary:hover {background:#237a6b;border-color:#5cc4ae}
 .tab:focus-visible,
 .denoise-variant-cell:focus-visible,
 button:focus-visible {
@@ -1624,9 +1628,12 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .next-step { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; grid-column:1/-1; min-height:40px; padding:4px 0; border-top:1px solid var(--line); font-size:15px; }
 .next-step:empty { display:none; }
 .next-step.is-warning strong { color:var(--warn); }
-.next-step .next-step-text { min-width:0; max-width:90ch; }
+.next-step .next-step-text { min-width:0; max-width:130ch; }
 .next-step strong { margin-right:6px; font-weight:600; }
 .next-step small { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.next-step .next-step-then { margin-left:8px; }
+.earlier-step { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:12px 0; }
+@media(max-width:870px) { .next-step .next-step-then { display:none; } }
 .next-step progress { width:180px; height:8px; }
 .run-failure strong { color:#ff9d9d; }
 .run-failure small { overflow-wrap:anywhere; }
