@@ -299,7 +299,7 @@ def approved_entries(space: Workspace, stills: Mapping[int, ShotStill]) -> Itera
             yield Region(number, PackedMask(mask), names[ref.entity_id], "entry", ref.entity_type, ref.entity_id, ref.variant_id or "")
 
 
-_RECOGNITION = 2  # raise it when the way objects are found changes, so that kept results are made again
+_RECOGNITION = 3  # raise it when the way objects are found changes, so that kept results are made again
 
 
 def recognised_objects(

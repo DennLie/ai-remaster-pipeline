@@ -339,6 +339,14 @@ def _filled(outlines: Sequence[Sequence[Sequence[float]]], shape: tuple[int, int
     return mask
 
 
+def _is_a_shape(mask: np.ndarray) -> bool:
+    """False for a plain rectangle, which the model answers when it finds no outline, and for a mere strip."""
+    if not mask.any():
+        return False
+    _x, _y, width, height = cv2.boundingRect(mask)
+    return bool((mask > 0).sum() < 0.9 * width * height and width > height / 7)
+
+
 _PEOPLE = ("person", "man", "woman", "boy", "girl")
 _OUTLINE, _WHERE = "<REFERRING_EXPRESSION_SEGMENTATION>", "<OPEN_VOCABULARY_DETECTION>"
 
@@ -555,7 +563,8 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
 
         Asked for the clothes directly, the model often marks the whole person or a shapeless
         part. Asked for the outline at a place, it sometimes marks what is behind the person, so
-        an outline counts only if a face is in it. Where nothing fits, the result is empty.
+        an outline counts only if a face is in it. Where nothing fits, the result is empty: no proposal
+        is better than one with half the wall in it.
         """
         height, width = person.shape[:2]
         questions = [(_OUTLINE, "person"), (_OUTLINE, "head"), (_OUTLINE, "hands"), (_WHERE, "clothing"), (_WHERE, "human face")]
@@ -582,7 +591,8 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
             for skin, most in ((head, 0.6), (hands, 0.35)):
                 if (skin > 0).sum() < most * (outline > 0).sum():  # larger: it marked the whole person
                     clothes[cv2.dilate(skin, border) > 0] = 0
-            return clothes
+            if _is_a_shape(clothes):
+                return clothes
         return np.zeros((height, width), dtype=np.uint8)
 
     def _outlined(self, image_rgb: np.ndarray, task: str, text: str) -> np.ndarray:

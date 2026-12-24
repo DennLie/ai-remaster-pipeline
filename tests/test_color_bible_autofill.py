@@ -355,7 +355,7 @@ class PageTests(Film):
 class RecognitionTests(unittest.TestCase):
     """One man at 50..150 x 10..90 in a picture of 200 x 100, answered by a stand-in for Florence-2."""
 
-    PERSON = [5, 0, 105, 0, 105, 88, 5, 88]
+    PERSON = [35, 0, 75, 0, 105, 35, 105, 88, 62, 88, 57, 76, 53, 76, 48, 88, 5, 88, 5, 35]
 
     def florence(self, **outlines: list[int]) -> image_segmenters.Florence2ImageSegmenter:
         backend = image_segmenters.Florence2ImageSegmenter(runner={"processor": None, "model": None})
@@ -386,6 +386,15 @@ class RecognitionTests(unittest.TestCase):
     def test_an_outline_beside_the_clothes_is_no_find(self) -> None:
         beside = [80, 0, 109, 0, 109, 40, 80, 40]
         self.assertEqual(self.clothes(person=beside, place=beside), [])
+
+    def test_a_rectangle_and_a_strip_are_no_outlines(self) -> None:
+        """That is what the model answers now and then for a blurred person or one behind somebody else."""
+        rectangle, strip = [5, 0, 105, 0, 105, 88, 5, 88], [90, 0, 98, 0, 98, 88, 90, 88]
+        self.assert_only_clothes(self.clothes(person=rectangle)[0][1])  # the second question helps
+        self.assertEqual(self.clothes(person=rectangle, place=rectangle), [])
+        for mask, shape in ((rectangle, False), (strip, False), (self.PERSON, True)):
+            self.assertEqual(image_segmenters._is_a_shape(image_segmenters._filled([[mask]], (100, 200))), shape)
+        self.assertFalse(image_segmenters._is_a_shape(np.zeros((10, 10), np.uint8)))
 
     def test_the_background_is_not_taken_for_the_person(self) -> None:
         """Asked for the outline at a place, the model may mark what is behind the person."""
