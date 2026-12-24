@@ -1656,6 +1656,11 @@ async function exportMedia(path) {
   if (result.saved) alert('Saved:\n' + result.saved);
 }
 
+async function openFilmFolder() {
+  const result = await postJson('/api/open-film-folder', {});
+  if (!result.ok) alert(result.error);
+}
+
 const DEFAULT_ANCHOR_PROMPT = 'Replace the black bars.';
 // The guide editor's default: it both fills auto-masked black bars and repairs painted areas.
 const GUIDE_EDIT_PROMPT = 'Repair the area under the mask. Fill black regions and fix discontinuities.';

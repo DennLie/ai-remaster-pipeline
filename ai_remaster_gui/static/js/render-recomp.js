@@ -129,16 +129,90 @@ function recompTimelineHtml() {
 function drawOutput() {
   const expected = (state.expected_outputs && state.expected_outputs.output) || [];
   const path = ((state.existing_outputs && state.existing_outputs.output) || [])[0] || '';
-  const selected = state.output_selection || {};
+  const steps = state.phase_progress?.stages || [], open = steps.filter(item => item.percent < 100);
+  const done = Boolean(path && steps.length && !open.length), name = filmName();
 
   document.getElementById('app').innerHTML = `
     <section class="card editor-viewer">
-      <h2>Output</h2>
+      <h2>${esc(`${done ? 'Finished film' : 'Not finished yet'}${name ? `: ${name}` : ''}`)}</h2>
+      ${done ? finishedFilmHtml(path) : unfinishedFilmHtml(open, path)}
       ${filmFormatHtml()}
-      ${path ? outputVideoHtml(path, selected) : `<p>The film is not finished yet. The line at the top shows the next step.</p>${expected[0] ? `<p class="shot-empty">It will be saved as ${esc(expected[0])}</p>` : ''}`}
+      ${path || expected[0] ? `<p class="shot-empty expert-only">${esc(path ? `File: ${path}` : `It will be saved as ${expected[0]}`)}</p>` : ''}
     </section>
   `;
   bindStageFields('output');
+}
+
+/* The name of the film itself. The files that ARP writes have names of their own. */
+function filmName() {
+  const film = (state.films?.rows || []).find(item => item.current);
+  return (film?.name || state.settings?.global?.source || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+}
+
+function unfinishedFilmHtml(open, path) {
+  const missing = open.map(item => `<li>${esc(item.stage)}${item.label?.startsWith('Changed') ? ' · Changed since the last run' : ''}</li>`);
+  return `
+    ${missing.length ? `<p>These steps are still missing. The line at the top starts the next one.</p><ol class="open-steps">${missing.join('')}</ol>` : '<p>The line at the top shows the next step.</p>'}
+    ${path ? `
+      <h3>${esc(`Interim version · ${state.output_selection?.label || 'Selected output'}`)}</h3>
+      <p class="shot-empty">The film as far as it is. What is still missing cannot be seen in it.</p>
+      ${filmVideoHtml(path)}` : ''}
+  `;
+}
+
+function finishedFilmHtml(path) {
+  const film = state.finished_film || {}, inOutput = path.startsWith('output/');
+  return `
+    ${film.playable === false || !state.source_playback ? filmVideoHtml(path) : filmSwitchHtml(path)}
+    <div class="actions">
+      ${inOutput ? '<button type="button" onclick="openFilmFolder()" title="On the computer that runs ARP">Open folder</button>' : ''}
+      <button type="button" onclick="exportMedia(${jsArg(path)})" title="On the computer that runs ARP">Save as…</button>
+    </div>
+    ${!inOutput && film.plain === 'working' && !film.format ? '<p>This is still a working file, which few players open. Choose a format, and ARP saves it as a film file in one more step.</p>' : ''}
+  `;
+}
+
+function filmVideoHtml(path) {
+  return state.finished_film?.playable === false
+    ? `<p class="shot-empty">${UNPLAYABLE_VIDEO}</p>`
+    : `<video src="${media(path)}" controls preload="metadata"></video>`;
+}
+
+/* The source film and the finished one lie on top of each other. Both keep the same moment, so that only the picture changes. */
+function filmSwitchHtml(path) {
+  const part = state.source_section?.enabled ? state.source_section : {};
+  const start = Number(part.start) || 0, piece = part.end ? `#t=${start},${Number(part.end)}` : '';
+  return `
+    <div class="film-switch" data-side="after" data-start="${start}">
+      <div class="film-side" data-side="before"><video src="${media(state.source_playback)}${piece}" controls preload="metadata"></video></div>
+      <div class="film-side" data-side="after"><video src="${media(path)}" controls preload="metadata"></video></div>
+    </div>
+    <div class="film-switch-buttons" role="group" aria-label="Before and after">
+      <button type="button" data-side="before" aria-pressed="false" onclick="showFilmSide('before')">Before</button>
+      <button type="button" data-side="after" aria-pressed="true" onclick="showFilmSide('after')">After</button>
+    </div>
+  `;
+}
+
+function showFilmSide(side) {
+  const box = document.querySelector('.film-switch');
+  if (!box || box.dataset.wanted === side || (!box.dataset.wanted && box.dataset.side === side)) return;
+  const [before, after] = box.querySelectorAll('video');
+  const [from, to] = side === 'before' ? [after, before] : [before, after];
+  const start = Number(box.dataset.start) || 0, playing = !from.paused && !from.ended;
+  box.dataset.wanted = side;
+  document.querySelectorAll('.film-switch-buttons button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.side === side)));
+  from.pause();
+  Object.assign(to, { volume: from.volume, muted: from.muted });
+  // The other picture comes into sight when it has reached the moment, not before.
+  const show = () => {
+    if (box.dataset.wanted !== side) return;
+    box.dataset.side = side;
+    if (playing) to.play();
+  };
+  if (!to.readyState) return show();
+  to.addEventListener('seeked', show, { once: true });
+  to.currentTime = Math.max(0, from.currentTime + (side === 'before' ? start : -start));
 }
 
 const FILM_FORMATS = {
@@ -178,18 +252,6 @@ function wireUnplayableVideos() {
     player.insertAdjacentHTML('afterend', `<p class="shot-empty">${UNPLAYABLE_VIDEO}</p>`);
   };
   for (const type of ['error', 'loadedmetadata']) document.addEventListener(type, check, true);
-}
-
-function outputVideoHtml(path, selected = {}) {
-  const label = selected.label || 'Selected output';
-  const player = state.finished_film?.playable === false
-    ? `<p class="shot-empty">${UNPLAYABLE_VIDEO}</p>`
-    : `<video src="${media(path)}" controls preload="metadata"></video>`;
-  return `
-    ${player}
-    <h3>${esc(label)}</h3>
-    <ul class="output-list"><li>${esc(path)}</li></ul>
-  `;
 }
 
 function drawUpscale() {

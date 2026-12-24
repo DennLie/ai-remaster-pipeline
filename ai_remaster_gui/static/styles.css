@@ -1718,6 +1718,14 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .scene-videos { display:grid; gap:8px; margin:12px 0; }
 .scene-videos figure { margin:0; }
 .scene-videos video { width:100%; max-height:32vh; background:#000; }
+.open-steps { margin:8px 0 16px; padding-left:24px; line-height:1.7; }
+.film-switch { display:grid; }
+.film-side { grid-area:1/1; min-width:0; }
+.film-side video { display:block; }
+.film-switch[data-side="before"] .film-side[data-side="after"],.film-switch[data-side="after"] .film-side[data-side="before"] { visibility:hidden; }
+.film-switch-buttons { display:flex; justify-content:center; gap:8px; margin:12px 0; }
+.film-switch-buttons button { min-width:120px; }
+.film-switch-buttons [aria-pressed="true"] { border-color:var(--accent); font-weight:700; }
 .scene-steps { margin:16px 0; padding:0; list-style:none; }
 .scene-steps li { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:4px 12px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
 .scene-steps li > label { margin:0; }

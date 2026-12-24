@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import state
 from .config import IMAGE_EXTS, ROOT, VIDEO_EXTS
-from .paths import rel, resolve
+from .paths import is_within, rel, resolve
 from .project_io import last_browse_dir
 
 
@@ -50,6 +50,26 @@ def browse_source_paths(current: str = "") -> list[str]:
     if selected:
         remember_browse_dir(selected[0])
     return selected
+
+def open_folder_of(film: Path) -> None:
+    """Show a finished film in the file manager of this computer. Nothing outside output/ is opened."""
+    if not film.is_file() or not is_within(film, ROOT / "output"):
+        raise ValueError("There is no finished film in the output folder yet.")
+    film = film.resolve()
+    if os.name == "nt":
+        os.startfile(film.parent)
+        return
+    command = ["open", "-R", str(film)] if sys.platform == "darwin" else ["xdg-open", str(film.parent)]
+    try:
+        opener = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        failed = opener.wait(timeout=5) != 0
+    except OSError:
+        failed = True
+    except subprocess.TimeoutExpired:
+        failed = False      # Some file managers run until their window is closed.
+    if failed:
+        raise RuntimeError(f"This computer cannot open the folder by itself. The film is in {film.parent}")
+
 
 def browse_initial_path(kind: str, current: str = "") -> Path:
     save_kinds = {"save", "save_image", "project_save"}

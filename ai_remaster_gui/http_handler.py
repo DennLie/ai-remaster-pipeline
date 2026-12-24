@@ -19,7 +19,7 @@ from .denoise_review import inspect_denoise, denoise_frame_differences
 from .denoise_diff_video import diff_video_path
 from .cache import delete_cache_category, delete_cache_file
 from .config import STATIC_DIR
-from .file_dialogs import browse_path, browse_source_paths
+from .file_dialogs import browse_path, browse_source_paths, open_folder_of
 from .manifests import manifest_source_video, update_manifest_row
 from .media import (
     aspect_preview_at_for_settings,
@@ -1031,6 +1031,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_result("Reference paint save", lambda: {**save_reference_paint(str(data.get("manifest", "")), int(data.get("index", 0)), str(data.get("image", "")), int(data.get("reference_index", 0))), "state": state.APP.state("references")})
         elif parsed.path == "/api/export-media":
             self._send_result("Media export", lambda: {**export_media_file(str(data.get("path", "")))})
+        elif parsed.path == "/api/open-film-folder":
+            # The page names no file. What is opened is the folder of the film that the project has now.
+            self._send_result("Opening the folder of the film", lambda: open_folder_of(resolve(next(iter(state.APP.existing_outputs("output")), ""))) or {})
         elif parsed.path == "/api/outpaint-chunk":
             self._send_result("Outpaint chunk save", lambda: update_outpaint_chunk(int(data.get("index", 0)), str(data.get("seed", "")), str(data.get("prompt_suffix", "")), str(data.get("custom_seconds", "")), str(data.get("negative_suffix", "")), str(data.get("guide_strength", "")), str(data.get("guide_end_strength", "")), data.get("custom_length", None), str(data.get("offset_x", "0")), str(data.get("offset_y", "0")), data.get("auto_start_guide", True), data.get("offset_override", None)) or {"state": state.APP.state("outpaint")})
         elif parsed.path == "/api/outpaint-custom-mask-save":

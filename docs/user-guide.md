@@ -463,7 +463,11 @@ Preview and tune the final blend: outpainted video at the bottom, original sourc
 
 ### Output
 
-Once recomposition finishes, the Output tab plays the final render.
+Until every step that is switched on is done and up to date, the page says **Not finished yet**, names the steps that are missing, and shows the newest film as **Interim version**. When all of them are done, it shows the finished film under its own name:
+
+- **Before** and **After** switch between the source film and the finished one at the same moment.
+- **Open folder** opens the folder with the film, **Save as…** saves a copy where you want it. Both work on the computer that runs ARP. **Open folder** is there for films in `output/` only.
+- With **Advanced settings** shown, the page also names the file.
 
 **Format of the finished film** decides how the film is saved. All steps that write a finished film (Recomposition, the soundtrack, Upscaling) follow it, so choose it before they run: another format later makes them run again.
 
