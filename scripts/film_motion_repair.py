@@ -2,6 +2,7 @@
 
 Dust sits on one frame only, so it differs from both neighbouring frames once their motion is
 undone. A running scratch stays at the same place on the screen while the scene moves behind it.
+Dust is told from movement by a small trained network and a plain rule together (docs/dust-judge.md).
 Everything is streamed: a few frames are held, never a whole shot.
 """
 from __future__ import annotations
@@ -11,7 +12,8 @@ import os
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
 import cv2
@@ -21,6 +23,7 @@ REACH = 3            # frames kept on each side; two neighbours plus one repeate
 FAR = 110           # 480ths of the picture height that a thing flying past is searched
 WORK_HEIGHT = 480    # motion and scratch lines are estimated at this height
 BANDS = 8            # a scratch is followed in this many horizontal bands
+PART = 3             # and it must run through that many of them without a gap
 LAG = 8              # frames over which a line is compared with the motion of the scene
 
 
@@ -271,6 +274,39 @@ class Aligner:
         return tuple(self.full(values, near[0].gray.shape) for values in self.measure(near, pair))
 
 
+class Judge:
+    """A small trained network that tells damage from movement at every point. It was trained on clean film with imitated damage."""
+
+    def __init__(self, weights: Path = Path(__file__).with_name('dust_judge.onnx')) -> None:
+        self.weights = weights
+        self.own = threading.local()       # a network keeps its last answer; every thread needs one of its own
+
+    @staticmethod
+    def planes(x: np.ndarray, a: np.ndarray, b: np.ndarray, unmoved: list[np.ndarray], noise: np.ndarray, error: np.ndarray) -> np.ndarray:
+        """What it looks at: the picture against both neighbours, moved onto it and as they are, and how far the motion can be trusted."""
+        level = cv2.blur((a + b) / 2, (31, 31))
+        return np.stack([x - a, x - b, x - level, a - level, b - level, x - unmoved[0], x - unmoved[1], noise * 8, np.minimum(error, 4) * 32])
+
+    def chance(self, planes: np.ndarray) -> np.ndarray:
+        """The chance of damage, from 0 to 1. Both sides of the picture must be a multiple of 4."""
+        if not hasattr(self.own, 'net'):
+            # OpenCV cannot open every path on Windows, so it gets the content.
+            self.own.net = cv2.dnn.readNetFromONNX(np.frombuffer(self.weights.read_bytes(), np.uint8))
+        self.own.net.setInput((np.clip(planes, -127, 127) / 32)[None])
+        return 1 / (1 + np.exp(-self.own.net.forward()[0, 0]))
+
+    def __call__(self, x: np.ndarray, a: np.ndarray, b: np.ndarray, unmoved: list[np.ndarray], noise: np.ndarray, error: np.ndarray) -> np.ndarray:
+        """The chance of damage at every point. All pictures are as bright as ``x``; large ones are judged at a lower size."""
+        h, w = x.shape
+        step = max(1, round(h / 540))
+        low = (-(-(w // step) // 4) * 4, -(-(h // step) // 4) * 4)
+        x, a, b, first, second, noise, error = (cv2.resize(plane, low, interpolation=cv2.INTER_AREA) for plane in (x, a, b, *unmoved, noise, error))
+        return cv2.resize(self.chance(self.planes(x, a, b, [first, second], noise, error)), (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+JUDGE = Judge()
+
+
 def margin(radius: float, unit: float) -> int:
     return 2 * max(1, round(radius * unit)) + 1
 
@@ -289,63 +325,154 @@ def find_dust(
     to_a, to_b, error, own_motion = (aligner.full(values, (h, w)) for values in measured or aligner.measure(near, pair))
     a = aligner._warp(near[pair[0]].gray, to_a, cv2.INTER_CUBIC).astype(np.float32)
     b = aligner._warp(near[pair[1]].gray, to_b, cv2.INTER_CUBIC).astype(np.float32)
+    for key, image in zip(pair, (a, b)):
+        if (gain := _fade(x, image, near[key].gray)) != 1:
+            image *= gain
+            near = {**near, key: replace(near[key], gray=near[key].gray.astype(np.float32) * gain)}
     light = [_grid_median(x - image) for image in (a, b)]     # flicker, flash or fade between the frames
     a += light[0]
     b += light[1]
+    unmoved = [near[key].gray.astype(np.float32) + lift for key, lift in zip(pair, light)]
+    for image, before in zip((a, b), unmoved):
+        # A title on black gives no hold for measuring motion. Where the picture as it was fits better, it has not moved.
+        far, near_ = (cv2.blur(np.abs(x - other), (margin(20, unit),) * 2) for other in (image, before))
+        stays = near_ < 0.7 * far
+        image[stays] = before[stays]
     rest = np.abs(x - (a + b) / 2)
     noise = np.maximum(1.4826 * _grid_median(rest), 1.0)
     if float(np.median(noise[::8, ::8])) > 14:
         return empty, 'motion could not be followed'
 
-    level = 1.65 - sensitivity
-    low, high = np.minimum(a, b), np.maximum(a, b)
-    outside = x - np.clip(x, low, high)
-    outside = np.abs(cv2.GaussianBlur(outside, (0, 0), 0.8 * max(1.0, unit / 2.25)))
-    agree = cv2.GaussianBlur(np.abs(a - b), (0, 0), 1.5 * max(1.0, unit / 2.25)) < np.maximum(8, 3 * noise)
-    agree &= error < 1.0
-    if pair[0] * pair[1] > 0:
-        # Both neighbours lie on one side: background that a moving thing is about to cover looks like
-        # dust, so only accept regions that move with the camera.
-        agree &= cv2.dilate(own_motion, np.ones((margin(6, unit),) * 2, np.uint8)) < 0.7
+    sure = min(0.95, 1.25 - sensitivity)
+    chance = JUDGE(x, a, b, unmoved, noise, error)
+    chance[(error > 4) & (own_motion > 8 * unit)] = 0       # the motion could not be followed there
+    rows, cols = np.mgrid[0:h, 0:w].astype(np.float32)
+    for to in (to_a, to_b):       # what has only just come into the picture is in no neighbour
+        chance[(rows + to[..., 1] < 0) | (rows + to[..., 1] > h - 1) | (cols + to[..., 0] < 0) | (cols + to[..., 0] > w - 1)] = 0
+    one_sided = pair[0] * pair[1] > 0
+    if one_sided:
+        # Background that a moving thing is about to cover looks like dust, so only accept regions that move with the camera.
+        calm = cv2.dilate(own_motion, np.ones((margin(6, unit),) * 2, np.uint8)) < 0.7
+        chance = np.where(calm, 0.8 * chance, 0)
+    # Two ways to find it. The judge sees what is faint, small or lies in a restless scene; but it looks at a small part of
+    # the picture only, so large blotches are left to the plain rule. What is as plain around a find of the judge belongs to it.
+    differs = np.where((x - a) * (x - b) > 0, np.minimum(np.abs(x - a), np.abs(x - b)), 0)
+    edge = (cv2.blur(differs, (3, 3)) > np.maximum(10, 3.5 * noise)) & (np.abs(a - b) < np.maximum(8, 3 * noise)) & (chance > 0)
+    strong, weak = _plainly(x, a, b, noise, error, unit, 1.65 - sensitivity)
+    if one_sided:
+        weak &= calm
     still = np.zeros((h, w), bool)     # a title over a moving picture stays where it is
-    for key, lift in zip(pair, light):
-        still |= np.abs(x - near[key].gray - lift) < np.maximum(6, 2.5 * noise)
-    strong = agree & (outside > np.maximum(12, 4 * noise) * level)
-    weak = agree & (outside > np.maximum(5, 2 * noise) * level)
+    for before in unmoved:
+        still |= np.abs(x - before) < np.maximum(6, 2.5 * noise)
+
+    def elsewhere(where: tuple[slice, slice], spot: np.ndarray) -> bool:
+        return _seen_elsewhere(near, pair, (a, b), where, spot, x, light, unit)
+    unlike = (cv2.GaussianBlur(np.abs(a - b), (0, 0), unit) > np.maximum(8, 3 * noise)).astype(np.uint8)
+    unlike = cv2.morphologyEx(unlike, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin(3, unit),) * 2)) > 0   # no dust
+
+    def rushes(box: tuple[int, int, int, int], spot: np.ndarray) -> bool:
+        return _rushes(box, spot, own_motion, None if one_sided else unlike, error, unit)
+    dust = _without_scene(chance > sure, (chance > sure / 2) | edge, elsewhere, rushes, unit)
+    dust |= _without_scene(strong, weak, elsewhere, rushes, unit, lambda where, spot: _stands_out(spot, rest[where], still[where], unit))
+    if np.count_nonzero(dust) > 0.05 * h * w:
+        return empty, 'too much of the frame differs from its neighbours'
+    grow = max(1, round(unit))
+    return cv2.dilate(dust.astype(np.uint8) * 255, np.ones((3, 3), np.uint8), iterations=grow), ''
+
+
+def _without_scene(strong: np.ndarray, weak: np.ndarray, elsewhere: Callable[..., bool], rushes: Callable[..., bool], unit: float,
+                   stands_out: Callable[..., bool] | None = None) -> np.ndarray:
+    """Places that are ``strong`` somewhere, as large as they are ``weak``, without those that move with the scene.
+
+    ``rushes`` is asked about what is large and no thin scratch.
+    Whoever goes by a plain rule names ``stands_out``: then a place has to pass that and must not look like a post.
+    """
+    h, w = weak.shape
     count, labels, stats, centres = cv2.connectedComponentsWithStats(weak.astype(np.uint8), connectivity=8)
     keep = np.zeros(count, bool)
-    keep[np.unique(labels[strong])] = True
+    keep[np.unique(labels[strong & weak])] = True
     keep[0] = False
     keep &= (stats[:, 4] >= max(3, 1.5 * unit * unit)) & (stats[:, 4] <= 0.02 * h * w)
-    keep &= (stats[:, 3] < h / 8) | (stats[:, 3] < 6 * stats[:, 2])     # a post or wire that passes by
-    inner, outer = (cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin(r, unit),) * 2) for r in (2, 7))
+    if stands_out:
+        keep &= (stats[:, 3] < h / 8) | (stats[:, 3] < 6 * stats[:, 2])     # a post or wire that passes by
+    thick = (stats[:, 4] > (8 * unit) ** 2) & (stats[:, 4] > 4.5 * unit * stats[:, 2:4].max(axis=1))
     pad = max(8, round(8 * unit))
     moving = np.zeros(count, bool)
     for label in np.flatnonzero(keep):
         left, top, width, height = stats[label, :4]
-        rows = slice(max(0, top - pad), top + height + pad)
-        cols = slice(max(0, left - pad), left + width + pad)
-        spot = (labels[rows, cols] == label).astype(np.uint8)
-        ring = (cv2.dilate(spot, outer) > 0) & (cv2.dilate(spot, inner) == 0)
-        around = rest[rows, cols][ring]
-        if around.size and rest[rows, cols][spot > 0].mean() < 4 * np.percentile(around, 80):
+        where = slice(max(0, top - pad), top + height + pad), slice(max(0, left - pad), left + width + pad)
+        spot = (labels[where] == label).astype(np.uint8)
+        if stands_out and not stands_out(where, spot):
             keep[label] = False
-        elif still[rows, cols][spot > 0].mean() > 0.5:
+        elif thick[label] and rushes((left, top, width, height), labels[top:top + height, left:left + width] == label):
             keep[label] = False
-        elif _seen_elsewhere(near, pair, (a, b), (rows, cols), spot, x, light, unit):
+        elif elsewhere(where, spot):
             moving[label] = True
-    keep &= ~_streaks(labels, stats, keep, unit) & ~moving
+    moving |= _streaks(labels, stats, keep, unit)
+    keep &= ~moving
     if moving.any() and keep.any():
         # Rain, snow, leaves or glitter: where most small things move, the rest of them do so too.
         def close(chosen: np.ndarray) -> np.ndarray:
             return (np.linalg.norm(centres[keep][:, None] - centres[chosen][None], axis=2) < 100 * unit).sum(axis=1)
-        crowded = close(moving) >= np.maximum(3, close(keep))
+        crowded = (close(moving) >= np.maximum(3, close(keep))) & (stats[keep, 4] < 6 * np.median(stats[moving, 4]))
         keep[np.flatnonzero(keep)[crowded]] = False
-    mask = keep[labels].astype(np.uint8) * 255
-    if np.count_nonzero(mask) > 0.05 * h * w:
-        return empty, 'too much of the frame differs from its neighbours'
-    grow = max(1, round(unit))
-    return cv2.dilate(mask, np.ones((3, 3), np.uint8), iterations=grow), ''
+    return keep[labels]
+
+
+def _rushes(box: tuple[int, int, int, int], spot: np.ndarray, own_motion: np.ndarray, unlike: np.ndarray | None, error: np.ndarray,
+            unit: float) -> bool:
+    """A waving hand or a kicking leg is as unlike both neighbours as a blotch is. But something moves too fast to be
+    followed there, and somewhere beside it the neighbours are ``unlike`` each other too.
+
+    Beside a cut both neighbours lie on one side and there is no ``unlike``. Then any motion of its own is too much.
+    """
+    left, top, width, height = box
+
+    def around(reach: float) -> tuple[slice, slice]:
+        r = round(reach)
+        return slice(max(0, top - r), top + height + r), slice(max(0, left - r), left + width + r)
+    if unlike is None:
+        return float(own_motion[around(16 * unit)].max()) > 1
+    others = np.count_nonzero(unlike[around(max(24 * unit, width, height))]) - np.count_nonzero(unlike[around(0)] & spot)
+    return float(error[around(16 * unit)].max()) > 4 and others > 0.2 * np.count_nonzero(spot)
+
+
+def _fade(x: np.ndarray, *neighbour: np.ndarray) -> float:
+    """How much more contrast this picture has than its neighbour, aligned or as it was, if the film fades in or out; else 1."""
+    x = x[::4, ::4].astype(np.float32)
+    best, gain = 0.85, 1.0
+    for image in neighbour:
+        image = image[::4, ::4].astype(np.float32)
+        spread, other = float(x.std()), float(image.std())
+        if min(spread, other) < 1:
+            continue
+        alike = float(((x - x.mean()) * (image - image.mean())).mean()) / (spread * other)
+        if alike > best:
+            best, gain = alike, spread / other
+    return min(4.0, max(0.25, gain)) if abs(gain - 1) > 0.08 else 1.0
+
+
+def _plainly(x, a, b, noise, error, unit, level) -> tuple[np.ndarray, np.ndarray]:
+    """Where a picture leaves the range of two neighbours that agree with each other: far enough to be sure, and at all."""
+    outside = x - np.clip(x, np.minimum(a, b), np.maximum(a, b))
+    outside = np.abs(cv2.GaussianBlur(outside, (0, 0), 0.8 * max(1.0, unit / 2.25)))
+    agree = cv2.GaussianBlur(np.abs(a - b), (0, 0), 1.5 * max(1.0, unit / 2.25)) < np.maximum(8, 3 * noise)
+    # In an empty sky no motion can be measured. There it does not matter either: nothing is there that could have moved.
+    box = (margin(14, unit),) * 2
+    bare = np.ones(x.shape, bool)
+    for image in (a, b):
+        bare &= cv2.blur(image * image, box) - cv2.blur(image, box) ** 2 < np.maximum(8, 1.5 * noise) ** 2
+    agree &= (error < 1.0) | bare
+    return agree & (outside > np.maximum(12, 4 * noise) * level), agree & (outside > np.maximum(5, 2 * noise) * level)
+
+
+def _stands_out(spot: np.ndarray, rest: np.ndarray, still: np.ndarray, unit: float) -> bool:
+    """True for a place that differs much more than its surroundings do and is no title that stays where it is."""
+    inner, outer = (cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin(r, unit),) * 2) for r in (2, 7))
+    ring = (cv2.dilate(spot, outer) > 0) & (cv2.dilate(spot, inner) == 0)
+    if ring.any() and rest[spot > 0].mean() < 4 * np.percentile(rest[ring], 80):
+        return False
+    return still[spot > 0].mean() <= 0.5
 
 
 def _streaks(labels: np.ndarray, stats: np.ndarray, keep: np.ndarray, unit: float) -> np.ndarray:
@@ -397,34 +524,86 @@ def _seen_elsewhere(near, pair, aligned, where, spot, x, light, unit) -> bool:
     core = inside / max(float(inside.sum()), 1e-6)
     patch = view(x)
 
-    def middle(reach: float = 0) -> np.ndarray:
-        return (view(aligned[0], reach) + view(aligned[1], reach)) / 2
-    missing = (patch - middle()) ** 2
-    # Uneven speed: the same thing a few pixels beside its expected place.
-    if float(lowest(middle(6), whole).min()) < 0.45 * float((whole * whole * missing).sum()):
+    missing = (patch - (view(aligned[0]) + view(aligned[1])) / 2) ** 2
+    # Uneven speed: the same thing a few pixels beside its expected place, in both.
+    limit = 0.45 * float((whole * whole * missing).sum())
+    if all(float(lowest(view(image, 6), whole).min()) < limit for image in aligned):
+        return True
+    if _shifted(aligned, spot, x, (rows.start, cols.start), unit):
         return True
     contrast = float((patch * core).sum() - (patch * ring).sum())
     reach, around = round(FAR * unit), round(40 * unit / shrink)
-    found = []
-    for key, values in zip(pair, light):
-        area = near[key].gray[max(0, top - reach):top + height + reach, max(0, left - reach):left + width + reach]
-        area = cv2.copyMakeBorder(area, max(0, reach - top), max(0, top + height + reach - x.shape[0]),
-                                  max(0, reach - left), max(0, left + width + reach - x.shape[1]), cv2.BORDER_REPLICATE)
-        area = scaled(area) + float(values[top + height // 2, left + width // 2])
+
+    def places(key: int, light_: np.ndarray, room: int) -> tuple[np.ndarray, np.ndarray]:
+        """Where a picture shows such a thing, by its distance from here, and where it shows nearly the same."""
+        area = near[key].gray[max(0, top - room):top + height + room, max(0, left - room):left + width + room]
+        area = cv2.copyMakeBorder(area, max(0, room - top), max(0, top + height + room - x.shape[0]),
+                                  max(0, room - left), max(0, left + width + room - x.shape[1]), cv2.BORDER_REPLICATE)
+        area = scaled(area) + float(light_[top + height // 2, left + width // 2])
         differs = lowest(area, inside) / max(float((inside * inside * missing).sum()), 1e-6)
-        alike = differs < 0.35
+        alike = differs < (0.35 if abs(key) == 1 else 0.6)        # further away it has turned or blurred a little
         if alike.any():
             # It must also stand out from its surroundings there; any bright wall resembles bright dust.
             alike &= cv2.matchTemplate(area, core - ring, cv2.TM_CCORR) * np.sign(contrast) > 0.5 * abs(contrast)
+        beside = np.zeros(alike.shape, bool)
         nearby = tuple(slice(max(0, size // 2 - around), size // 2 + around + 1) for size in alike.shape)
-        if (alike & (differs < 0.15))[nearby].any():
-            return True
-        found.append(alike)
-    if pair[0] * pair[1] > 0:
+        beside[nearby] = (alike & (differs < 0.2))[nearby]
+        return alike, beside
+    # On worn film every speck resembles some other one. What moves is further ahead in one picture and further back in the other.
+    (one, one_beside), (other, other_beside) = (places(key, values, reach) for key, values in zip(pair, light))
+    ways = np.concatenate([_ways(one, other, pair, 4 * unit / shrink), _ways(one_beside, other_beside, pair, 9 * unit / shrink)])
+    if not len(ways):
         return False
-    # Further away chance likenesses are common, so it must fly past: as far ahead in one as behind in the other.
-    slack = np.ones((margin(4, unit / shrink),) * 2, np.uint8)
-    return bool((found[0] & (cv2.dilate(found[1].astype(np.uint8), slack)[::-1, ::-1] > 0)).any())
+    # And it goes on like that: the next picture but one has it twice as far away.
+    for key, step in ((2 * pair[0], pair[0]), (2 * pair[1], pair[1])) if pair[0] * pair[1] < 0 else ():
+        if key not in near or near[key].repeats_previous:
+            continue
+        there, _ = places(key, light[pair.index(step)], 2 * reach)
+        near_enough = cv2.dilate(there.astype(np.uint8), np.ones((margin(10, unit / shrink),) * 2, np.uint8)) > 0
+        middle = np.array(there.shape) // 2
+        at = np.round(middle + 2 * step * ways).astype(int)
+        inside_ = ((at >= 0) & (at < there.shape)).all(axis=1)
+        good = ~inside_
+        good[inside_] = near_enough[tuple(at[inside_].T)]
+        ways = ways[good]
+        if not len(ways):
+            return False
+    return True
+
+
+def _shifted(aligned, spot: np.ndarray, x: np.ndarray, corner: tuple[int, int], unit: float) -> bool:
+    """A rope that swings or a shoulder that turns: piece by piece both neighbours show it, a little beside its place."""
+    size, reach, wider = max(8, round(14 * unit)), round(4 * unit), max(2, round(2 * unit))
+    rows, cols = np.nonzero(spot)
+    before = after = 0.0
+    for top in range(rows.min(), rows.max() + 1, size):
+        for left in range(cols.min(), cols.max() + 1, size):
+            piece = np.zeros_like(spot)
+            piece[top:top + size, left:left + size] = spot[top:top + size, left:left + size]
+            if piece.sum() < 6:
+                continue
+            piece = cv2.dilate(piece, np.ones((3, 3), np.uint8), iterations=wider)
+            x0, y0, width, height = cv2.boundingRect(piece)
+            weight = piece[y0:y0 + height, x0:x0 + width].astype(np.float32)
+            y0, x0 = y0 + corner[0], x0 + corner[1]
+            here = x[y0:y0 + height, x0:x0 + width].astype(np.float32)
+            misfits = [(weight * (here - image[y0:y0 + height, x0:x0 + width]) ** 2).sum() for image in aligned]
+            best = [cv2.matchTemplate(image[max(0, y0 - reach):y0 + height + reach, max(0, x0 - reach):x0 + width + reach].astype(np.float32),
+                                      here, cv2.TM_SQDIFF, mask=weight).min() / max(1.0, misfit) for image, misfit in zip(aligned, misfits)]
+            before += float(sum(misfits))
+            after += float(sum(misfits)) * float(max(best))
+    return before > 0 and after < 0.55 * before
+
+
+def _ways(one: np.ndarray, other: np.ndarray, pair: tuple[int, int], room: float) -> np.ndarray:
+    """Movements for each picture that explain a likeness in both of these, which are ``pair`` pictures away."""
+    middle = np.array(one.shape) // 2
+    first, second = (np.argwhere(places) - middle for places in (one, other))
+    if not len(first) or not len(second):
+        return np.zeros((0, 2))
+    first, second = (places[:: 1 + len(places) // 500] / step for places, step in ((first, pair[0]), (second, pair[1])))
+    match = np.abs(first[:, None] - second[None]).max(axis=2) <= room / max(map(abs, pair))
+    return (first[match.any(axis=1)])[:200]
 
 
 def survey_scratches(images: Iterable[np.ndarray], progress: Callable[[int], Any] | None = None) -> Lines:
@@ -445,20 +624,20 @@ def survey_scratches(images: Iterable[np.ndarray], progress: Callable[[int], Any
             recent.append((work, found))
             previous = thumb
 
-    def judge(cut: bool, work: np.ndarray, found: list, recent: tuple) -> tuple[bool, list[tuple]]:
-        return cut, [(*line, _evidence(line, work, recent)) for line in found]
+    def judge(cut: bool, work: np.ndarray, found: list, recent: tuple) -> tuple[bool, int, list[tuple]]:
+        return cut, work.shape[1], [(*line, _evidence(line, work, recent), _own_way(line, work, recent)) for line in found]
 
     result: Lines = {}
     shot: list[list[tuple]] = []
-    begin = 0
-    for index, (cut, lines) in enumerate(side_by_side(judge, with_shots())):
+    begin, width = 0, 640
+    for index, (cut, width, lines) in enumerate(side_by_side(judge, with_shots())):
         if cut:
-            _follow(shot, begin, result)
+            _follow(shot, begin, result, width)
             shot, begin = [], index
         shot.append(lines)
         if progress is not None:
             progress(index + 1)
-    _follow(shot, begin, result)
+    _follow(shot, begin, result, width)
     return result
 
 
@@ -495,6 +674,86 @@ def _evidence(line: tuple[float, float, int], work: np.ndarray, recent: tuple) -
     return answer
 
 
+def _own_way(line: tuple, work: np.ndarray, recent: tuple) -> tuple[float, float] | None:
+    """How far the line went since the picture before last, and how far the scene on both sides of it."""
+    if len(recent) < 2:
+        return None
+    h, w = work.shape
+    old = recent[-2][0]
+    x = round(line[0] * w)
+    rows = slice(line[3] * h // BANDS, (line[4] + 1) * h // BANDS)
+    if x < 24 or x > w - 24:
+        return None
+
+    def profile(image: np.ndarray, reach: int) -> np.ndarray:
+        middle = (line[3] + line[4] + 1) / 2 - BANDS / 2
+        centre = round((line[0] + line[1] * middle) * w)
+        part = np.median(image[rows, max(0, centre - reach):centre + reach + 1].astype(np.float32), axis=0)
+        return part
+    here, there = profile(work, 5), profile(old, 14)
+    if len(here) != 11 or len(there) != 29:
+        return None
+    here, windows_ = here - here.mean(), np.lib.stride_tricks.sliding_window_view(there, 11)
+    windows_ = windows_ - windows_.mean(axis=1, keepdims=True)
+    misfit = ((windows_ - here) ** 2).mean(axis=1)
+    best = int(misfit.argmin())
+    if misfit[best] > 0.35 * float((here ** 2).mean()):
+        return None                 # not the same line any more
+    bend = misfit[best - 1] - 2 * misfit[best] + misfit[best + 1] if 0 < best < len(misfit) - 1 else 0
+    exact = best + (0.5 * (misfit[best - 1] - misfit[best + 1]) / bend if bend > 0 else 0)
+    scene = []
+    for left in (x - 74, x + 11):
+        strip = slice(max(0, left), min(w, left + 64))
+        if strip.stop - strip.start < 32:
+            continue
+        before, after = old[rows, strip].astype(np.float32), work[rows, strip].astype(np.float32)
+        (dx, _), response = cv2.phaseCorrelate(before, after, cv2.createHanningWindow(before.shape[::-1], cv2.CV_32F))
+        if response > 0.1:
+            scene.append(dx)
+    if len(scene) < 2 or abs(scene[0] - scene[1]) > 0.7:
+        return None
+    return 9 - exact, float(np.mean(scene))
+
+
+def _goes_its_own_way(ways: list[tuple[float, float] | None]) -> bool:
+    """Can the line be followed at all, and does it move against its surroundings now and then?
+
+    In a still scene a door frame stays as still as a scratch would; only the film trembles in the gate.
+    """
+    known = np.array([way for way in ways if way is not None])
+    return len(known) >= max(4, 0.25 * len(ways)) and float(np.quantile(np.abs(known[:, 0] - known[:, 1]), 0.8)) > 0.5
+
+
+def _belongs(ways: list[tuple[float, float] | None]) -> bool:
+    """Does the line make every movement of its surroundings? Then it is a post or a door frame."""
+    known = np.array([way for way in ways if way is not None])
+    if len(known) < 5:
+        return False
+    line, scene = known.T
+    apart = line - scene
+    if np.median(np.abs(apart - np.median(apart))) > 0.35 or scene.std() < 0.2:
+        return False
+    return float(np.corrcoef(line, scene)[0, 1]) > 0.7
+
+
+def _trembles(ways: list[tuple[float, float] | None]) -> bool:
+    """Does the line jump to and fro beside its surroundings? A post goes with them, a stick in a hand moves smoothly."""
+    known = np.array([way for way in ways if way is not None])
+    if len(known) < 8:
+        return False
+    line, scene = known.T
+    if (np.abs(scene) > 1.5).mean() > 0.5:
+        return False                # the camera follows something
+    pull = float(np.clip(np.cov(scene, line)[0, 1] / max(float(scene.var(ddof=1)), 1e-6), 0, 3)) if scene.std() > 0.5 else 1.0
+    apart = line - pull * scene
+    size = 1.4826 * float(np.median(np.abs(apart)))
+    steps = [None if way is None else way[0] - pull * way[1] for way in ways]
+    pairs = np.array([(one, other) for one, other in zip(steps, steps[2:]) if one is not None and other is not None])
+    if len(pairs) < 5 or float(np.mean(pairs[:, 0] * pairs[:, 1])) > 0.2 * float(np.mean(np.square(apart))):
+        return False
+    return size > 0.8 and float((np.abs(apart) > 1).mean()) > 0.4
+
+
 def _goes_with(old: np.ndarray, work: np.ndarray, x: float, side: int, line: float, scene: float) -> bool:
     """Is the picture right beside the line carried along with the line? Then it is the edge of a rope or a post."""
     h, w = work.shape
@@ -522,8 +781,16 @@ def _ridge(gray: np.ndarray, flank: int = 5) -> np.ndarray:
     return ridge
 
 
+def _in_a_row(seen: Iterable[bool]) -> int:
+    longest = run = 0
+    for one in seen:
+        run = run + 1 if one else 0
+        longest = max(longest, run)
+    return longest
+
+
 def _lines(gray: np.ndarray) -> list[tuple[float, float, int]]:
-    """Lines that run through most of the height: (x at mid height, tilt per band, sign)."""
+    """Lines that run through a good part of the height without a gap: (x at mid height, tilt per band, sign, first and last band)."""
     h, w = gray.shape
     size = h // BANDS
     if size < 4 or w < 32:
@@ -536,25 +803,26 @@ def _lines(gray: np.ndarray) -> list[tuple[float, float, int]]:
         hits = sign * bands > np.maximum(3.5, 3 * spread)
         votes = cv2.dilate(hits.astype(np.uint8), np.ones((1, 7), np.uint8)).mean(axis=0)
         strength = np.where(hits, np.abs(bands), 0).sum(axis=0)
-        order = np.flatnonzero(votes >= 0.6)
+        order = np.flatnonzero(votes >= PART / BANDS)
         while order.size:
             top = order[np.argmax(strength[order] + 100 * votes[order])]
             order = order[np.abs(order - top) > 6]
             lo = max(0, top - 4)
             part = np.where(hits[:, lo:top + 5], np.abs(bands[:, lo:top + 5]), 0)
             seen = part.max(axis=1) > 0
-            if seen.sum() < 0.6 * BANDS:
+            if seen.sum() < 0.6 * BANDS and _in_a_row(seen) < PART:
                 continue
             place = lo + part.argmax(axis=1)[seen]
             rows = np.flatnonzero(seen) - (BANDS - 1) / 2
             tilt, x = np.polyfit(rows, place, 1)
             if np.sqrt(np.mean((np.polyval((tilt, x), rows) - place) ** 2)) < 1.2:
-                found.append((float(x) / w, float(tilt) / w, sign))
+                found.append((float(x) / w, float(tilt) / w, sign, int(np.flatnonzero(seen)[0]), int(np.flatnonzero(seen)[-1]), int(seen.sum())))
     return found
 
 
-def _follow(shot: list, begin: int, result: Lines) -> None:
+def _follow(shot: list, begin: int, result: Lines, width: int) -> None:
     """Link the lines of one shot over time and keep those that last."""
+    reach = max(0.004, 2 / width)
     tracks: list[dict[int, tuple]] = []
     active: list[dict[int, tuple]] = []
     for t, lines in enumerate(shot):
@@ -563,7 +831,7 @@ def _follow(shot: list, begin: int, result: Lines) -> None:
         for track in active:
             last = track[next(reversed(track))]
             match = min((line for line in free if line[2] == last[2]), key=lambda line: abs(line[0] - last[0]), default=None)
-            if match is not None and abs(match[0] - last[0]) <= 0.004:
+            if match is not None and abs(match[0] - last[0]) <= reach:
                 track[t] = match
                 free.remove(match)
         for line in free:
@@ -574,11 +842,21 @@ def _follow(shot: list, begin: int, result: Lines) -> None:
         times = np.array(list(track))
         if len(times) < LAG or len(times) < 0.6 * (times[-1] - times[0] + 1):
             continue
-        evidence = [line[3] for line in track.values() if line[3] is not None]
-        sure = sum(evidence) >= max(3, 0.25 * len(evidence))
+        evidence = [line[6] for line in track.values() if line[6] is not None]
+        through = np.median([line[5] for line in track.values()]) >= 0.6 * BANDS
+        sure = through and sum(evidence) >= max(3, 0.25 * len(evidence))
+        ways = [track[t][7] if t in track else None for t in range(times[0], times[-1] + 1)]
+        sure = (sure and _goes_its_own_way(ways) and not _belongs(ways)) or _trembles(ways)
+        if not sure and not through:
+            continue        # part of a door or a window, most likely
+        # In one picture a short piece gives a poor slant; over some pictures it hardly changes.
+        slants = np.array([line[1] for line in track.values()])
+        slants = np.array([np.median(slants[max(0, at - 4):at + 5]) for at in range(len(slants))])
+        middles = np.array([(line[3] + line[4] + 1 - BANDS) / 2 for line in track.values()])
+        places = np.array([line[0] + line[1] * middle for line, middle in zip(track.values(), middles)])
         span = np.arange(times[0], times[-1] + 1)
-        x = np.interp(span, times, [line[0] for line in track.values()])
-        tilt = np.interp(span, times, [line[1] for line in track.values()])
+        x = np.interp(span, times, places - slants * middles)
+        tilt = np.interp(span, times, slants)
         for t, position, slope in zip(span, x, tilt):
             result.setdefault(begin + int(t), []).append((float(position), float(slope), track[int(times[0])][2], sure))
 
@@ -606,7 +884,7 @@ def scratch_masks(gray: np.ndarray, lines: list[tuple[float, float, int, bool]])
             peak = half + flank + int(np.argmax(profile[half + flank:half + flank + 2 * stray + 1]))
             if profile[peak] >= 2.5:
                 bands.append((rows, centre + offsets[peak], profile[peak - half:peak + half + 1]))
-        if len(bands) < BANDS / 2:
+        if len(bands) < (PART if certain else BANDS / 2):
             continue
         # One width for the whole line: where it crosses a post or a door frame, that must stay.
         shape = np.median([profile for _, _, profile in bands], axis=0)

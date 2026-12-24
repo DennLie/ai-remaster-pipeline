@@ -33,6 +33,9 @@
 - **OSI Masked LAB Colorizer (video colorization):** native implementation using
   OpenCV DIS Optical Flow (Apache-2.0), native Guided Filter (He et al.), and SAM 2.1 (Apache-2.0)
   per-shot object tracking masks. 100% OSI-cleared permissive open source.
+- **Dust judge (`scripts/dust_judge.onnx`, dust and scratch detection):** ARP's own small network, trained from nothing on
+  Tears of Steel, (CC) Blender Foundation, mango.blender.org, CC BY 3.0. Commercial use is allowed with that credit.
+  [How it was made](dust-judge.md).
 
 The statuses above intentionally differentiate **declared individual licence**
 from **verified commercial deployability of a complete backend**. Even Apache-2.0

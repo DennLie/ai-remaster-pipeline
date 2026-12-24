@@ -1,0 +1,64 @@
+# How dust is found: the judge and the plain rule
+
+`scripts/film_motion_repair.py` looks for damage that is in one picture only. The hard part is not to see that something
+differs from the neighbours, but to tell dust from a hand that moved. Until December 2026 fixed limits decided that. They
+were safe on clean film but blind on worn film: on a digitised film of the 1920s most of the small and faint damage stayed.
+
+Two ways now find it side by side:
+
+- **The judge**, `scripts/dust_judge.onnx`: a small network (380 KB) that sees a picture, its two motion-aligned
+  neighbours and how well the motion could be followed, and answers for each point how likely it is damage. It runs on the
+  processor through OpenCV and needs nothing else.
+- **The plain rule** for large blotches, which are larger than what the judge sees at once.
+
+What either of them finds is dropped again when it
+
+- is in a neighbouring picture as well, further along its way or a little beside its place (a bird, a swinging rope, a
+  shoulder that turns),
+- is large and lies where things move too fast to be followed (a waving hand, a kicking leg),
+- is large and lies beside a cut, where only one side is known, and something moves there,
+- is one of many that move, such as rain, snow or leaves.
+
+A running scratch is found separately: it lasts for many pictures and moves against the scene. In a still scene a line that
+stays exactly as still as the scene is taken for a part of it, a door frame for example.
+
+Before a neighbour fills a damaged place, ARP checks that it shows the same scene around that place. Where it does not, the
+surroundings in the same picture fill it.
+
+## Training data and rights
+
+The network was trained for ARP from nothing. The only film it learned from is **Tears of Steel, (CC) Blender Foundation,
+[mango.blender.org](https://mango.blender.org), licensed under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)**. The practice material makes that clean film look old: grain,
+weave, flicker, fades, compression, passing posts, rain, and damage whose place is known. No pictures of real old films and
+no other network's answers went in. CC BY allows commercial use with this credit; keep it when you pass the file on.
+
+`scripts/train_dust_judge.py` makes the practice material and trains; its first lines show the commands. The shipped file had
+three rounds of about an hour each on four processor cores, the second and third on what the one before got wrong.
+
+## Measured
+
+Sixteen scenes of Tears of Steel that were kept out of the training, 16 pictures each, with grain and imitated damage; search
+and repair together. "Removed" is the share of the damage's energy that is gone. "Changed" counts undamaged points that
+differ by more than 25 of 255 levels after the repair. The first and last picture of each piece are left out of "removed":
+there only one side is known, and a real shot has far fewer of them.
+
+| Spots in a picture | Removed before | Removed now | Worst scene before | Worst scene now | Changed before | Changed now |
+|---|---|---|---|---|---|---|
+| 0 | | | | | 0.13 of 10,000 | 0.12 of 10,000 |
+| 3 | 84 % | 95 % | 14 % | 86 % | 0.12 | 0.12 |
+| 8 | 80 % | 92 % | 9 % | 67 % | 0.12 | 0.14 |
+| 60 | 73 % | 85 % | 3 % | 58 % | 0.15 | 0.35 |
+
+Twelve pieces of real films of the 1920s (six of *Robinson Crusoe*, six of *Neighbors*) were looked at by eye, place by
+place, for the largest changes. In most of them several times as many places are repaired as before. The old finder also took
+a door frame and a tie in *Neighbors* for running scratches; the new one does not.
+
+## Limits
+
+- In a fast scene a small part of something that moves can still be taken for dust in a single picture: a strand of hair, a
+  crease in a pair of trousers, a corner of a collar. Among the sixty largest changes in 600 pictures of *Neighbors* about
+  seven were such places.
+- Large blotches right beside a fast movement are left alone on purpose, because a missing hand is worse than a spot.
+- Faint, fine, short streaks in a bright sky partly remain.
+- Full HD takes about half a second for a picture on four cores, about 2.3 times as long as before.

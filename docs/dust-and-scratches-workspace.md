@@ -125,6 +125,8 @@ pinned, same-input 24-frame check. On the inspected Neighbors excerpts the cores
 match exactly; the original excerpt produces empty masks even with the original
 research code. This is agreement evidence, not restoration-quality validation.
 
+- **Recommended · Dust, blotches and scratches** (`motion_check`, the default): ARP's own finder, the same as in the automatic
+  repair. [How it decides, and what it was measured to do](dust-judge.md).
 - **Legacy:** unchanged `cleanup_video.ai_scratch_mask`, including its known
   whole-column false-positive risk. This is a baseline, not a recommended preset.
 - **Temporal:** optical-flow aligned transient dust/small-defect proposals.

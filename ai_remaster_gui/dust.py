@@ -487,8 +487,11 @@ def identity(source, values):
             stat = resolved.stat()
     except OSError:
         stat = None
+    selected = options(values)
+    # What ARP's own detector finds changes with it, so a mask of an older one is not taken for the current one.
+    kept = {'detector_version': dust_video.VERSION} if selected['detector'] == 'motion_check' else {}
     return {'version': VERSION, 'source': str(resolved), 'size': stat.st_size if stat else None,
-            'mtime_ns': stat.st_mtime_ns if stat else None, 'options': options(values)}
+            'mtime_ns': stat.st_mtime_ns if stat else None, 'options': selected, **kept}
 
 
 def folder_for(source, values, root: Path | str | None = None):

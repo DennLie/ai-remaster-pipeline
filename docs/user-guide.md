@@ -238,9 +238,11 @@ Full HD. Afterwards the page says how many frames had damage and shows the worst
 **After**.
 
 How it works: each frame is compared with its motion-aligned neighbours in the same shot. What is in one frame only and
-does not move with the picture is damage, and the neighbours show what belongs there. Where the motion cannot be followed,
-the frame stays as it is. Things that race past, sparks and rain can still be taken for dust in single frames, so look at
-some of the places.
+does not move with the picture is damage, and the neighbours show what belongs there. A small network that was trained for
+ARP tells the two apart; it is part of ARP, runs on the processor and may be used commercially ([details, measurements and
+credit](dust-judge.md)). Large places beside a very fast movement stay as they are, because a missing hand would be worse
+than a spot. Parts of things that race past, sparks and rain can still be taken for dust in single frames, so look at some of
+the places.
 
 **Check and change single places by hand** opens the workbench. There you can look at the mask of every frame, paint on
 it, and try other detectors and repairs. As soon as you paint on the mask or choose a repair with **Use for pipeline**, the

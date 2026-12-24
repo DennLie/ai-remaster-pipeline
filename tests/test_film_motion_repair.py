@@ -185,6 +185,112 @@ class ScratchTests(unittest.TestCase):
         self.assertFalse(any(item.scratch.any() for item in find(frames)))
 
 
+class WornFilmTests(unittest.TestCase):
+    """What a film from the 1920s shows: damage everywhere, much of it faint."""
+
+    def test_a_picture_full_of_dust_is_still_cleaned(self):
+        rng = np.random.default_rng(61)
+        clean = scene(9, 61, speed=2, grain=3)
+        dirty, damage = [], []
+        for frame in clean:
+            marked = frame.astype(np.float32)
+            for y, x in rng.uniform((6, 6), (H - 6, W - 6), (40, 2)):
+                mask = np.zeros((H, W), np.uint8)
+                cv2.circle(mask, (round(x), round(y)), int(rng.integers(1, 4)), 255, -1, cv2.LINE_AA)
+                marked += mask / 255 * rng.choice([-1, 1]) * rng.uniform(45, 90)
+            dirty.append(np.clip(marked, 0, 255).astype(np.uint8))
+            damage.append(np.abs(dirty[-1].astype(int) - frame) > 25)
+        found = find(dirty)
+        for t in range(1, 8):
+            with self.subTest(picture=t):
+                mask = found[t].dust > 0
+                self.assertGreater(mask[damage[t]].mean(), 0.8)
+                near = cv2.dilate(damage[t].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+                self.assertLess((mask & ~near).mean(), 0.002)
+
+    def test_a_large_soft_blotch_among_small_dust_is_found(self):
+        """It is too large for the judge, and small things moving around it must not take it along."""
+        dirty = [frame.astype(np.float32) for frame in scene(9, 64, speed=2, grain=3)]
+        mask = np.zeros((H, W), np.uint8)
+        cv2.circle(mask, (170, 120), 15, 255, -1)
+        dirty[4] -= cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 3) * 90 / 255
+        for t in range(9):
+            for y, x in ((80, 130), (90, 210), (150, 120), (165, 200), (70, 170)):
+                cv2.circle(dirty[t], (x - 40 + 9 * t, y), 2, 225, -1)
+        found = find([np.clip(frame, 0, 255).astype(np.uint8) for frame in dirty])
+        self.assertGreater(np.mean(found[4].dust[mask > 0] > 0), 0.9)
+
+    def test_faint_short_scratches_of_one_picture_are_found(self):
+        rng = np.random.default_rng(62)
+        clean = scene(9, 62, speed=1, grain=2.5)
+        dirty, damage = [], []
+        for frame in clean:
+            marked, where = frame.astype(np.float32), np.zeros((H, W), bool)
+            for x in rng.permutation(np.arange(10, W - 10, 12))[:12]:
+                top = int(rng.integers(0, H - 70))
+                marked[top:top + 60, x] += 20
+                where[top:top + 60, x] = True
+            dirty.append(np.clip(marked, 0, 255).astype(np.uint8))
+            damage.append(where)
+        found = find(dirty)
+        self.assertGreater(np.mean([(found[t].dust > 0)[damage[t]].mean() for t in range(1, 8)]), 0.6)
+
+    def test_a_scratch_over_part_of_the_height_is_told_from_a_bar_of_the_scene(self):
+        rng = np.random.default_rng(63)
+        back = texture(63)
+        back[60:200, 90:92] = 235        # a bar that belongs to the scene
+        film, places = [], []
+        for t in range(40):
+            y, x = np.round(20 + rng.normal(0, 0.8, 2)).astype(int)
+            frame = back[y:y + H, x:x + W] + rng.normal(0, 2, (H, W))
+            at = 200 + int(round(rng.normal(0, 0.9)))
+            frame[40:180, at:at + 2] = 235
+            film.append(np.clip(frame, 0, 255).astype(np.uint8))
+            places.append(at)
+        found = find(film)
+        self.assertGreater(np.mean([item.scratch[50:170, at:at + 2].mean() / 255 for item, at in zip(found, places)]), 0.8)
+        self.assertLess(np.mean([item.scratch[:, :150].mean() / 255 for item in found]), 0.001)
+
+
+    def test_a_waving_hand_is_told_from_a_blotch(self):
+        still, quick = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
+        quick[90:120, 100:130] = 8
+        same, spot, box = np.zeros((H, W), bool), np.ones((30, 40), bool), (120, 80, 40, 30)
+        elsewhere = same.copy()
+        elsewhere[60:80, 170:190] = True        # where the hand was, or is going to be
+        self.assertTrue(motion._rushes(box, spot, quick, elsewhere, quick, 1.0))
+        self.assertFalse(motion._rushes(box, spot, quick, same, quick, 1.0))        # a blotch alone disturbs the measuring too
+        self.assertFalse(motion._rushes(box, spot, still, elsewhere, still, 1.0))
+        self.assertTrue(motion._rushes(box, spot, quick, None, still, 1.0))
+        self.assertFalse(motion._rushes(box, spot, still, None, still, 1.0))
+
+    def test_a_rope_that_swings_is_told_from_a_hair(self):
+        wall = texture(66)[:H, :W].astype(np.float32)
+        here, one, other, spot = wall.copy(), wall.copy(), wall.copy(), np.zeros((H, W), np.uint8)
+        for image, off in ((here, 0), (one, 3), (other, 3), (spot, 0)):
+            cv2.line(image, (40, 100 + off), (280, 130 + off), 1 if image is spot else 235, 2)
+        self.assertTrue(motion._shifted((one, other), spot, here, (0, 0), 1.0))
+        self.assertFalse(motion._shifted((wall, wall), spot, here, (0, 0), 1.0))
+
+    def test_what_stays_as_still_as_the_scene_is_no_scratch(self):
+        rng = np.random.default_rng(67)
+        gate = rng.normal(0, 0.2, 20)
+        self.assertFalse(motion._goes_its_own_way([(x, x + 0.1) for x in gate]))
+        self.assertTrue(motion._goes_its_own_way([(x + jump, x) for x, jump in zip(gate, rng.normal(0, 1, 20))]))
+        self.assertFalse(motion._goes_its_own_way([(2.0, 0.0)] * 3 + [None] * 17))      # hardly ever the same line again
+
+
+class JudgeTests(unittest.TestCase):
+    def test_the_judge_opens_from_a_folder_with_umlauts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            place = Path(folder) / 'Prüfer.onnx'
+            place.write_bytes(motion.JUDGE.weights.read_bytes())
+            flat = np.full((64, 96), 100, np.float32)
+            chance = motion.Judge(place)(flat, flat, flat, [flat, flat], np.ones_like(flat), np.zeros_like(flat))
+            self.assertEqual(chance.shape, flat.shape)
+            self.assertLess(chance.max(), 0.2)
+
+
 class ShotTests(unittest.TestCase):
     def test_pans_fades_and_flashes_are_not_cuts(self):
         thumb = motion.thumbnail

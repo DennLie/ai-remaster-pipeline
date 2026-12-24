@@ -89,6 +89,44 @@ class RepairTests(unittest.TestCase):
         alone, _ = repaired(dirty[3:4])
         self.assertEqual(alone[0].luma.shape, (HEIGHT, WIDTH), "a single picture has no neighbours and is no error")
 
+    def test_a_scratch_beside_a_letter_goes_and_the_letter_keeps_its_shape(self):
+        """The filling widens the letter to where the scratch was. Along the letter only what the scratch adds elsewhere goes."""
+        rng = np.random.default_rng(7)
+        title = (30 + rng.normal(0, 1, (HEIGHT, WIDTH))).astype(np.float32)
+        title[90:150, 100:108] = 220
+        was = title.copy()
+        was[:, 108:111] -= 12
+        line = np.zeros((HEIGHT, WIDTH), bool)
+        line[:, 107:112] = True
+        plane, everywhere = was.copy(), (slice(0, HEIGHT), slice(0, WIDTH))
+        dust_video._from_around(plane, everywhere, line, 3)
+        self.assertGreater(plane[100:140, 108:110].mean(), 60)
+        dust_video._without_line(plane, was, everywhere, line)
+        self.assertLess(abs(float(plane[100:140, 109:111].mean()) - 30), 12)
+        self.assertGreater(plane[100:140, 107].mean(), 190)
+        self.assertLess(abs(float(plane[:60, 108:111].mean()) - 30), 2)
+
+    def test_a_neighbour_that_shows_something_else_is_not_copied(self):
+        """An arm passes so fast that its motion cannot be followed: what the neighbours show there is no use for filling."""
+        clean = film(speed=0)
+        dirty = [Picture(picture.luma.copy(), picture.chroma) for picture in clean]
+        dirty[5].luma[60:180, 150:153] = 230
+        for t in (4, 6):
+            dirty[t].luma[40:200, 100:152] = 20
+        near = {key: motion.Frame(dirty[5 + key], dust_video.gray_of(dirty[5 + key]), *[None] * 2) for key in (-1, 0, 1)}
+        mark = np.zeros((HEIGHT, WIDTH), np.uint8)
+        mark[58:182, 148:155] = 255
+        for key, frame in near.items():
+            frame.found = dust_video.Found(mark, None if key else mark, (-1, 1), (np.zeros((HEIGHT, WIDTH, 2), np.float32),) * 2, True, False)
+        fixed = dust_video.mend(near, "motion_fill", 3)
+        self.assertLess(error(fixed.luma, clean[5].luma, mark > 0), 25)
+
+    def test_beside_a_black_bar_nothing_black_is_copied_into_the_picture(self):
+        clean = film(speed=0)
+        for picture in clean:
+            picture.luma[:, :40] = 16
+        self.assertEqual(dust_video._inside_bars(clean[0].luma), (40, 0, WIDTH - 1, HEIGHT - 1))
+
     def test_a_film_without_colour_and_places_of_every_shape(self):
         clean = film()
         gray, _ = repaired([Picture(picture.luma) for picture in damaged(clean)[0]])

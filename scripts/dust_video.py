@@ -27,10 +27,11 @@ from intermediate_video import canonical_profile
 from motion_clean import Picture
 from stream_copy import require_frames
 
-VERSION = 1
+VERSION = 2
 REPAIRS = ("motion_fill", "telea")
 LABEL = "Dust & Scratches"
 WHITE = 235.0
+MISFIT = 20.0            # further off than this around a damaged place, a neighbour shows something else
 SURVEY_SHARE = 20       # percent of the work that the first pass takes, for the progress
 
 
@@ -43,6 +44,7 @@ class Found:
     fields: tuple[np.ndarray, ...]
     dust: bool
     scratch: bool
+    lines: np.ndarray | None = None              # scratches that run through many pictures
 
 
 @dataclass
@@ -77,7 +79,7 @@ def find(near: dict[int, damage.Frame], lines: list, aligner: damage.Aligner, se
     if grow:
         mask = cv2.dilate(mask, np.ones((3, 3), np.uint8), iterations=grow)
     around = cv2.dilate(mask, np.ones((damage.margin(2, h / 480),) * 2, np.uint8))
-    return Found(mask, around, pair, measured[:2] if measured else (), *kinds)
+    return Found(mask, around, pair, measured[:2] if measured else (), *kinds, scratch if kinds[1] else None)
 
 
 def places(mask: np.ndarray, pad: int) -> list[tuple[slice, slice]]:
@@ -117,6 +119,16 @@ def _filling(plane: np.ndarray, there: np.ndarray, where: tuple[slice, slice], x
     return fill + cv2.blur((plane[where] - fill) * seen, (size, size)) / np.maximum(weight, 1e-3), weight
 
 
+def _inside_bars(luma: np.ndarray) -> tuple[int, int, int, int]:
+    """First and last column and row of the picture between black bars. The picture trembles, the bars do not."""
+    edges = []
+    for axis in (0, 1):
+        lit = np.flatnonzero(luma.max(axis=axis) > motion_clean.BLACK + 3)
+        edges.append((int(lit[0]), int(lit[-1])) if lit.size else (0, luma.shape[1 - axis] - 1))
+    (left, right), (top, bottom) = edges
+    return left, top, right, bottom
+
+
 def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
     """The picture with its damage filled from the neighbours, and from the surroundings where those have nothing."""
     picture, found = near[0].image, near[0].found
@@ -125,6 +137,7 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
     luma, chroma = picture.luma.copy(), [plane.copy() for plane in picture.chroma]
     h, w = luma.shape
     size = 2 * round(h / 16) + 1
+    close = (damage.margin(8, h / 480),) * 2
     neighbours = [near[key] for key in found.pair] if found.pair and repair == "motion_fill" else []
     fields = [damage.Aligner.full(values, (h, w)) for values in found.fields] if neighbours else []
     for rows, cols in places(found.mask, size // 2 + 2):
@@ -140,12 +153,15 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
             y, x = np.mgrid[rows, cols].astype(np.float32)
             fills, usable = [], []
             for frame, to in zip(neighbours, fields):
-                maps.append((x + to[where][..., 0], y + to[where][..., 1]))
+                first, top, last, bottom = _inside_bars(frame.image.luma)
+                maps.append((np.clip(x + to[where][..., 0], first, last), np.clip(y + to[where][..., 1], top, bottom)))
                 hurt = _fetch(frame.found.halo, *maps[-1], cv2.INTER_LINEAR) > 0 if frame.found.halo is not None else np.zeros(mask.shape, bool)
                 seen.append((~mask & ~hurt).astype(np.float32))
                 fill, weight = _filling(picture.luma, frame.image.luma, where, *maps[-1], seen[-1], size)
                 fills.append(fill)
-                usable.append(~hurt & (weight > 0.02))
+                # Where something moved too fast to be followed, the neighbour shows something else around the place as well.
+                misfit = cv2.blur(np.abs(picture.luma[where] - fill) * seen[-1], close) / np.maximum(cv2.blur(seen[-1], close), 1e-3)
+                usable.append(~hurt & (weight > 0.02) & (misfit < MISFIT))
             differ = cv2.GaussianBlur(np.abs(fills[0] - fills[1]), (0, 0), 1.5)
             agree = differ < max(9.0, 4 * float(np.median(differ[~mask]))) if not mask.all() else np.ones(mask.shape, bool)
             chosen = [mask & usable[0] & (agree | ~usable[1])]
@@ -153,7 +169,10 @@ def mend(near: dict[int, damage.Frame], repair: str, radius: int) -> Picture:
             for fill, spot in zip(fills, chosen):
                 luma[where][spot] = np.clip(fill[spot], 0, 255)
         left = mask & ~np.logical_or.reduce(chosen) if chosen else mask
+        line = left & (found.lines[where] > 0) if found.lines is not None else np.zeros(mask.shape, bool)
         _from_around(luma, where, left, radius)
+        if line.any():
+            _without_line(luma, picture.luma, where, line)
         for index, plane in enumerate(chroma):
             low = slice(rows.start // 2, (rows.stop + 1) // 2), slice(cols.start // 2, (cols.stop + 1) // 2)
             shape = plane[low].shape
@@ -183,6 +202,27 @@ def _from_around(plane: np.ndarray, where: tuple[slice, slice], spot: np.ndarray
     if spot.any():
         part = plane[where]
         part[spot] = cv2.inpaint(part.copy(), spot.astype(np.uint8) * 255, radius, cv2.INPAINT_TELEA)[spot]
+
+
+def _without_line(plane: np.ndarray, was: np.ndarray, where: tuple[slice, slice], line: np.ndarray) -> None:
+    """Only take away what the scratch adds along its way: grain and detail under a thin scratch are still there."""
+    unit = was.shape[0] / 480
+    length, beside = damage.margin(12, unit), np.ones((1, damage.margin(5, unit)), np.uint8)
+    weight = line.astype(np.float32)
+    added = cv2.blur((was[where] - plane[where]) * weight, (1, length)) / np.maximum(cv2.blur(weight, (1, length)), 1e-3)
+    # Where it runs along the edge of a letter or a post, the filling widens the edge. There it adds what it adds elsewhere.
+    along = cv2.blur(plane[where], (1, length // 2 | 1))
+    steep = (cv2.dilate(along, beside) - cv2.erode(along, beside) > 25).astype(np.uint8)
+    edge = line & (cv2.dilate(steep, np.ones((length, 1), np.uint8)) > 0)
+    if edge.any():
+        count, labels = cv2.connectedComponents(line.astype(np.uint8), connectivity=8)
+        for label in range(1, count):
+            own = labels == label
+            usual = 1.5 * float(np.median(added[own & ~edge])) if (own & ~edge).any() else 0.0
+            added[own & edge] = np.clip(added[own & edge], min(0.0, usual), max(0.0, usual))
+    # Where nothing is left under the scratch, the filling stays.
+    open_ = line & (np.abs(added) < 45)
+    plane[where][open_] = np.clip((was[where] - added)[open_], 0, 255)
 
 
 def repaired(pictures: Iterable[Picture], lines: damage.Lines, *, sensitivity: float, repair: str, grow: int, radius: int, count: Count, pixels: int = 0) -> Iterator[Picture]:
