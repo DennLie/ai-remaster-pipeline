@@ -29,6 +29,7 @@ def canonical_profile(profile: str | None) -> str:
 # worse at every speed, and smooth areas are off by up to 5 levels. See docs/working-files-measured.md.
 # A keyframe every 48 pictures instead of 128: the same quality and speed, 3 to 4 % larger files. In return a single
 # picture is found sooner, and exchanging scenes in a film leaves less than half as much to write anew.
+KEYFRAME_EVERY = 48
 _VP9_CRF = {"low": "36", "medium": "27", "high": "18"}
 
 
@@ -49,7 +50,7 @@ def codec_args(profile: str | None) -> list[str]:
         ]
     return [
         "-c:v", "libvpx-vp9", "-crf", _VP9_CRF[selected], "-b:v", "0", "-deadline", "good", "-cpu-used", "4",
-        "-tile-columns", "2", "-row-mt", "1", "-g", "48", "-pix_fmt", "yuv420p10le",
+        "-tile-columns", "2", "-row-mt", "1", "-g", str(KEYFRAME_EVERY), "-pix_fmt", "yuv420p10le",
     ]
 
 

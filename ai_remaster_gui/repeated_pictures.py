@@ -12,11 +12,13 @@ reel or a title was spliced in.
 
 from __future__ import annotations
 
-import re
 import subprocess
 from collections.abc import Callable
 from fractions import Fraction
 from statistics import median
+
+import cv2
+import numpy as np
 
 PACES = (12, 15, 16, 18, 20, 22, 24, 25, 30)      # pictures a second at which films were taken
 SPLICE = 4.0        # how much better another beat has to fit before the rhythm starts anew
@@ -35,21 +37,27 @@ def changes(
     ``given`` are FFmpeg's options up to the input. The process is in ``running`` while it runs.
     """
     command = [
-        ffmpeg, "-v", "error", "-nostdin", *given, "-map", "0:v:0", "-vf",
-        "scale=iw/2:-2:flags=area,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YDIF:file=-", "-f", "null", "-",
+        ffmpeg, "-v", "error", "-nostdin", *given, "-map", "0:v:0", "-vf", "scale=iw/2:-2:flags=area,format=gray",
+        "-fps_mode", "passthrough", "-f", "yuv4mpegpipe", "-strict", "-1", "-",
     ]
     found: list[float] = []
     running = set() if running is None else running
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace") as process:
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=1 << 20) as process:
         assert process.stdout is not None
         running.add(process)
-        for line in process.stdout:
-            if at := re.search(r"pts_time:([\d.]+)", line):
+        try:
+            says = {field[0]: field[1:] for field in process.stdout.readline().decode("ascii", "replace").split()[1:]}
+            size = int(says.get("W", 0)) * int(says.get("H", 0))
+            before = None
+            while process.stdout.readline() and len(raw := process.stdout.read(size)) == size:
+                picture = np.frombuffer(raw, np.uint8)
+                # In as many digits as FFmpeg's signalstats gives, which told this before in twice the time.
+                found.append(0.0 if before is None else float(f"{cv2.norm(picture, before, cv2.NORM_L1) / size:g}"))
+                before = picture
                 if progress and len(found) % 100 == 0:
-                    progress(float(at[1]))
-            elif line.startswith("lavfi.signalstats.YDIF="):
-                found.append(float(line.partition("=")[2]))
-    running.discard(process)
+                    progress(len(found) / float(Fraction(says["F"].replace(":", "/"))))
+        finally:
+            running.discard(process)
     if process.returncode:
         raise subprocess.CalledProcessError(process.returncode, command)
     return found

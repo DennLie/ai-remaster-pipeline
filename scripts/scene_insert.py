@@ -20,6 +20,7 @@ from typing import Any
 from common import (
     WORKING_COLOURS, ffprobe_for, file_fingerprint, frame_range_input, resolve_path, root_relative, signature_path, store_colours, stored_colours,
 )
+from encode_parts import write_in_parts
 from intermediate_video import audio_codec_args, codec_args, container_args
 from stream_copy import copy_join, count_video_packets, require_frames, stream_format
 
@@ -145,10 +146,10 @@ def working_film(ffmpeg: str, film: Path, folder: Path, profile: str) -> Path:
     print("Making a working copy of the film, so that single scenes can be exchanged in it...", flush=True)
     folder.mkdir(parents=True, exist_ok=True)
     partial = copy.with_name(f"{copy.stem}.partial.mkv")
-    _run([
-        ffmpeg, "-y", "-v", "error", "-i", str(film), "-map", "0:v:0", "-an", "-vf", store_colours(WORKING_COLOURS),
-        *codec_args(profile), *container_args(str(partial), profile), str(partial),
-    ])
+    width, height = map(int, stream_format(ffmpeg, film)[2:4])
+    given, colours, codec, container = ["-i", str(film)], store_colours(WORKING_COLOURS), codec_args(profile), container_args(str(partial), profile)
+    if not write_in_parts(ffmpeg, given, colours, codec, frames, width * height, folder / f"{copy.stem}.partial", ["-an", *container], partial):
+        _run([ffmpeg, "-y", "-v", "error", *given, "-map", "0:v:0", "-an", "-vf", colours, *codec, *container, str(partial)])
     require_frames(ffmpeg, partial, frames, "The working copy")
     partial.replace(copy)
     return copy
