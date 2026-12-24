@@ -100,6 +100,8 @@ test('source metadata keeps every supported value and moves into the shared sour
 test('whole-remaster actions retain their handlers and dynamic overall progress host',()=>{
  const context=setup();context.progressHtml=(percent,label)=>`<progress value="${percent}">${label}</progress>`;
  context.state.phase_progress={global:{percent:37,label:'37% complete'}};
+ assert.match(context.overviewActions(),/onclick="runAll\(\)" disabled/,'there is no film yet');
+ context.state.settings.global.source='film.mkv';
  const html=context.overviewActions();
  assert.match(html,/onclick="runAll\(\)"/);assert.match(html,/onclick="stopRun\(\)" disabled/);
  assert.doesNotMatch(html,/primary|runAll\(\)" disabled/);assert.match(html,/id="overviewPipelineProgress"/);assert.match(html,/value="37"/);

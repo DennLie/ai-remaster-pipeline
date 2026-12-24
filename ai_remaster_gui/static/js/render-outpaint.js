@@ -421,7 +421,7 @@ function updateOutpaintRuntimeControls() {
   }
 
   document.querySelectorAll('[data-outpaint-disable-running]').forEach(button => {
-    button.disabled = !!state.running;
+    button.disabled = notNow() !== '';
   });
   document.querySelectorAll('[data-outpaint-enable-running]').forEach(button => {
     button.disabled = !state.running;
@@ -677,7 +677,7 @@ function drawOutpaint(st, s, expected, sp) {
         ${outpaintOverlapWarning(s)}
         ${stageCheckboxes(s)}
         <div class="actions">
-          <button class="primary" data-outpaint-disable-running="true" onclick="runStage('outpaint')" ${state.running ? 'disabled' : ''}>Run Outpainting</button>
+          <button class="primary" data-outpaint-disable-running="true" onclick="runStage('outpaint')" ${notNow()}>Run Outpainting</button>
           <button class="warn" data-outpaint-enable-running="true" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
         </div>
         <div class="command" id="cmd"></div>

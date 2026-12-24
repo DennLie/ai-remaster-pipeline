@@ -44,7 +44,6 @@ function refreshStepResult() {
 
 function drawStepResult(st) {
   const progress = stageProgress(st.key), done = progress.percent === 100, look = STEP_LOOKS[st.key];
-  const busy = state.running || state.queue_running ? 'disabled' : '';
   document.getElementById('app').innerHTML = `
     <section class="card step-result" data-key="${esc(stepResultKey(st.key))}">
       <h1>${esc(st.title)}</h1>
@@ -59,7 +58,7 @@ function drawStepResult(st) {
       : `<p>ARP does this by itself, with the method that suits most films. You do not have to choose anything.</p>${progressHtml(progress.percent, progress.label)}`}
       <div class="actions">
         ${done ? '<button type="button" class="primary" onclick="selectTab(\'global\')">Looks good</button>'
-          : `<button type="button" class="primary" onclick="runStage('${st.key}')" ${busy}>Run ${esc(st.title)}</button>`}
+          : `<button type="button" class="primary" onclick="runStage('${st.key}')" ${notNow()}>Run ${esc(st.title)}</button>`}
         <button type="button" onclick="showStepDesk(true)">Try another method</button>
       </div>
     </section>`;

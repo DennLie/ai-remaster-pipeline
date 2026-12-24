@@ -48,6 +48,18 @@ test('a finished step opens with its result, the comparison desk comes behind th
   assert.deepEqual(drawn, ['denoise', 'denoise'], 'without a method there is nothing to show but the desk');
 });
 
+test('a step can only be started when there is a film and nothing else runs', () => {
+  const { context, places } = setup(['step-result.js']);
+  const st = { key: 'denoise', title: 'Remove Noise' };
+  const locked = () => { context.drawStepResult(st); return [places.app.innerHTML, context.stageActionsHtml('recomp', 'Run')].map(html => /onclick="runStage\('\w+'\)" disabled/.test(html)); };
+  context.state.phase_progress.stages = [{ key: 'denoise', percent: 0, label: 'Waiting' }];
+  assert.deepEqual(locked(), [true, true]);
+  context.state.settings.global = { source: 'film.mkv' };
+  assert.deepEqual(locked(), [false, false]);
+  context.state.queue_running = true;
+  assert.deepEqual(locked(), [true, true]);
+});
+
 test('flicker is shown as a piece of the film, a still would not show it', async () => {
   const { context, places } = setup(['step-result.js'], { active: 'deflicker' });
   Object.assign(context.state, { stages: [{ key: 'deflicker', title: 'Light Deflicker' }], phase_progress: { stages: [{ key: 'deflicker', percent: 100, label: 'Ready' }] } });

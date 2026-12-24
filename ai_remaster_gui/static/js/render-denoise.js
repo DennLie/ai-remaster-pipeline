@@ -296,7 +296,7 @@ function drawDenoise(st, settings, expected, progress) {
         <div data-dm-expected>${shotOutputList(expected, null)}</div>
         ${stageCheckboxes(settings)}
         <div class="actions">
-          <button class="primary" onclick="runStage('${st.key}')" ${state.running ? 'disabled' : ''}>Run ${esc(st.title)}</button>
+          <button class="primary" onclick="runStage('${st.key}')" ${notNow()}>Run ${esc(st.title)}</button>
           <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
         </div>
         <details class="command-details"><summary>Command</summary><div class="command" id="cmd"></div></details>

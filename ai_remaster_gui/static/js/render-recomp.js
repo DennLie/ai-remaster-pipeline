@@ -267,7 +267,7 @@ function drawUpscale() {
         <h2>${st.title}</h2>
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
-        ${stageActionsHtml('upscale', 'Run Upscaling', `<button type="button" onclick="generateUpscalePreview()" ${state.running ? 'disabled' : ''}>Generate Preview</button>`)}
+        ${stageActionsHtml('upscale', 'Run Upscaling', `<button type="button" onclick="generateUpscalePreview()" ${notNow()}>Generate Preview</button>`)}
         ${upscaleMainFields(st, true)}
         ${advancedHtml(`
           ${upscaleInputSummary(s)}

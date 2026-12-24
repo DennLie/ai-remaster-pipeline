@@ -1006,7 +1006,7 @@ function drawCleanup(st, s, expected, sp) {
         <p>${st.description}</p>
         ${progressHtml(sp.percent, sp.label)}
         <div class="actions cleanup-primary-actions">
-          <button class="primary" onclick="runStage('cleanup')" ${state.running ? 'disabled' : ''}>Run Clean Up</button>
+          <button class="primary" onclick="runStage('cleanup')" ${notNow()}>Run Clean Up</button>
           <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
         </div>
         ${cleanupLicenseWarning(s)}
@@ -1076,7 +1076,7 @@ function drawStabilization(st, s, expected, sp) {
         ${shotOutputList(expected, null)}
         ${stageCheckboxes(s)}
         <div class="actions">
-          <button class="primary" onclick="runStage('stabilize')" ${state.running ? 'disabled' : ''}>Run Stabilization</button>
+          <button class="primary" onclick="runStage('stabilize')" ${notNow()}>Run Stabilization</button>
           <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
         </div>
         <div class="command" id="cmd"></div>
@@ -1284,10 +1284,15 @@ function isEssentialField(stageKey, field) {
   return !ESSENTIAL_FIELDS[stageKey] || ESSENTIAL_FIELDS[stageKey].includes(field[0]);
 }
 
+/* A step cannot begin while another one runs, nor before there is a film. The line at the top says which. */
+function notNow() {
+  return state.running || state.queue_running || !state.settings?.global?.source ? 'disabled' : '';
+}
+
 function stageActionsHtml(key, label, extra = '') {
   return `
     <div class="actions">
-      <button class="primary" onclick="runStage('${key}')" ${state.running ? 'disabled' : ''}>${label}</button>
+      <button class="primary" onclick="runStage('${key}')" ${notNow()}>${label}</button>
       ${extra}
       <button class="warn" onclick="stopRun()" ${state.running ? '' : 'disabled'}>Stop</button>
     </div>
