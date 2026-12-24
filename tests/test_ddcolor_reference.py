@@ -917,6 +917,15 @@ class FurtherStillsTests(StillsCase):
             grey = cv2.imread(item["source_reference"], cv2.IMREAD_GRAYSCALE)
             np.testing.assert_allclose(grey, self.pan[int(item["selected_frame"])], atol=2)
 
+    def test_what_was_hidden_once_does_not_count_as_shown_later(self) -> None:
+        flow = further_stills.ShotFlow(48, 96, cv2.DISOPTICAL_FLOW_PRESET_FAST, 1.0, None)
+        still, moved = np.zeros((48, 96, 2), np.float32), np.zeros((48, 96, 2), np.float32)
+        moved[12:36, 30:66] = 9
+        shown = further_stills._still_shown(flow, np.ones((48, 96), np.float32), still, moved)  # the way there and back disagree in the middle
+        shown = further_stills._still_shown(flow, shown, still, still)
+        self.assertLess(shown[14:34, 32:64].max(), 0.01)
+        self.assertGreater(shown[:10].min(), 0.99)
+
     def test_what_the_user_decided_about_the_stills_of_a_shot_stays(self) -> None:
         manifest = self.shot_list("film", self.shot(0))
         rows = self.colour_stills(manifest)

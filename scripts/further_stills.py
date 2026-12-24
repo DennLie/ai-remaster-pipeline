@@ -29,15 +29,29 @@ def _pictures(video: Path, start: int, end: int, size: tuple[int, int]) -> Itera
         yield from extract_shot_grayscale_frames(video, low, high - low + 1, size[1], size[0])[:: 1 if step > 0 else -1]
 
 
+def _still_shown(flow: ShotFlow, shown: np.ndarray, there: np.ndarray, back: np.ndarray) -> np.ndarray:
+    """How much of each pixel could be followed from the first picture on without a break: 1 all the way, 0 for what was hidden or outside.
+
+    ``shown`` is that for the picture before, ``there`` the motion to it and ``back`` the motion from it. What was hidden comes back elsewhere.
+    """
+    x, y = flow.grid_x + there[..., 0], flow.grid_y + there[..., 1]
+    round_trip = there + cv2.remap(back, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    error, motion = np.sum(round_trip**2, axis=-1), np.sum(there**2, axis=-1)
+    height, width = flow.size
+    inside = (x >= 0) & (x <= width - 1) & (y >= 0) & (y <= height - 1)
+    return cv2.remap(shown, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0) * np.exp(-error / (0.5 + 0.05 * motion)) * inside
+
+
 def _new_views(flow: ShotFlow, pictures: Iterable[np.ndarray], apart: int) -> list[int]:
     """Distances from the first picture at which the one before no longer shows enough."""
-    path, before, found, last = flow.start(), None, [], 0
+    everything = np.ones(flow.size, np.float32)
+    shown, before, found, last = everything, None, [], 0
     for distance, picture in enumerate(pictures):
         if before is not None:
-            path = flow.follow(path, flow.step(picture, before, 0, 0), flow.step(before, picture, 0, 0))
-            if path.trust.mean() < STILL_KNOWN and distance - last >= apart:
+            shown = _still_shown(flow, shown, flow.step(picture, before, 0, 0), flow.step(before, picture, 0, 0))
+            if shown.mean() < STILL_KNOWN and distance - last >= apart:
                 found.append(distance)
-                path, last = flow.start(), distance
+                shown, last = everything, distance
         before = picture
     return found
 

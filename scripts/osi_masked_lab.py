@@ -20,7 +20,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, NamedTuple, Sequence
+from typing import Any, Sequence
 
 import cv2
 import numpy as np
@@ -318,11 +318,7 @@ def guided_radius_for(height: int, radius_at_1080: float) -> int:
     return max(1, round(radius_at_1080 * height / 1080))
 
 
-class _Path(NamedTuple):
-    """Where each pixel of a frame lies in a reference still, and how far that can be relied on."""
-
-    shift: np.ndarray  # (h, w, 2) from the frame to the still, at flow resolution
-    trust: np.ndarray | None  # (h, w) 1 = followed without a break, 0 = was hidden or out of the picture
+LIGHT_STEP = 12  # grey levels that count as about equally light
 
 
 class ShotFlow:
@@ -360,32 +356,61 @@ class ShotFlow:
         inside = cv2.resize(mask, self.size[::-1], interpolation=cv2.INTER_NEAREST) > 0
         return inside if inside.any() else None
 
-    def start(self) -> _Path:
-        return _Path(np.zeros((*self.size, 2), np.float32), np.ones(self.size, np.float32))
+    def start(self) -> np.ndarray:
+        """The path from a still to itself. A path says for each pixel of a frame how far off it lies in the still."""
+        return np.zeros((*self.size, 2), np.float32)
 
-    def follow(self, path: _Path, flow: np.ndarray, back: np.ndarray | None) -> _Path:
-        """Extend the neighbour's path by one step; back is the opposite flow, or None if trust is not needed."""
-        x, y = self.grid_x + flow[..., 0], self.grid_y + flow[..., 1]
-        shift = flow + cv2.remap(path.shift, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        if back is None:
-            return _Path(shift, None)
-        round_trip = flow + cv2.remap(back, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        error, motion = np.sum(round_trip**2, axis=-1), np.sum(flow**2, axis=-1)
-        inside = (x >= 0) & (x <= self.size[1] - 1) & (y >= 0) & (y <= self.size[0] - 1)
-        trust = cv2.remap(path.trust, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        return _Path(shift, trust * np.exp(-error / (0.5 + 0.05 * motion)) * inside)
+    def follow(self, path: np.ndarray, flow: np.ndarray) -> np.ndarray:
+        """Extend the neighbour's path by one step."""
+        return flow + cv2.remap(path, self.grid_x + flow[..., 0], self.grid_y + flow[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
-    def carry(self, chroma: np.ndarray, path: _Path) -> np.ndarray:
+    def _seen(self, still: np.ndarray, path: np.ndarray) -> np.ndarray:
+        """The grey still as it looks from the frame."""
+        return cv2.remap(still, self.grid_x + path[..., 0], self.grid_y + path[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    def settle(self, path: np.ndarray, frame: np.ndarray, still: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Compare the frame with the still at the end of the path. Answers the better path, and how sure each pixel is.
+
+        Every step is a little off, and over many steps that adds up: the rest is measured once more against the
+        still itself. What was hidden there, or moved too fast to be followed, still ends at some other thing,
+        and that is mostly lighter or darker. Old films flicker: what the whole picture has in common does not count.
+        """
+        path = self.follow(path, self.dis.calc(frame, self._seen(still, path), None))
+        here, there = frame.astype(np.float32) + 8, self._seen(still, path).astype(np.float32) + 8
+        apart = cv2.GaussianBlur(here - there * np.median(here / there), (0, 0), 1.5)
+        return path, np.exp(-((np.maximum(np.abs(apart) - 10, 0) / 10) ** 2))
+
+    def enlarged(self, value: np.ndarray) -> np.ndarray:
+        return value if self.size == self.full else cv2.resize(value, self.full[::-1], interpolation=cv2.INTER_LINEAR)
+
+    def carry(self, chroma: np.ndarray, path: np.ndarray) -> np.ndarray:
         """Take the still's colours along the whole path at once: resampling them per frame would blur them."""
-        shift = path.shift
-        if self.size != self.full:
-            shift = cv2.resize(shift, self.full[::-1], interpolation=cv2.INTER_LINEAR)
-            shift *= np.float32([self.full[1] / self.size[1], self.full[0] / self.size[0]])
-        return warp_chroma_backward(chroma, shift)
+        return warp_chroma_backward(chroma, self.enlarged(path) * np.float32([self.full[1] / self.size[1], self.full[0] / self.size[0]]))
 
-    def weight(self, path: _Path, nearness: float) -> np.ndarray:
-        trust = path.trust if self.size == self.full else cv2.resize(path.trust, self.full[::-1], interpolation=cv2.INTER_LINEAR)
-        return nearness * np.maximum(trust, 0.01)[..., None]
+
+def spread_colours(chroma: np.ndarray, sure: np.ndarray, light: np.ndarray) -> np.ndarray:
+    """The colours of the sure pixels, carried to all others that are near and about as light (8 bit).
+
+    A forehead that turns into view gets the colour of the cheeks, and not that of the hair or the wall
+    that was in its place. The sums are made on a coarse grid of place and lightness, which is quick.
+    """
+    height, width = light.shape
+    levels = 256 // LIGHT_STEP + 1
+    level = (light.astype(np.int32) + LIGHT_STEP // 2) // LIGHT_STEP
+    known = np.dstack([chroma * sure[..., None], sure]).astype(np.float32)
+    total = np.zeros((height, width, 3), dtype=np.float32)
+    alike = np.exp(-0.5 * (np.arange(levels)[:, None] - np.arange(levels)) ** 2).astype(np.float32)
+    # Near things decide. Only where nothing near is sure do those further away.
+    for reach, weight in ((0.015, 1.0), (0.05, 0.02), (0.2, 0.0005)):
+        cell = max(1, round(reach * height))
+        rows, columns = np.arange(height) // cell, np.arange(width) // cell
+        shape = (int(rows[-1]) + 1, int(columns[-1]) + 1, levels)
+        place = ((rows[:, None] * shape[1] + columns) * levels + level).ravel()
+        grid = np.stack([np.bincount(place, known[..., i].ravel(), minlength=math.prod(shape)) for i in range(3)], axis=-1)
+        grid = cv2.GaussianBlur(grid.reshape(*shape[:2], levels * 3).astype(np.float32), (0, 0), 2.0, borderType=cv2.BORDER_CONSTANT)
+        grid = np.einsum("yxlc,lm->yxmc", grid.reshape(*shape, 3), alike)
+        total += weight * grid[rows[:, None], columns, level]
+    return total[..., :2] / np.maximum(total[..., 2:], 1e-9)
 
 
 # Frames, flows and paths held at a time. A shot longer than this is worked through in windows.
@@ -407,11 +432,10 @@ def _interval_chroma(
     frame is only yielded if no still lies on it.
     """
     # Per frame: the gray picture, two flows and one path.
-    frame_bytes = flow.full[0] * flow.full[1] + 29 * flow.size[0] * flow.size[1]
+    frame_bytes = flow.full[0] * flow.full[1] + 25 * flow.size[0] * flow.size[1]
     length = max(8, window_bytes // frame_bytes, math.isqrt(last - first))
     starts = list(range(first, last, length)) or [first]
     ends = [*starts[1:], last]
-    both = still_before is not None and still_after is not None
 
     def window(start: int, end: int) -> tuple[list[np.ndarray], list[Any], list[Any]]:
         """Frames start..end with their flows to the previous and to the next frame."""
@@ -427,38 +451,56 @@ def _interval_chroma(
         ]
         return frames, to_previous, to_next
 
-    def paths_to_next_still(path: _Path, to_previous: list[Any], to_next: list[Any]) -> list[_Path]:
+    def paths_to_next_still(path: np.ndarray, to_next: list[Any]) -> list[np.ndarray]:
         paths = [path]
-        for i in range(len(to_next) - 1, -1, -1):
-            paths.append(flow.follow(paths[-1], to_next[i], to_previous[i + 1] if both else None))
+        for step in reversed(to_next):
+            paths.append(flow.follow(paths[-1], step))
         return paths[::-1]
+
+    def grey_still(number: int) -> np.ndarray:
+        return flow.shrink(read_frames(number, number + 1)[0])
 
     # The way to the next still is known only from that still backwards: note it at each window's end.
     after = [flow.start()] * len(starts)
     if still_after is not None:
         for number in range(len(starts) - 1, 0, -1):
-            _, to_previous, to_next = window(starts[number], ends[number])
-            after[number - 1] = paths_to_next_still(after[number], to_previous, to_next)[0]
+            after[number - 1] = paths_to_next_still(after[number], window(starts[number], ends[number])[2])[0]
 
+    grey_before = grey_still(first) if still_before is not None else None
+    grey_after = grey_still(last) if still_after is not None else None
     before = flow.start()
     for number, (start, end) in enumerate(zip(starts, ends)):
         frames, to_previous, to_next = window(start, end)
-        next_still = paths_to_next_still(after[number], to_previous, to_next) if still_after is not None else []
+        next_still = paths_to_next_still(after[number], to_next) if still_after is not None else []
         for i, frame in enumerate(frames):
             t = start + i
             if i and still_before is not None:
-                before = flow.follow(before, to_previous[i], to_next[i - 1] if both else None)
+                before = flow.follow(before, to_previous[i])
             if (i == 0 and number) or (t == last and still_after is not None):
                 continue
             if t == first and still_before is not None:
                 yield t, frame, still_before.copy()
-            elif not both:
-                yield t, frame, flow.carry(still_before, before) if still_after is None else flow.carry(still_after, next_still[i])
-            else:
-                weight_before = flow.weight(before, (last - t) / (last - first))
-                weight_after = flow.weight(next_still[i], (t - first) / (last - first))
-                colours = weight_before * flow.carry(still_before, before) + weight_after * flow.carry(still_after, next_still[i])
-                yield t, frame, colours / (weight_before + weight_after)
+                continue
+            small = flow.shrink(frame)
+            colours, weights, missed = 0.0, 0.0, 1.0
+            for still, grey, path, nearness in (
+                (still_before, grey_before, before, last - t), (still_after, grey_after, next_still[i] if next_still else None, t - first),
+            ):
+                if still is None:
+                    continue
+                path, sure = flow.settle(path, small, grey)
+                weight = max(nearness, 1) * flow.enlarged(np.maximum(sure, 0.01))[..., None]
+                colours, weights, missed = colours + weight * flow.carry(still, path), weights + weight, missed * (1 - sure)
+            yield t, frame, _repaired(flow, colours / weights, np.clip(2 * (1 - missed), 0, 1), small)
+
+
+def _repaired(flow: ShotFlow, colours: np.ndarray, sure: np.ndarray, light: np.ndarray) -> np.ndarray:
+    """Give the pixels that were not found again in a still the colours of what is around them."""
+    if sure.min() > 0.99:
+        return colours
+    small = colours if flow.size == flow.full else cv2.resize(colours, flow.size[::-1], interpolation=cv2.INTER_AREA)
+    keep = flow.enlarged(sure)[..., None]
+    return keep * colours + (1 - keep) * flow.enlarged(spread_colours(small, sure**2, light))
 
 
 def _anchor_objects(
@@ -486,7 +528,7 @@ def stream_shot_colors(
     color_bible_anchors: dict[Any, Any] | None = None,
     radius: int = 5,
     eps: float = 1e-3,
-    flow_preset: int = cv2.DISOPTICAL_FLOW_PRESET_FAST,
+    flow_preset: int = cv2.DISOPTICAL_FLOW_PRESET_MEDIUM,
     flow_scale: float = 1.0,
     anchor_strength: float = 1.0,
     window_bytes: int = WINDOW_BYTES,
@@ -533,7 +575,7 @@ def propagate_shot_chroma(
     color_bible_anchors: dict[Any, Any] | None = None,
     radius: int = 5,
     eps: float = 1e-3,
-    flow_preset: int = cv2.DISOPTICAL_FLOW_PRESET_FAST,
+    flow_preset: int = cv2.DISOPTICAL_FLOW_PRESET_MEDIUM,
     flow_scale: float = 1.0,
     anchor_strength: float = 1.0,
 ) -> list[np.ndarray]:
@@ -554,7 +596,7 @@ def propagate_shot_chroma(
     eps : float, optional
         Guided filter regularization epsilon, by default 1e-3.
     flow_preset : int, optional
-        OpenCV DIS optical flow preset, by default cv2.DISOPTICAL_FLOW_PRESET_FAST.
+        OpenCV DIS optical flow preset, by default cv2.DISOPTICAL_FLOW_PRESET_MEDIUM.
 
     Returns
     -------
@@ -588,7 +630,7 @@ def colorize_shot_osi_masked_lab(
     radius: int = 5,
     eps: float = 1e-3,
     fps: float = 24.0,
-    flow_preset: str | int = "fast",
+    flow_preset: str | int = "medium",
 ) -> list[np.ndarray]:
     """Top-level pipeline interface for 100%-OSI video colorization.
 
@@ -648,7 +690,7 @@ def colorize_shot_osi_masked_lab(
     # 5. Resolve optical flow preset
     preset_int = flow_preset
     if isinstance(flow_preset, str):
-        preset_int = DIS_PRESETS.get(flow_preset.lower(), cv2.DISOPTICAL_FLOW_PRESET_FAST)
+        preset_int = DIS_PRESETS.get(flow_preset.lower(), cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
 
     # 6. Execute propagation
     output_frames = propagate_shot_chroma(
@@ -1025,7 +1067,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--preset",
         choices=["ultrafast", "fast", "medium"],
-        default="fast",
+        default="medium",
         help="DIS optical flow speed/quality preset.",
     )
 

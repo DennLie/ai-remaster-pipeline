@@ -222,14 +222,28 @@ class TestLongShots(unittest.TestCase):
         np.testing.assert_array_equal(np.stack(parts), np.stack(whole))
         self.assertLessEqual(max(end - start for start, end in asked), 9)
 
-    def test_what_was_hidden_once_is_not_trusted_again_later(self) -> None:
-        flow = ShotFlow(self.H, self.W, cv2.DISOPTICAL_FLOW_PRESET_FAST, 1.0, None)
-        still, moved = np.zeros((self.H, self.W, 2), np.float32), np.zeros((self.H, self.W, 2), np.float32)
-        moved[12:36, 30:66] = 9
-        path = flow.follow(flow.start(), still, moved)  # the way there and back disagree in the middle
-        path = flow.follow(path, still, still)
-        self.assertLess(path.trust[14:34, 32:64].max(), 0.01)
-        self.assertGreater(path.trust[:10].min(), 0.99)
+    def test_what_comes_into_view_does_not_take_the_colour_of_what_was_in_its_place(self) -> None:
+        """A reddish ball rolls slowly over a light blue floor. The floor under it was never seen."""
+        rng = np.random.default_rng(3)
+        floor, ball = (cv2.GaussianBlur(rng.integers(*tones, (120, 160)).astype(np.float32), (0, 0), 1.5) for tones in ((150, 230), (90, 130)))
+        y, x = np.indices((120, 160))
+        inside = [(y - 60) ** 2 + (x - 45 - 2 * t) ** 2 < 22**2 for t in range(12)]
+        frames = [np.where(i, np.roll(ball, 2 * t, 1), floor).astype(np.uint8) for t, i in enumerate(inside)]
+        still = self._coloured(frames[0], np.where(inside[0][..., None], [45.0, 30.0], [-5.0, -25.0]))
+        left, there = (cv2.erode(part.astype(np.uint8), np.ones((7, 7))) > 0 for part in (inside[0] & ~inside[-1], inside[-1]))
+        for flicker in (0.0, 0.12):
+            with self.subTest(flicker=flicker):
+                seen = [np.clip(f * (1 - flicker * (t % 2)), 0, 255).astype(np.uint8) for t, f in enumerate(frames)]
+                last = list(stream_shot_colors(lambda a, b: seen[a:b], 12, {0: still}, radius=1, flow_scale=1.0))[-1]
+                b = cv2.cvtColor(last.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)[..., 2]
+                self.assertLess((b[left] > -5).mean(), 0.02)  # the floor where the ball was
+                self.assertLess((b[there] < 5).mean(), 0.02)  # the ball itself
+
+    @staticmethod
+    def _coloured(gray: np.ndarray, chroma: np.ndarray) -> np.ndarray:
+        light = cv2.cvtColor(cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB).astype(np.float32) / 255, cv2.COLOR_RGB2LAB)[..., 0]
+        rgb = cv2.cvtColor(np.dstack([light, chroma]).astype(np.float32), cv2.COLOR_LAB2RGB)
+        return np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
 
     def test_filter_radius_follows_the_picture_height(self) -> None:
         self.assertEqual([guided_radius_for(height, 8) for height in (120, 480, 1080, 2160)], [1, 4, 8, 16])
