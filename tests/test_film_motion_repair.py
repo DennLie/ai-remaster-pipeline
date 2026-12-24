@@ -220,6 +220,18 @@ class WornFilmTests(unittest.TestCase):
         found = find([np.clip(frame, 0, 255).astype(np.uint8) for frame in dirty])
         self.assertGreater(np.mean(found[4].dust[mask > 0] > 0), 0.9)
 
+    def test_a_plain_blotch_is_found_although_it_upsets_the_measuring_of_the_motion(self):
+        dirty = [frame.astype(np.float32) for frame in scene(9, 68, speed=0, grain=3)]
+        mask = np.zeros((H, W), np.uint8)
+        cv2.circle(mask, (170, 120), 22, 255, -1)
+        dirty[4][mask > 0] -= 75
+        aligner = motion.Aligner()
+        frames = motion.load([np.clip(frame, 0, 255).astype(np.uint8) for frame in dirty])
+        near = next(near for index, near in motion.windows(frames) if index == 4)
+        to_a, to_b, error, own = aligner.measure(near, motion.neighbours(near))
+        found, _ = motion.find_dust(near, aligner, measured=(to_a, to_b, np.full_like(error, 2), own))
+        self.assertGreater((found[mask > 0] > 0).mean(), 0.9)
+
     def test_faint_short_scratches_of_one_picture_are_found(self):
         rng = np.random.default_rng(62)
         clean = scene(9, 62, speed=1, grain=2.5)

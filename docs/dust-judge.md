@@ -9,7 +9,8 @@ Two ways now find it side by side:
 - **The judge**, `scripts/dust_judge.onnx`: a small network (380 KB) that sees a picture, its two motion-aligned
   neighbours and how well the motion could be followed, and answers for each point how likely it is damage. It runs on the
   processor through OpenCV and needs nothing else.
-- **The plain rule** for large blotches, which are larger than what the judge sees at once.
+- **The plain rule** for large blotches, which are larger than what the judge sees at once. A blotch that stands out from the
+  neighbours very clearly counts even if it has upset the measuring of the motion around it.
 
 What either of them finds is dropped again when it
 
@@ -45,10 +46,10 @@ there only one side is known, and a real shot has far fewer of them.
 
 | Spots in a picture | Removed before | Removed now | Worst scene before | Worst scene now | Changed before | Changed now |
 |---|---|---|---|---|---|---|
-| 0 | | | | | 0.13 of 10,000 | 0.12 of 10,000 |
-| 3 | 84 % | 95 % | 14 % | 86 % | 0.12 | 0.12 |
-| 8 | 80 % | 92 % | 9 % | 67 % | 0.12 | 0.14 |
-| 60 | 73 % | 85 % | 3 % | 58 % | 0.15 | 0.35 |
+| 0 | | | | | 0.13 of 10,000 | 0.13 of 10,000 |
+| 3 | 84 % | 96 % | 14 % | 86 % | 0.12 | 0.13 |
+| 8 | 80 % | 92 % | 9 % | 67 % | 0.12 | 0.16 |
+| 60 | 73 % | 86 % | 3 % | 58 % | 0.15 | 0.35 |
 
 Twelve pieces of real films of the 1920s (six of *Robinson Crusoe*, six of *Neighbors*) were looked at by eye, place by
 place, for the largest changes. In most of them several times as many places are repaired as before. The old finder also took

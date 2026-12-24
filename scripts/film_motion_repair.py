@@ -358,7 +358,12 @@ def find_dust(
     # the picture only, so large blotches are left to the plain rule. What is as plain around a find of the judge belongs to it.
     differs = np.where((x - a) * (x - b) > 0, np.minimum(np.abs(x - a), np.abs(x - b)), 0)
     edge = (cv2.blur(differs, (3, 3)) > np.maximum(10, 3.5 * noise)) & (np.abs(a - b) < np.maximum(8, 3 * noise)) & (chance > 0)
-    strong, weak = _plainly(x, a, b, noise, error, unit, 1.65 - sensitivity)
+    # A blotch upsets the measuring of the motion where it lies. If it stands out from the neighbours as they were just as much
+    # as from the aligned ones, the motion does not matter.
+    first, second = unmoved
+    as_it_was = np.where((x - first) * (x - second) > 0, np.minimum(np.abs(x - first), np.abs(x - second)), 0)
+    conspicuous = (np.minimum(as_it_was, differs) > np.maximum(20, 5 * noise)) & (chance > sure / 2)
+    strong, weak = _plainly(x, a, b, noise, (error < 1) | conspicuous, unit, 1.65 - sensitivity)
     if one_sided:
         weak &= calm
     still = np.zeros((h, w), bool)     # a title over a moving picture stays where it is
@@ -452,7 +457,7 @@ def _fade(x: np.ndarray, *neighbour: np.ndarray) -> float:
     return min(4.0, max(0.25, gain)) if abs(gain - 1) > 0.08 else 1.0
 
 
-def _plainly(x, a, b, noise, error, unit, level) -> tuple[np.ndarray, np.ndarray]:
+def _plainly(x, a, b, noise, followed, unit, level) -> tuple[np.ndarray, np.ndarray]:
     """Where a picture leaves the range of two neighbours that agree with each other: far enough to be sure, and at all."""
     outside = x - np.clip(x, np.minimum(a, b), np.maximum(a, b))
     outside = np.abs(cv2.GaussianBlur(outside, (0, 0), 0.8 * max(1.0, unit / 2.25)))
@@ -462,7 +467,7 @@ def _plainly(x, a, b, noise, error, unit, level) -> tuple[np.ndarray, np.ndarray
     bare = np.ones(x.shape, bool)
     for image in (a, b):
         bare &= cv2.blur(image * image, box) - cv2.blur(image, box) ** 2 < np.maximum(8, 1.5 * noise) ** 2
-    agree &= (error < 1.0) | bare
+    agree &= followed | bare
     return agree & (outside > np.maximum(12, 4 * noise) * level), agree & (outside > np.maximum(5, 2 * noise) * level)
 
 
