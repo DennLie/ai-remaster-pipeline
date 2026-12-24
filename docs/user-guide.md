@@ -116,15 +116,15 @@ python -m ai_remaster_gui
 
 The GUI opens as a local web app. It checks ComfyUI at `http://127.0.0.1:8188`; if ComfyUI is configured but not running, ARP can start it in its own console window so you can watch ComfyUI load and render in real time.
 
-ComfyUI runs in that separate console window, where its startup, progress, and any import/custom-node errors are visible live. ARP also records the launch command to `output/logs/comfyui-startup.log` (viewable from Settings → Log file).
+ComfyUI runs in that separate console window, where its startup, progress, and any import/custom-node errors are visible live. ARP also records the launch command to `output/logs/comfyui-startup.log` (viewable from Settings → Advanced settings → ComfyUI).
 
 Set `AI_REMASTER_NO_COMFY_AUTOSTART=1` if you want to manage ComfyUI yourself.
 
-The page is shown in German or English, following the language of the browser. **Settings → System & info** has the button for the other language; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
+The page is shown in German or English, following the language of the browser. The other one is chosen at the top of **Settings**; the choice is kept. Log messages, model names and prompts stay English. The German texts are in `ai_remaster_gui/static/js/german.js`; a text that is missing there appears in English.
 
 ### RunPod cloud compute
 
-Every processing page has a **Compute** selector. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.
+Every processing page has a **Compute** selector. Choose **RunPod cloud worker** to execute that phase on a secure CUDA 13 Pod while keeping the same ARP script, stage settings, paths, resumability, and local result previews. In Settings, under **Advanced settings → Cloud Compute**, paste a RunPod API key; ARP creates a project-local SSH key, provisions a compatible worker, installs ComfyUI and the required nodes on its persistent workspace, uploads the stage inputs, downloads its outputs, and remembers the Pod ID for later phases. The default stops the Pod as soon as the phase completes to end GPU billing.
 
 Portable network storage is the default. It is independent of a physical GPU host, so ARP can replace an unavailable Pod and mount the same models and results on another compatible worker. Leave the volume ID blank and ARP creates it once in the configured data centre, then records both the volume and replacement Pod IDs automatically. The default is 100 GB standard storage in `EU-RO-1`; the Settings page shows the recurring rate before use. Choose a host-tied Pod volume instead if lower short-term storage cost matters more than portability. A network volume is data-centre-specific, so the GPU pool should contain several compatible cards available in that region.
 
@@ -171,19 +171,19 @@ Working files go to `intermediate/`, shot lists to `manifests/` and finished fil
 
 ### Commercial route
 
-The **Commercial model guard** is on by default. It refuses to start a stage whose model is not cleared. The presets of a new film pass it. If you selected something else, the **Next** line says so and **Use permitted methods** switches back. These choices pass:
+The **Commercial model guard** is on by default; in **Settings** it is the tick **Use only AI models that are allowed for commercial use**. It refuses to start a stage whose model is not cleared. The presets of a new film pass it. If you selected something else, the **Next** line says so and **Use permitted methods** switches back. These choices pass:
 
 | Stage | Choose | Notes |
 |---|---|---|
 | Clean Up | DeVignette | AI DeScratch is non-commercial. Dearchive is an LTX model, see below. |
 | Stabilization, Shot Detection, Recomposition | any setting | No AI model involved. |
 | Outpainting | LTX, after the confirmations below | Blocked until then. Wan VACE and MiniMax H3 stay blocked. |
-| Reference Generation | **Method: DDColor** (preset) | Qwen 2511 is blocked until you tick **Qwen Image Edit 2511 audited** in Settings. |
+| Reference Generation | **Method: DDColor** (preset) | Qwen 2511 is blocked until you tick **Qwen Image Edit 2511 audited** in Settings, under **Advanced settings → Licences of single AI models**. |
 | Color Bible | Florence-2 and SAM 2.1 (preset) | Both are optional; without them you paint objects by hand. |
 | Colorization | **Method: OSI Masked LAB** (preset) | |
 | Upscaling | FlashVSR or SeedVR2 | Only the model files listed in the audit. The LTX 2.5 CQ Enhancer stays blocked: its LoRA has no licence. |
 
-**LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings: **Company revenue < $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. Before you tick them:
+**LTX models** (outpainting, Dearchive, LTX Colorizer, LTX upscaling) are blocked until three boxes are ticked in Settings, under **Advanced settings → Licences of single AI models**: **Company revenue under $10M USD/yr**, **LTX IC-LoRA audited** and **Gemma encoder audited**. The boxes are your own statement; ARP does not verify them. Before you tick them:
 
 - **Revenue:** the revenue of affiliated companies counts too.
 - **LoRA:** the Dearchive LoRA links to a licence that does not exist. Ask its author first.
@@ -501,7 +501,7 @@ Selecting Upscaling also enables Shot Detection. The Upscaling page exposes AI s
 
 ### Settings
 
-Settings contains ComfyUI connection details, queue/log inspection, and global pipeline defaults that are useful but too noisy for the main stage tabs.
+Settings begins with what everybody needs: the language, the protection of licences, and **What your film still needs**. That list names the programs, keys, models and disk space that are missing for the steps still open, with the button or the field that mends it. Everything else is under **Advanced settings**, in groups: programs and licences of single AI models, working files and memory, ComfyUI with its queue and log, cloud computing, Qwen, OpenAI and the defaults for outpainting. Every field is saved as soon as it is changed.
 
 ## ComfyUI And Models
 

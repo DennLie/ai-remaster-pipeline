@@ -637,7 +637,7 @@ function renderDdcolorEnvStatusHtml(s = {}) {
         ${renderModelEnvInlinePillHtml('ddcolor')}
       </div>
     </div>
-    <div id="modelEnvInstallStatus_ddcolor_env" class="shot-empty"></div>
+    <div data-env-status="ddcolor_env" class="shot-empty"></div>
   `;
 }
 

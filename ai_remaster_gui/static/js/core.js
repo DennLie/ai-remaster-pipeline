@@ -218,7 +218,6 @@ function drawSystem() {
       <div id="systemStatus" class="system-status"></div>
       <div class="actions">
         <button type="button" onclick="refresh(true)">Refresh status</button>
-        ${languageSwitchHtml()}
         <button type="button" class="danger" onclick="quitArp()">Quit</button>
       </div>
       <a class="support-link" href="https://buymeacoffee.com/davidaddis" target="_blank" rel="noreferrer" aria-label="Buy me a coffee"><img src="/media?path=assets/branding/bmc-brand-logo.png" alt="Buy me a coffee"></a>

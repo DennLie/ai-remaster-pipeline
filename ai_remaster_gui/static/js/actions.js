@@ -1618,10 +1618,7 @@ async function regenerateReference(manifest, index, referenceIndex = 0) {
   const provider = settings('references').method || 'qwen';
   if (provider === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before generating with OpenAI.');
-    active = 'settings';
-    drawTabs();
-    draw();
-    return;
+    return openSettings('openai');
   }
   const snap = captureScrollState();
   const result = await postJson('/api/reference-regenerate', { manifest, index, reference_index: referenceIndex });
@@ -1838,13 +1835,10 @@ async function saveGlobal() {
 }
 
 async function saveGlobalPipelineOptions() {
-  const guardChecked = Boolean(document.getElementById('globalCommercialModelGuard')?.checked);
   const snap = captureScrollState();
   await saveOrSay('/api/settings', {
     stage: 'global',
     values: {
-      commercial_model_guard: String(guardChecked),
-      non_commercial_benchmark_override: String(!guardChecked),
       denoise: String(document.getElementById('globalDenoise').checked),
       deflicker: String(document.getElementById('globalDeflicker').checked),
       enhancement: String(document.getElementById('globalEnhancement').checked),
@@ -2093,17 +2087,11 @@ async function runStage(key) {
   if (active === key && !await saveStage(key)) return;  // the fields of another page are not settings of this step
   if (key === 'references' && (settings('references').method || 'qwen') === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before running OpenAI Reference Generation.');
-    active = 'settings';
-    drawTabs();
-    draw();
-    return;
+    return openSettings('openai');
   }
   if (key === 'colour' && (settings('colour').method || 'deepexemplar') === 'openai' && !((settings('references').openai_api_key || '').trim())) {
     alert('Add your OpenAI API key in Settings before running OpenAI Cloud Colorization.');
-    active = 'settings';
-    drawTabs();
-    draw();
-    return;
+    return openSettings('openai');
   }
   if (!(await confirmOverwrite(key))) return;
 
@@ -2499,28 +2487,6 @@ async function fixMarkedShots() {
   draw(false);
 }
 
-async function saveCommercialPolicySettings() {
-  const guardChecked = Boolean(document.getElementById('setCommercialGuard')?.checked);
-  const autoFreeChecked = document.getElementById('setAutoFreeVram') ? Boolean(document.getElementById('setAutoFreeVram').checked) : true;
-  const res = await postJson('/api/settings', {
-    stage: 'global',
-    values: {
-      commercial_model_guard: String(guardChecked),
-      non_commercial_benchmark_override: String(!guardChecked),
-      auto_free_vram: String(autoFreeChecked),
-      company_revenue_under_10m_usd: String(Boolean(document.getElementById('setRevenueUnder10m')?.checked)),
-      qwen_2511_audited: String(Boolean(document.getElementById('setQwen2511Audited')?.checked)),
-      ic_lora_audited: String(Boolean(document.getElementById('setIcLoraAudited')?.checked)),
-      gemma_encoder_audited: String(Boolean(document.getElementById('setGemmaAudited')?.checked)),
-      weight_vgg19_audited: String(Boolean(document.getElementById('setVgg19Audited')?.checked)),
-      color_bible_db: String(document.getElementById('setColorBibleDb')?.value || 'manifests/color_bible.db').trim(),
-    },
-  });
-  if (!res.ok) return alert(res.error || 'Could not save policy settings.');
-  state = await api(stateUrl());
-  drawSettings();
-}
-
 async function freeVramNow() {
   const btn = document.getElementById('freeVramBtn');
   if (btn) btn.disabled = true;
@@ -2560,7 +2526,7 @@ async function installModelEnv(envName, isNonCommercial = false) {
     }
   }
 
-  const statusEl = document.getElementById('modelEnvInstallStatus_' + envName)
+  const statusEl = document.querySelector(`[data-env-status="${envName}"]`)
     || document.getElementById('osiSam2Status')
     || document.getElementById('osiKeyframeSegStatus')
     || document.getElementById('cbKeyframeSegStatus');
@@ -2576,7 +2542,7 @@ async function installModelEnv(envName, isNonCommercial = false) {
     }
     state = await api(stateUrl());
     if (typeof draw === 'function') draw(false);
-    const refreshedStatusEl = document.getElementById('modelEnvInstallStatus_' + envName)
+    const refreshedStatusEl = document.querySelector(`[data-env-status="${envName}"]`)
       || document.getElementById('osiSam2Status');
     if (refreshedStatusEl) {
       refreshedStatusEl.textContent = res.message || ('Installing ' + envName + '... see Logs for progress.');

@@ -8,7 +8,7 @@ const OVERVIEW_WORKFLOW_STAGE_KEYS = {
 function drawGlobal() {
   const global = state.settings.global || {};
   const source = global.source || '';
-  const commercialGuard = global.commercial_model_guard === 'true';
+  const unlocked = global.commercial_model_guard === 'false';
   const denoise = global.denoise === 'true';
   const deflicker = global.deflicker === 'true';
   const cleanup = global.cleanup === 'true';
@@ -43,14 +43,7 @@ function drawGlobal() {
       ${workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint, colorize, upscale, soundtrack, sourceTone)}
       <div id="overviewProgressTable">${overviewProgressTable()}</div>
       <p class="overview-rerun-note expert-only">Safe to rerun: completed work is reused when its effective inputs are unchanged. Changed settings, source files, masks, prompts, guides, or upstream outputs invalidate only the affected phase and its downstream results. A phase with Force enabled always reruns.</p>
-      <div class="inline-warning">
-        <label for="globalCommercialModelGuard">
-          <input id="globalCommercialModelGuard" type="checkbox" ${commercialGuard ? 'checked' : ''}>
-          <strong>Commercial model guard (on by default)</strong>
-        </label>
-        Blocks non-commercial and unaudited AI model bundles before they run. This does not certify the footage, other software or output files.
-        See <a href="https://github.com/DennLie/ai-remaster-pipeline/blob/main/docs/commercial-model-guard.md" target="_blank" rel="noopener">licensing notes</a>.
-      </div>
+      ${unlocked ? `<p class="inline-warning">The protection of licences is off. You may not sell what some AI models make. <button type="button" onclick="selectTab('settings')">Go to Settings</button></p>` : ''}
       ${noProcessing ? '<div class="inline-warning"><strong>No processing stages selected.</strong> Choose at least one workflow step, otherwise Run Whole Remaster has nothing to do.</div>' : ''}
       </div>
       <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
@@ -71,15 +64,6 @@ function drawGlobal() {
   const ids={denoise:'globalDenoise',deflicker:'globalDeflicker',enhancement:'globalEnhancement',cleanup:'globalCleanup',stabilize:'globalStabilize',dust:'globalDust',detail:'globalDetail',outpaint:'globalExpandOutpaint',colour:'globalColorize',audio:'globalSoundtrack',upscale:'globalUpscale'};
   for(const key of pipelineOrder().slice().reverse()) {const tile=document.getElementById(ids[key])?.closest('.workflow-stage-tile');if(tile) workflow.prepend(tile);}
   document.getElementById('globalSource').addEventListener('change', saveGlobal);
-  document.getElementById('globalCommercialModelGuard').addEventListener('change', function() {
-    if (!this.checked) {
-      if (!confirm("Disabling the Commercial Model Guard permits non-commercial, academic, and unaudited AI models (e.g., Qwen-Image-2.1, ColorMNet). Outputs generated in this mode cannot be certified commercial-safe under Apache-2.0 / MIT terms. Proceed with benchmark override?")) {
-        this.checked = true;
-        return;
-      }
-    }
-    saveGlobalPipelineOptions();
-  });
   document.getElementById('globalDenoise').addEventListener('change', saveGlobalPipelineOptions);
   document.getElementById('globalDeflicker').addEventListener('change', saveGlobalPipelineOptions);
   document.getElementById('globalEnhancement').addEventListener('change', saveGlobalPipelineOptions);

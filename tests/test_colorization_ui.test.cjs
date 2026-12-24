@@ -85,13 +85,13 @@ test('colorizationLabel, selectOptionLabel, and labPercentileValue handle new mo
   assert.equal(ctx.labPercentileValue({ p50: 42 }, 2, 'p50'), 42);
 });
 
-test('commercialPolicySettingsHtml includes auto_free_vram and core updateSystemStatus renders Free VRAM button', () => {
+test('the settings hold the LTX terms and auto_free_vram, and core updateSystemStatus renders Free VRAM button', () => {
   const ctx = loadJsHelpers();
+  const memory = ctx.workingFilesSettingsHtml({});
+  assert.match(memory, /data-setting="global\.auto_free_vram" checked/);
   const html = ctx.commercialPolicySettingsHtml();
-  assert.ok(html.includes('id="setAutoFreeVram"'));
   for (const said of ['Gemma 3', 'Gemma 4', 'affiliated companies', 'machine generated', 'Graphic violence'])
     assert.ok(html.includes(said), said);
-  assert.ok(html.includes('checked'));
 
   const jsDir = path.join(__dirname, '..', 'ai_remaster_gui', 'static', 'js');
   const sysStatusEl = { innerHTML: '' };

@@ -1759,3 +1759,15 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 
 /* A finger has no mouse wheel. The zoom buttons stay. */
 @media(hover:none) { #app .review-zoom-hint { display: none; } }
+
+/* Settings: a tick stands beside its label, and a field is not wider than what is written in it needs. */
+.settings-page { max-width:860px; }
+.settings-page > h2 { margin:28px 0 8px; font-size:18px; }
+.settings-page > p { max-width:70ch; }
+.settings-page .language-choice { width:auto; min-width:180px; }
+.setting-tick { display:flex; align-items:flex-start; gap:10px; margin:10px 0; color:var(--text); font-size:14px; }
+.setting-tick input { width:18px; height:18px; margin:1px 0 0; flex:none; }
+.settings-group { margin-left:16px; border-top:1px solid var(--line); }
+.settings-group > summary { padding:12px 0; cursor:pointer; font-size:15px; font-weight:600; }
+.settings-group[open] { padding-bottom:18px; }
+.saved-note { display:block; margin-top:4px; color:#75d6b9; }
