@@ -82,6 +82,60 @@ class ShotDetectionTests(unittest.TestCase):
         self.assertEqual(boundaries(frames), [60])
 
 
+    def test_short_shots_are_found_between_black_bars_too(self) -> None:
+        """Bars make any two pictures alike. Real scenes also have large plain walls, which random texture lacks."""
+        def boxed(seed: int, length: int) -> list[np.ndarray]:
+            wall = np.full((180, 480, 3), 70 + 50 * (seed % 3), np.uint8)
+            wall[60:140, 50 + 40 * seed:120 + 40 * seed] = scene(seed)[60:140, 40:110]
+            frames = [np.zeros((180, 320, 3), np.uint8) for _ in range(length)]
+            for frame, picture in zip(frames, pan(wall, length)):
+                frame[:, 40:280] = picture[:, 40:280]
+            return frames
+        frames = [frame for seed, length in enumerate((60, 14, 60, 12, 60)) for frame in boxed(seed, length)]
+        self.assertEqual(boundaries(frames), [60, 74, 134, 146])
+
+    def test_black_bars_make_no_fade(self) -> None:
+        samples = [shots.analyze_frame(np.pad(frame, ((0, 0), (160, 160), (0, 0))), index, FPS) for index, frame in enumerate(pan(scene(0), 3))]
+        self.assertGreater(samples[0].black_ratio, 0.4)
+        inside = shots.without_bars(samples)
+        self.assertLess(inside[0].black_ratio, 0.01)
+        self.assertEqual([sample.frame for sample in inside], [0, 1, 2])
+
+    def test_the_cut_after_a_dim_title_sits_on_the_cut(self) -> None:
+        """A title that flickers around the darkness of a fade ends with the cut, not with its last flicker."""
+        def title(luma: int) -> np.ndarray:
+            frame = np.full((180, 320, 3), luma, np.uint8)
+            cv2.putText(frame, "I bought a Ford", (60, 95), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (150, 150, 150), 2)
+            return frame
+        for length in (45, 14):
+            with self.subTest(title=length):
+                frames = [*pan(scene(0), 60), *[title(9)] * (length - 2), *[title(19)] * 2, *pan(scene(2), 60)]
+                self.assertEqual(boundaries(frames), [60, 60 + length])
+
+
+    def test_a_flickering_film_is_not_cut_to_pieces(self) -> None:
+        """An old film of 1920 was found to have 415 scenes instead of 71: every flash after more than a second was one."""
+        frames = [*pan(scene(0), 200), *pan(scene(1), 200)]
+        for index in (40, 41, 90, 130, 131, 132, 250, 300, 301, 350):
+            frames[index] = cv2.convertScaleAbs(frames[index], alpha=0.5, beta=125)
+        self.assertEqual(boundaries(frames), [200])
+
+    def test_a_single_bad_picture_is_no_cut(self) -> None:
+        frames = pan(scene(0), 200)
+        frames[60] = scene(1)[:, :320]
+        frames[120] = np.full_like(frames[0], 250)
+        self.assertEqual(boundaries(frames), [])
+
+    def test_a_cut_with_a_picture_mixed_from_both_shots_is_found(self) -> None:
+        for share in (0.35, 0.5, 0.65):
+            with self.subTest(share=share):
+                first, second = pan(scene(0), 100), pan(scene(1), 100)
+                mixed = cv2.addWeighted(first[-1], share, second[0], 1 - share, 0)
+                found = boundaries([*first, mixed, *second])
+                self.assertEqual(len(found), 1)
+                self.assertIn(found[0], (100, 101))
+
+
 class ShotListTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="arp-shots-"))

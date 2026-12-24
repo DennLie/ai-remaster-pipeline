@@ -33,8 +33,8 @@ def checksums(film: Path) -> list[str]:
 
 
 def make_film(path: Path, *codec: str) -> Path:
-    """Three seconds with a cut after each: 72 pictures, and sound."""
-    parts = "".join(f"testsrc2=s=128x96:r=24:d=1,hue=h={turn}:s=1[p{turn}];" for turn in (0, 90, 180))
+    """Three seconds with a cut to another picture after each: 72 pictures, and sound."""
+    parts = "".join(f"testsrc2=s=128x96:r=24:d=1,hue=h={turn}:s=1,{side}[p{turn}];" for turn, side in ((0, "null"), (90, "hflip"), (180, "vflip")))
     subprocess.run(
         [FFMPEG, "-y", "-v", "error", "-filter_complex", f"{parts}[p0][p90][p180]concat=n=3,setparams=colorspace=smpte170m:range=tv,format=yuv420p[v]",
          "-f", "lavfi", "-i", "sine=440:duration=3", "-map", "[v]", "-map", "0:a", *codec, "-c:a", "libopus", str(path)],

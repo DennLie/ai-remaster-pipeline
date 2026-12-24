@@ -122,8 +122,17 @@ def same_shot(before: np.ndarray, after: np.ndarray) -> bool:
         return max(contrast) < 6 and abs(float(before.mean()) - float(after.mean())) < 12
     h, w = before.shape
     dy, dx = h // 5, w // 5
-    centre = before[dy:h - dy, dx:w - dx]
-    return float(cv2.matchTemplate(after, centre, cv2.TM_CCOEFF_NORMED).max()) >= 0.5
+
+    def alike(one: np.ndarray, other: np.ndarray) -> float:
+        return float(cv2.matchTemplate(other, one[dy:h - dy, dx:w - dx], cv2.TM_CCOEFF_NORMED).max())
+
+    def outlines(image: np.ndarray) -> np.ndarray:
+        soft = cv2.GaussianBlur(image, (0, 0), 0.8)
+        return cv2.magnitude(cv2.Sobel(soft, cv2.CV_32F, 1, 0), cv2.Sobel(soft, cv2.CV_32F, 0, 1))
+    likeness = alike(before, after)
+    if 0.5 <= likeness < 0.8:       # two shots with a bright wall on the same side; their outlines still differ
+        return alike(outlines(before), outlines(after)) >= 0.4
+    return likeness >= 0.5
 
 
 def shot_starts(images: Iterable[np.ndarray]) -> tuple[list[int], int]:

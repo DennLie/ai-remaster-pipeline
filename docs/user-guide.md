@@ -402,6 +402,8 @@ If you use ComfyUI portable, select either the inner folder that contains `main.
 
 Review the detected shots, inspect start/middle/end frames, merge shots that should share a reference, and nudge shot boundaries frame by frame.
 
+Flicker, flashes, dirt and black bars are not taken for cuts. Shots shorter than a quarter of a second are not found. See [How the cuts of a film are found](finding-shots.md).
+
 ![Shot Detection tab](../assets/screenshots/walkthrough/arp-walkthrough-shot-detection.jpg)
 
 ### Reference Generation

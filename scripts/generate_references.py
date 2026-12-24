@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import argparse, csv, io, json, os, re, shutil
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 import cv2
 import numpy as np
@@ -153,6 +154,42 @@ def reuse_similarity_score(a, b):
     )
 
 
+def without_bars(samples):
+    """The same samples measured without black bars: they make any two pictures alike and every picture dark."""
+    brightest = np.maximum.reduce([sample.gray_small for sample in samples]) > 40
+    rows, cols = np.flatnonzero(brightest.any(axis=1)), np.flatnonzero(brightest.any(axis=0))
+    if not len(rows) or not len(cols):
+        return samples
+    inside = slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1)
+    size = (inside[0].stop - inside[0].start) * (inside[1].stop - inside[1].start)
+    if not brightest.size / 4 < size < 0.97 * brightest.size:
+        return samples
+    out = []
+    for sample in samples:
+        small = np.ascontiguousarray(sample.gray_small[inside])
+        out.append(replace(sample, mean_luma=float(np.mean(small)), black_ratio=float(np.mean(small < 12)), hist=frame_hist(small),
+                           edge_hist=edge_hist(small), dhash=dhash(small), gray_small=small))
+    return out
+
+
+def same_outlines(a, b):
+    """How well the outlines in two pictures match, 1 for the same picture and about 0 for another one, however bright they are."""
+    def outlines(sample):
+        small = cv2.GaussianBlur(sample.gray_small[::2, ::2].astype(np.float32), (0, 0), 1)
+        return np.stack([cv2.Sobel(small, cv2.CV_32F, 1, 0), cv2.Sobel(small, cv2.CV_32F, 0, 1)])
+    one, other = outlines(a), outlines(b)
+    return float((one * other).sum() / max(1e-3, float(np.sqrt((one * one).sum() * (other * other).sum()))))
+
+
+def goes_one_way(samples, i, reach):
+    """How steadily the picture changes around ``i``: near 1 while it dissolves or fades, near 0 or less while things move."""
+    if i < reach or i + reach >= len(samples):
+        return 0.0
+    before, now, after = (cv2.GaussianBlur(samples[at].gray_small.astype(np.float32), (0, 0), 1.5) for at in (i - reach, i, i + reach))
+    first, second = now - before, after - now
+    return float((first * second).sum() / max(1e-3, float(np.sqrt((first * first).sum() * (second * second).sum()))))
+
+
 def is_fade(sample, args):
     return sample.black_ratio >= args.fade_black_ratio or sample.mean_luma <= args.fade_luma
 
@@ -201,6 +238,7 @@ def refine_boundary(samples, start, end):
     return samples[strongest_index].frame
 
 def detect_shots(samples, info, args):
+    whole, samples = samples, without_bars(samples)
     min_frames = max(1, int(round(args.min_shot_seconds * info.fps)))
     min_cut_frames = max(1, int(round(args.min_shot_seconds * info.fps / 4)))
     dedupe = max(1, int(round(args.boundary_dedupe_seconds * info.fps)))
@@ -215,7 +253,20 @@ def detect_shots(samples, info, args):
     else:
         threshold = args.shot_threshold
     dissolve_scores = [dissolve_score(samples, i, dissolve_window) for i in range(len(samples))]
-    hard_cuts = hard_cut_flags(scores, threshold, args.peak_margin)
+    jumps = hard_cut_flags(scores, threshold, args.peak_margin)
+    end = len(samples) - 1
+
+    def leads_elsewhere(i):
+        """A flash of light, a flickering sign or someone who runs jumps as far as a cut, but the outlines stay."""
+        across, *around = (same_outlines(samples[max(0, i - before)], samples[min(end, i + after)]) for before, after in ((1, 1), (2, 1), (1, 2)))
+        if max(across, *around) > 0.8:
+            return False        # one bad picture, then the film goes on as before
+        # Many copies have a picture or two mixed from both shots at a cut. Those before and after them have nothing in common.
+        return across < 0.4 or scores[i] >= threshold * 1.5 and min(around) < 0.3
+    strength = [scores[i] if jump and leads_elsewhere(i) else 0.0 for i, jump in enumerate(jumps)]
+    hard_cuts = [0 < value == max(strength[max(0, i - min_cut_frames + 1):i + min_cut_frames]) for i, value in enumerate(strength)]
+    half = max(1, round(info.fps / 2 * args.dissolve_window_seconds / 1.5))
+    one_way = lru_cache(maxsize=4 * half + 4)(lambda i: goes_one_way(samples, i, half))
     boundaries = [0]
     last = 0
     anchor = samples[0]
@@ -229,28 +280,25 @@ def detect_shots(samples, info, args):
         if cur_fade and not prev_fade and fade_start is None:
             fade_start = i
         if fade_start is not None and prev_fade and not cur_fade:
-            boundary = refine_boundary(samples, fade_start, i)
-            if boundary - last >= min_frames and not near(boundaries, boundary, dedupe):
-                boundaries.append(boundary)
-                last = boundary
-                anchor = cur
-            fade_start = None
-            continue
+            fade_begin, fade_start = fade_start, None
+            # A dim title is dark enough to be taken for a fade. A cut right here or a moment later says better where it ends.
+            if not any(hard_cuts[i:i + min_cut_frames]):
+                boundary = refine_boundary(samples, fade_begin, i)
+                flickers = same_outlines(samples[fade_begin - 1], cur) >= 0.4
+                if not flickers and boundary - last >= min_frames and not near(boundaries, boundary, dedupe):
+                    boundaries.append(boundary)
+                    last = boundary
+                    anchor = cur
+                continue
 
-        dissolve = dissolve_scores[i]
-        previous_dissolve = dissolve_scores[i - 1] if i > 1 else 0.0
-        next_dissolve = dissolve_scores[i + 1] if i + 1 < len(dissolve_scores) else 0.0
-        dissolve_peak = dissolve >= previous_dissolve and dissolve >= next_dissolve
         hard = hard_cuts[i]
-        # Soon after another cut only a clean one counts: a single jump to another picture. A flash
-        # of light or a flickering sign jumps as far in brightness, but keeps its outlines. Nothing
+        # Soon after another cut only a clean one counts: a single jump to another picture. Nothing
         # follows the last picture, so nothing can be said about it.
         clean_cut = (
             hard
             and cur.frame - last >= min_cut_frames
             and i + 1 < len(samples)
             and scores[i] >= 3 * max(scores[i - 1], scores[i + 1])
-            and hash_distance(prev.dhash, cur.dhash) >= 0.35
         )
         gradual = (
             args.anchor_threshold > 0
@@ -260,14 +308,17 @@ def detect_shots(samples, info, args):
         )
         cross = (
             args.dissolve_threshold > 0
-            and dissolve_peak
-            and dissolve >= args.dissolve_threshold
+            and max(dissolve_scores[max(0, i - half):i + half + 1]) >= args.dissolve_threshold
             and cur.frame - last >= dissolve_gap
             and not near(boundaries, cur.frame, dissolve_gap)
             # The dissolve score compares frames a whole window apart, so a hard cut raises it
             # long before the cut itself. Accepting that rise would end the shot early and then
             # suppress the real cut as too close to the boundary just added.
-            and not any(hard_cuts[max(1, i - dissolve_window):i + dissolve_window + 1])
+            and not any(jumps[max(1, i - dissolve_window):i + dissolve_window + 1])
+            # Within one shot people move, but the place they are in stays.
+            and same_outlines(samples[max(0, i - dissolve_window)], samples[min(end, i + dissolve_window)]) < 0.4
+            and one_way(i) >= 0.6
+            and one_way(i) == max(map(one_way, range(i - half, i + half + 1)))
         )
         if clean_cut or far and (hard or gradual or cross):
             min_gap = min_frames
@@ -286,9 +337,9 @@ def detect_shots(samples, info, args):
                 anchor = cur
                 fade_start = None
     boundaries.append(info.frame_count)
-    places = [bisect_left(samples, frame, key=lambda sample: sample.frame) for frame in boundaries]
+    places = [bisect_left(whole, frame, key=lambda sample: sample.frame) for frame in boundaries]
     return [
-        Shot(idx, boundaries[idx], boundaries[idx + 1], samples[places[idx]:places[idx + 1]])
+        Shot(idx, boundaries[idx], boundaries[idx + 1], whole[places[idx]:places[idx + 1]])
         for idx in range(len(boundaries) - 1)
     ]
 

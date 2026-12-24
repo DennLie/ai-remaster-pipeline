@@ -323,6 +323,21 @@ class ShotTests(unittest.TestCase):
         self.assertFalse(motion.same_shot(thumb(film[0]), thumb(scene(1, 32)[0])))
         self.assertFalse(motion.same_shot(thumb(np.zeros_like(film[0])), thumb(film[0])))
 
+    def test_two_shots_lit_the_same_way_are_two_shots(self):
+        """A bright wall on the left and a dark one on the right in both: only what stands in front of them differs."""
+        light = np.repeat(np.linspace(190, 60, W, dtype=np.float32)[None], H, axis=0)
+        rng, shots = np.random.default_rng(4), []
+        for _ in range(2):
+            shot = light.copy()
+            for _ in range(14):
+                y, x = int(rng.integers(0, H - 40)), int(rng.integers(0, W - 30))
+                shot[y:y + 40, x:x + 25] += float(rng.choice((-45, 45)))
+            shots.append(np.clip(shot, 0, 255))
+        one, other = (motion.thumbnail(shot.astype(np.uint8)) for shot in shots)
+        moved = motion.thumbnail(np.roll(shots[0], 12, axis=1).astype(np.uint8))
+        self.assertFalse(motion.same_shot(one, other))
+        self.assertTrue(motion.same_shot(one, moved))
+
 
 class StageTests(unittest.TestCase):
     def test_default_settings_repair_a_ten_bit_clip_with_sound(self):
