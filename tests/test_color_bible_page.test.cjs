@@ -19,7 +19,7 @@ function page(data) {
   vm.runInContext(source + '\nglobalThis.cbAuto = cbAuto; globalThis.cbState = cbState;', context);
   context.cbAuto.data = {
     ready: true, reason: '', recognition: true, tracker: false, labels: 'clothes', updated_at: 'now', shot_count: 40,
-    proposals: [], jobs: [], notes: [], stills: [], entries: [], ...data,
+    proposals: [], jobs: [], notes: [], seen: [], stills: [], entries: [], ...data,
   };
   return context;
 }
@@ -94,6 +94,42 @@ test('the page leads from one step to the next', () => {
   assert.equal(step({ proposals: [proposal('b', [shot(2)]), accepted], jobs: [job] }), 'Decide on colours');
   assert.equal(step({ proposals: [accepted], jobs: [job] }), 'Make masks');
   assert.equal(step({ proposals: [accepted] }), 'Colourise');
+});
+
+test('the page offers what ARP has seen in the film, and remembers what is left out', () => {
+  const seen = [{ word: 'fence', stills: [1, 2], chosen: true }, { word: 'sky', stills: [4], chosen: false }];
+  const context = page({ labels: '*, clothes', seen });
+  const box = word => new RegExp(`type="checkbox" (checked)? ?onchange="cbAutoLookFor\\(&#39;${word}|type="checkbox" (checked)? ?onchange="cbAutoLookFor\\('${word}'`).exec(context.cbAutoHtml());
+  const ticked = word => Boolean(box(word)[1] || box(word)[2]);
+  assert.deepEqual([ticked('fence'), ticked('sky'), ticked('clothes'), ticked('sofa')], [true, false, true, false]);
+  assert.match(context.cbAutoHtml(), /title="Seen in 2 shots">2</);
+  assert.equal(context.cbAutoHtml().split('>Fence<').length, 2);  // not once more among what may be missing
+  context.cbAutoLookFor('fence', false);
+  context.cbAutoLookFor('sky', true);
+  assert.equal(context.cbAuto.labels, '*, clothes, -fence, sky');
+  assert.deepEqual([ticked('fence'), ticked('sky')], [false, true]);
+  context.cbAutoLookFor('fence', true);
+  assert.equal(context.cbAuto.labels, '*, clothes, sky, fence');
+});
+
+test('the usual colour of a thing comes first where the stills have another one, and gives way to a decided or picked one', async () => {
+  const usual = { colour: '#5f7044', first: true };
+  const context = page({ proposals: [proposal('a', [shot(1), shot(3, '#203080', [30, 10, -50])], { label: 'tree', usual })], elsewhere: [{ ref: 'r1', name: 'Oak', film: 'Clip B', colour: '#123456' }] });
+  const item = context.cbAuto.data.proposals[0];
+  const pressed = () => /background:(#\w+)" aria-pressed="true"/.exec(context.cbAutoColoursHtml(item))[1];
+  const sent = [];
+  Object.assign(context, { cbAutoRedrawCard: () => {}, drawColorBible: () => {}, loadColorBibleData: () => {}, postJson: async (_url, body) => { sent.push(body); return { ok: true }; } });
+  const draft = context.cbAutoDraft(item);
+  draft.name = 'Tree';
+  assert.equal(pressed(), '#5f7044');
+  await context.cbAutoDecide('a', 'accept');
+  assert.deepEqual([sent[0].colour, sent[0].colour_shot], ['#5f7044', null]);
+  draft.name = 'Oak';
+  assert.equal(pressed(), '#123456');
+  context.cbAutoPickShot('a', 3);
+  assert.equal(pressed(), '#203080');
+  context.cbAutoPickUsual('a');
+  assert.equal(pressed(), '#5f7044');
 });
 
 test('names typed by people and files are shown as text', () => {

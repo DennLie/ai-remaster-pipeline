@@ -65,8 +65,8 @@ Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
 4. **Pflanzen werden durch das Angleichen brauner.** In der Zaunszene bleibt nur etwa die Hälfte des Grüns.
 5. **Einzelne falsche Farben in *Neighbors*:** eine gelbliche Hauswand in Szene 19, eine unscharfe bläuliche Frau in Szene 29.
    Der Rasen im Stadion ist zu rötlich.
-6. **Farb-Bibel-Suche:** „Zaun“ und „Ziegelwand“ fehlen in der Wortliste (`CB_THINGS` in
-   `ai_remaster_gui/static/js/color-bible-autofill.js`).
+6. **Farb-Bibel-Suche:** ARP liest jetzt selbst aus den Bildern, was in einem Film vorkommt (`ai_remaster_gui/things_in_film.py`). Offen:
+   Ohne SAM 2.1 dauert das auf dem Prozessor lange, und auf einem ganzen Film ist es noch nicht gelaufen.
 7. **Ein von Hand verbessertes Farbbild** überträgt sich nur auf Bilder desselben Ausschnitts, noch nicht auf andere
    Kamerapositionen. DINOv2 könnte das leisten.
 8. **Abgleich der Farbbilder** (`scripts/match_stills.py`) ist auf dem Prozessor langsam. Er läuft nach dem Einigen und macht das

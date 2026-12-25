@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", choices=("find", "masks"))
     parser.add_argument("--manifest", default="", help="Shot list; default: the one chosen in ARP")
-    parser.add_argument("--labels", default=autofill.DEFAULT_LABELS, help="What to look for, separated by commas; 'clothes' means the clothes of each person")
+    parser.add_argument("--labels", default=autofill.DEFAULT_LABELS, help="What to look for, separated by commas; '*' means what the film itself shows, 'clothes' the clothes of each person, '-hat' no hats")
     parser.add_argument("--no-recognition", action="store_true", help="Use only masks and drawings that exist already")
     parser.add_argument("--drawn", default="", help="Look only for the object drawn under this name")
     args = parser.parse_args(argv)

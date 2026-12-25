@@ -133,7 +133,7 @@ test('the page of temporary files names groups and sizes, single files only on r
 test('things to look for are ticked in plain words, the recognition gets the English ones', () => {
   const { context } = setup(['color-bible-autofill.js'], { selectTab() {} });
   vm.runInContext("cbAuto.data = { labels: 'clothes, piano' }", context);
-  assert.match(context.cbAutoThingsHtml(), /checked onchange="cbAutoLookFor\('clothes'[^>]*> Clothes/);
+  assert.match(context.cbAutoThingsHtml(), /checked onchange="cbAutoLookFor\('clothes'[^>]*> <span>Clothes/);
   context.cbAutoLookFor('car', true);
   context.cbAutoLookFor('clothes', false);
   assert.equal(vm.runInContext('cbAuto.labels', context), 'piano, car');

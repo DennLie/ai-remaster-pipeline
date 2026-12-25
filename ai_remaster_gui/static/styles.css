@@ -1639,6 +1639,9 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .cb-auto-things legend { padding:0; margin-bottom:6px; }
 .cb-auto-things label { display:flex; align-items:center; gap:7px; min-height:32px; margin:0; cursor:pointer; }
 .cb-auto-things input { width:auto; min-height:0; margin:0; }
+.cb-auto-things small { color:var(--muted); }
+.cb-auto-more { margin:0 0 12px; }
+.cb-auto-more > summary { cursor:pointer; padding:6px 0; }
 .cb-auto-find { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
 .cb-auto-find label { flex:1 1 260px; max-width:520px; margin:0; }
 .cb-auto-find :is(input, button), .cb-draw-bar :is(input, button) { margin:0; }

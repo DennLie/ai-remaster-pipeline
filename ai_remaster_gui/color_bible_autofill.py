@@ -35,16 +35,19 @@ from .paths import rel, resolve, safe_stem
 from .rle_masks import MaskObjectMetadata, ShotMaskArchive
 from .shot_masks import ShotSpan, add_to_archive, script, shot_clip, shot_spans
 from .still_matching import StillMatcher
+from .things_in_film import Thing, things_in_film
 
-# "clothes" stands for the clothes of each person; any other word is looked for as it is.
-DEFAULT_LABELS = "clothes"
+# "*" stands for the things that the stills themselves show most often, "clothes" for the clothes of each person. Any
+# other word is looked for as it is, and one with a "-" before it is left out although the film shows it.
+WHAT_THE_FILM_SHOWS = "*"
+DEFAULT_LABELS = f"{WHAT_THE_FILM_SHOWS}, clothes"
 
 # Measured on repeated camera setups of a feature: right finds were at 0.75 and above, wrong
 # ones at 0.47 and below. What lies between is offered, but not ticked.
 SURE, POSSIBLE = 0.70, 0.55
 # A setup rarely returns after more shots than this, and the search takes about a second per shot.
 NEIGHBOURS = 40
-_SMALLEST, _LARGEST = 0.002, 0.6
+_SMALLEST, _LARGEST = 0.002, 0.8  # a sky fills up to three quarters of a picture
 
 
 @dataclass(frozen=True)
@@ -137,6 +140,8 @@ class Autofill:
     jobs: list[MaskJob] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     updated_at: str = ""
+    labels: str = ""  # what was looked for last
+    seen: list[dict[str, Any]] = field(default_factory=list)  # the things that the film shows: word, stills, chosen
 
 
 @dataclass(frozen=True)
@@ -178,7 +183,7 @@ def load(space: Workspace) -> Autofill:
     data = json.loads(space.file.read_text(encoding="utf-8"))
     return Autofill(
         [Proposal(**{**item, "shots": [ProposalShot(**shot) for shot in item["shots"]]}) for item in data["proposals"]],
-        [MaskJob(**item) for item in data["jobs"]], data["notes"], data["updated_at"],
+        [MaskJob(**item) for item in data["jobs"]], data["notes"], data["updated_at"], data.get("labels", ""), data.get("seen", []),
     )
 
 
@@ -299,34 +304,59 @@ def approved_entries(space: Workspace, stills: Mapping[int, ShotStill]) -> Itera
             yield Region(number, PackedMask(mask), names[ref.entity_id], "entry", ref.entity_type, ref.entity_id, ref.variant_id or "")
 
 
-_RECOGNITION = 3  # raise it when the way objects are found changes, so that kept results are made again
+_RECOGNITION = 4  # raise it when the way objects are found changes, so that kept results are made again
+
+
+Recogniser = Callable[[list[dict[str, Any]], str], None]
+
+
+def _kept_for(space: Workspace, still: ShotStill, asked: Any) -> Path:
+    """The file that keeps what a model answered about a still. Another picture or another question has another file."""
+    question = hashlib.sha256(json.dumps(asked).encode()).hexdigest()[:8]
+    return space.folder / "recognised" / f"{hashlib.sha256(still.grey.read_bytes()).hexdigest()[:16]}_{question}.json"
+
+
+def things_shown(space: Workspace, stills: Mapping[int, ShotStill], recognise: Recogniser) -> list[Thing]:
+    """What the film shows, from a description of each still. Descriptions are kept as well."""
+    files = {number: _kept_for(space, still, "describe") for number, still in stills.items()}
+    missing = {path: str(stills[number].colour) for number, path in files.items() if not path.is_file()}
+    if missing:
+        recognise([{"image": image, "output": str(path)} for path, image in missing.items()], "describe")
+    return things_in_film({number: json.loads(path.read_text(encoding="utf-8")) for number, path in files.items() if path.is_file()})
+
+
+def words_for_stills(labels: Iterable[str], seen: Iterable[Thing], stills: Iterable[int]) -> dict[int, list[str]]:
+    """What to look for in each still. Asked for something that a still does not show, the model marks something else,
+    so a thing that the film shows is looked for only in the stills whose description names it."""
+    asked = {label.casefold(): label for label in labels}
+    shown = {thing.word: thing for thing in seen}
+    everywhere = [label for key, label in asked.items() if key != WHAT_THE_FILM_SHOWS and not key.startswith("-") and key not in shown]
+    itself = WHAT_THE_FILM_SHOWS in asked
+    somewhere = [thing for word, thing in shown.items() if word in asked or itself and thing.chosen and f"-{word}" not in asked]
+    return {number: everywhere + [thing.word for thing in somewhere if number in thing.stills] for number in stills}
 
 
 def recognised_objects(
-    space: Workspace, stills: Mapping[int, ShotStill], labels: list[str], recognise: Callable[[list[dict[str, str]], list[str]], None],
+    space: Workspace, stills: Mapping[int, ShotStill], words: Mapping[int, list[str]], recognise: Recogniser,
 ) -> Iterator[Region]:
     """Let a model mark objects in each still. Results are kept, so a second run only does new stills."""
-    asked = hashlib.sha256(json.dumps([_RECOGNITION, labels]).encode()).hexdigest()[:8]
-    lists = {
-        number: space.folder / "recognised" / f"{hashlib.sha256(still.grey.read_bytes()).hexdigest()[:16]}_{asked}.json"
-        for number, still in stills.items()
-    }
+    lists = {number: _kept_for(space, still, [_RECOGNITION, words[number]]) for number, still in stills.items() if words[number]}
     # In colour the model finds somewhat more people than in grey.
-    missing = {path: str(stills[number].colour) for number, path in lists.items() if not path.is_file()}
+    missing = {path: number for number, path in lists.items() if not path.is_file()}
     if missing:
-        recognise([{"image": image, "output": str(path)} for path, image in missing.items()], labels)
+        recognise([{"image": str(stills[number].colour), "output": str(path), "words": words[number]} for path, number in missing.items()], "")
     for number, path in lists.items():
         for item in json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []:
             yield Region(number, PackedMask(_read(path.with_name(item["file"]), cv2.IMREAD_GRAYSCALE)), item["label"], "recognised")
 
 
-def installed_recogniser(settings: Mapping[str, Any], say: Callable[[str], None] = print) -> Callable[[list[dict[str, str]], list[str]], None] | None:
+def installed_recogniser(settings: Mapping[str, Any], say: Callable[[str], None] = print) -> Recogniser | None:
     from .image_segmenters import DEFAULT_IMAGE_SEGMENTER_REGISTRY, find_objects_in_stills
 
     if not DEFAULT_IMAGE_SEGMENTER_REGISTRY.availability_info("florence2", settings=settings)["available"]:
         say("No object recognition is installed (Florence-2). Only masks and drawings that exist already are used.")
         return None
-    return lambda jobs, words: find_objects_in_stills(jobs, words, settings=settings)
+    return lambda jobs, step: find_objects_in_stills(jobs, (), settings=settings, step=step)
 
 
 def installed_tracker(settings: Mapping[str, Any]) -> Callable[..., Path] | None:
@@ -500,7 +530,7 @@ def _is_known(old: Proposal, new: Proposal, space: Workspace) -> bool:
 
 
 def find_objects(
-    settings: Mapping[str, Any], *, labels: Iterable[str] = (), recognise: Callable[[list[dict[str, str]], list[str]], None] | None = None,
+    settings: Mapping[str, Any], *, labels: Iterable[str] = (), recognise: Recogniser | None = None,
     drawn_only: str = "", manifest: str = "", say: Callable[[str], None] = print,
 ) -> Autofill:
     """Search the film and store what was found. Decisions made before stay as they are."""
@@ -520,6 +550,7 @@ def find_objects(
         for item in service.list_assignments(space.film_id):
             key = (item.entity_id, item.variant_id or "")
             assigned.setdefault(key, set()).update(range(item.valid_shot_range_start, item.valid_shot_range_end + 1))
+    looked_for: tuple[str, list[Thing]] | None = None
     regions = list(drawn_objects(space, stills))
     if drawn_only:
         regions = [item for item in regions if item.label == drawn_only]
@@ -527,8 +558,11 @@ def find_objects(
         regions += [*masks_of_shots(space, stills, spans), *approved_entries(space, stills)]
         wanted = [label for label in dict.fromkeys(part.strip() for part in labels) if label]
         if recognise is not None and wanted:
-            say(f"Look for {', '.join(wanted)} in {len(stills)} still(s)")
-            regions += recognised_objects(space, stills, wanted, recognise)
+            say(f"Look at what {len(stills)} still(s) show")
+            looked_for = ", ".join(wanted), things_shown(space, stills, recognise)
+            words = words_for_stills(wanted, looked_for[1], stills)
+            say(f"Look for {', '.join(dict.fromkeys(word for listed in words.values() for word in listed))} in {len(stills)} still(s)")
+            regions += recognised_objects(space, stills, words, recognise)
     say(f"{len(regions)} marked object(s); looking for them in the other shots")
     new = build_proposals(
         space, regions, stills, progress=lambda index, count: say(f"Object {index + 1}/{count}"),
@@ -541,16 +575,20 @@ def find_objects(
         if item.entity_id:
             item.shots = shots
         with_open_question.append(item)
-    return _store_found(space, with_open_question, notes, keep_open=bool(drawn_only))
+    return _store_found(space, with_open_question, notes, bool(drawn_only), looked_for)
 
 
-def _store_found(space: Workspace, new: list[Proposal], notes: list[str], keep_open: bool) -> Autofill:
+def _store_found(
+    space: Workspace, new: list[Proposal], notes: list[str], keep_open: bool, looked_for: tuple[str, list[Thing]] | None,
+) -> Autofill:
     with _editing(space) as content:
         decided = [item for item in content.proposals if item.status != "open"]
         kept = [item for item in content.proposals if item.status == "open" and keep_open and not any(_is_known(item, other, space) for other in new)]
         fresh = [item for item in new if item.entity_id or not any(_is_known(item, old, space) for old in decided)]
         content.proposals = [*fresh, *kept, *decided]
         content.notes = notes
+        if looked_for:
+            content.labels, content.seen = looked_for[0], [asdict(thing) for thing in looked_for[1]]
         _drop_unused_pictures(space, content)
     return content
 

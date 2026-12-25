@@ -23,11 +23,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import colorize_video  # noqa: E402
 
-from ai_remaster_gui import color_bible_autofill as autofill, image_segmenters, state  # noqa: E402
+from ai_remaster_gui import color_bible_autofill as autofill, color_bible_autofill_api as autofill_api, image_segmenters, state  # noqa: E402
 from ai_remaster_gui.color_bible_service import ColorBibleService  # noqa: E402
 from ai_remaster_gui.http_handler import Handler  # noqa: E402
 from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive  # noqa: E402
 from ai_remaster_gui.still_matching import StillMatcher  # noqa: E402
+from ai_remaster_gui.things_in_film import things_in_film, things_named  # noqa: E402
 
 WIDTH, HEIGHT, SHOT, STILL = 320, 180, 6, 2
 SIZE = (70, 60)
@@ -60,6 +61,7 @@ def overlap(first: np.ndarray, second: np.ndarray) -> float:
 class Film(unittest.TestCase):
     """Shots 0 and 2 come from the same camera setup; shot 1 shows the jacket from behind. It moves 2 pixels a frame."""
 
+    descriptions = ("A man.",) * 3
     SETUPS, LEFTS, COLOURS = (1, 2, 1), (60, 200, 90), (RED, BLUE, BLUE)
 
     def setUp(self) -> None:
@@ -103,11 +105,17 @@ class Film(unittest.TestCase):
         return area(self.LEFTS[shot] + 2 * frame)
 
     def recognise(self, *shots: int):
-        """A recognition model that knows the jacket in these shots."""
+        """A recognition model that knows the jacket in these shots, and describes every shot in the same words."""
         self.asked: list[str] = []
+        self.looked_for: list[list[str]] = []
 
-        def run(jobs, words) -> None:
+        def run(jobs, step) -> None:
             for job in jobs:
+                if step == "describe":
+                    Path(job["output"]).parent.mkdir(parents=True, exist_ok=True)
+                    Path(job["output"]).write_text(json.dumps(self.descriptions[int(Path(job["image"]).stem[-1])]), encoding="utf-8")
+                    continue
+                self.looked_for.append(job["words"])
                 self.asked.append(Path(job["image"]).stem)
                 shot = int(Path(job["image"]).stem[-1])
                 listed = Path(job["output"])
@@ -115,7 +123,7 @@ class Film(unittest.TestCase):
                 entries = []
                 if shot in shots:
                     cv2.imwrite(str(listed.with_name(f"{listed.stem}_00.png")), self.truth(shot))
-                    entries = [{"label": words[0], "file": f"{listed.stem}_00.png"}]
+                    entries = [{"label": job["words"][0], "file": f"{listed.stem}_00.png"}]
                 listed.write_text(json.dumps(entries), encoding="utf-8")
 
         return run
@@ -274,6 +282,50 @@ class DecideTests(Film):
         self.assertEqual(self.find(0).proposals[0].status, "open")
 
 
+class SeenTests(Film):
+    descriptions = ("A man leans on a fence.", "The dog sits next to a wooden fence.", "There is a dog, and the road is empty.")
+
+    def test_a_thing_is_looked_for_only_where_the_description_names_it(self) -> None:
+        """Asked for something that a still does not show, the model marks something else."""
+        def search(*labels: str) -> list[list[str]]:
+            autofill.find_objects(self.settings, labels=labels, recognise=self.recognise(), say=lambda _text: None)
+            return self.looked_for
+
+        self.assertEqual(search("*", "clothes"), [["clothes", "fence"], ["clothes", "fence", "dog"], ["clothes", "dog"]])
+        kept = autofill.load(autofill.workspace(self.settings))
+        self.assertEqual((kept.labels, [(item["word"], item["stills"]) for item in kept.seen if item["chosen"]]),
+                         ("*, clothes", [("fence", [0, 1]), ("dog", [1, 2])]))
+        self.assertEqual(search("*", "-dog", "piano"), [["piano", "fence"], ["piano", "fence"], ["piano"]])
+        self.assertEqual(search("dog"), [["dog"], ["dog"]])
+        self.assertEqual(search("dog"), [])  # what is known is not asked again
+
+
+class ThingsInFilmTests(unittest.TestCase):
+    def test_things_are_read_from_a_description(self) -> None:
+        self.assertEqual(things_named(
+            "The image is a black and white photograph of a man standing in front of a wooden fence. He is wearing a hat and holding two large buckets"
+            " in his left hand. In the background, there are trees, several benches and a brick building. The sky is overcast and dramatic."
+        ), ["fence", "hat", "bucket", "tree", "bench", "brick building", "sky"])
+
+    def test_the_most_frequent_things_of_a_film_are_chosen(self) -> None:
+        texts = ["There is a ship and a goat."] + ["There is a ship, a shirt and a sidewalk."] * 3 + ["A dog and a boat."] * 2
+        found = {item.word: (len(item.stills), item.chosen) for item in things_in_film(dict(enumerate(texts)))}
+        # The goat was named only once; clothes are found with their persons, and nobody decides on the ground.
+        self.assertEqual(found, {"boat": (6, True), "shirt": (3, False), "sidewalk": (3, False), "dog": (2, True)})
+
+
+class UsualColourTests(unittest.TestCase):
+    def usual(self, label: str, lab: list[float], entity: str = "") -> dict | None:
+        shot = autofill.ProposalShot(0, 0, "m", "s", "c", lab, "#000000", "recognised")
+        return autofill_api._usual_colour(autofill.Proposal("a", label, [shot], 0, 0.0, 1.0, entity_id=entity))
+
+    def test_a_brown_tree_is_offered_green_first_and_a_green_one_stays(self) -> None:
+        brown, green = self.usual("tree", [40, 10, 25]), self.usual("Tree", [45, -11, 22])
+        self.assertEqual((brown["first"], green["first"], brown["colour"]), (True, False, "#5f7044"))
+        self.assertIsNone(self.usual("fence", [40, 10, 25]))
+        self.assertIsNone(self.usual("tree", [40, 10, 25], entity="obj_tree"))  # somebody has decided already
+
+
 class MaskTests(Film):
     def test_a_second_object_does_not_replace_the_first(self) -> None:
         [proposal] = self.find(0).proposals
@@ -414,6 +466,12 @@ class RecognitionTests(unittest.TestCase):
         self.assert_only_clothes(self.clothes(place=behind)[0][1])
         self.assert_only_clothes(self.clothes(person=behind)[0][1])
         self.assertEqual(self.clothes(person=behind, place=behind), [])
+
+    def test_a_door_in_a_house_is_a_thing_of_its_own(self) -> None:
+        house, building = [10, 10, 190, 10, 190, 90, 10, 90], [12, 10, 190, 10, 190, 90, 12, 90]
+        backend = self.florence(house=house, building=building, door=[80, 50, 100, 50, 100, 90, 80, 90])
+        found = backend.find_objects(np.zeros((100, 200, 3), dtype=np.uint8), ["house", "door", "building"])
+        self.assertEqual([word for word, _mask in found], ["house", "door"])  # "building" is the house once more
 
     def stills(self) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
         """Run both steps on two stills as the program does; returns the jobs and the written lists."""
