@@ -244,6 +244,8 @@ def new_job() -> Path:
 
 
 def start(args: argparse.Namespace) -> dict[str, Any]:
+    if not 0 <= args.batch_overlap < args.batch_size:
+        raise Refused("bad_arguments", "--batch-overlap has to be smaller than --batch-size.")
     named = args.comfy_url or load_local_config().get("upscale_comfy_urls", "").split()
     if not 1 <= len(named) <= 2 or len(args.comfy_output) > len(named):
         raise Refused("bad_arguments", "Give one or two --comfy-url, or set upscale_comfy_urls. At most one --comfy-output for each, in the same order.")
@@ -319,6 +321,7 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
             "--input", str(source), "--output", str(output), "--method", "seedvr2", "--seedvr2-model", MODEL,
             "--target-width", str(width), "--target-height", str(height),
             "--comfy-url", places[0]["url"], "--comfy-dir", str(comfy_dir), "--comfy-output-root", places[0]["output_root"],
+            "--seedvr2-batch-size", str(args.batch_size), "--seedvr2-temporal-overlap", str(args.batch_overlap),
             "--keep-comfy-loaded",  # never /free
         ],
     })
@@ -484,6 +487,8 @@ def build_parser() -> argparse.ArgumentParser:
     begin.add_argument("--comfy-dir", default=load_local_config().get("comfy_dir", ""), help="Folder of that ComfyUI. Default: the one in the settings of ARP.")
     begin.add_argument("--comfy-output", action="append", default=[], help="Its output folder, once for each address. Default: the one it was started with.")
     begin.add_argument("--height", type=int, choices=[720, 1080, 1440, 2160], default=1080, help="Height of the finished film; the width follows.")
+    begin.add_argument("--batch-size", type=int, choices=range(5, 46, 4), default=5, metavar="FRAMES", help="Frames that SeedVR2 works on together: 5, 9, 13 ... 45. More needs more memory.")
+    begin.add_argument("--batch-overlap", type=int, choices=range(17), default=0, metavar="FRAMES", help="Frames that two of these batches share and blend, 0 to 16.")
     begin.add_argument("--output", default="", help="The finished film (.mp4). An existing file is never replaced.")
     status = commands.add_parser("status", help="How far a job is. Asks only the job's files, never ComfyUI.")
     status.add_argument("job", nargs="?", help="Number of the job. Default: the newest.")

@@ -152,7 +152,7 @@ def bench(tmp_path: Path):
     for name in ("seedvr2_ema_3b_fp16.safetensors", "ema_vae_fp16.safetensors"):
         (comfy_dir / "models" / "SEEDVR2" / name).touch()
     film = tmp_path / "film.mp4"
-    subprocess.run([find_ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=24:d=0.5", "-c:v", "libx264", str(film)], check=True)
+    subprocess.run([find_ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=24", "-frames:v", "10", "-c:v", "libx264", str(film)], check=True)
     comfy = FakeComfy(comfy_dir)
     comfy.argv = ["main.py", "--port", str(comfy.port), "--output-directory", str(comfy.results)]
     env = {**os.environ, "ARP_UPSCALE_JOBS": str(tmp_path / "jobs"), "HTTP_PROXY": "http://127.0.0.1:8188", "http_proxy": "http://127.0.0.1:8188"}
@@ -205,7 +205,37 @@ def test_a_job_runs_to_the_end_and_asks_only_the_given_address(bench, protected)
     assert path == "/prompt"
     assert body["prompt"]["2"]["inputs"]["model"] == "seedvr2_ema_3b_fp16.safetensors"
     assert protected == []
+    node = body["prompt"]["4"]["inputs"]
+    assert (node["batch_size"], node["temporal_overlap"]) == (5, 0)
     assert bench.begin()["error"] == "output_exists"
+
+
+def test_the_batches_of_seedvr2_can_be_chosen(bench) -> None:
+    bench.long_film(3)  # 24 frames: 13 + 10 are one section, and the last frame needs another
+    assert bench.begin("--batch-size", "5", "--batch-overlap", "5")["error"] == "bad_arguments"
+    bench.begin("--batch-size", "13", "--batch-overlap", "3")
+    finish(bench)
+    nodes = [body["prompt"]["4"]["inputs"] for _path, body in bench.comfy.posts()]
+    assert [(node["batch_size"], node["temporal_overlap"]) for node in nodes] == [(13, 3)] * 2
+    assert video_info(bench.output)["frames"] == 24
+
+
+def test_the_measurement_finds_a_double_exposure_and_a_step() -> None:
+    import numpy as np
+
+    sys.path.insert(0, str(ROOT / "benchmarks" / "messwerkzeuge"))
+    import gruppen
+
+    film = np.full((12, 360, 480), 40, np.float32)
+    for index in range(12):
+        film[index, 100:200, 30 * (index // 2) + 20:][:, :60] = 200  # every picture is shown twice
+    assert gruppen.measure(film, film)["geist"] == 0 and gruppen.measure(film, film)["sprung"] == 0
+    result = film.copy()
+    result[6] = 0.7 * film[6] + 0.3 * film[5]
+    result[9] += 6
+    found = gruppen.measure(film, result)
+    assert (found["geist"], found["geist_bild"]) == (0.3, 6)
+    assert found["wiederholt"] == 6 and found["sprung_max"] > 4
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:8188", "http://localhost:8188/", "http://127.0.0.1:08188", "http://[::1]:8188"])

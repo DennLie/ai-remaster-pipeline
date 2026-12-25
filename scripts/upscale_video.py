@@ -301,6 +301,9 @@ def signature(args: argparse.Namespace, source: Path, output_width: int, output_
             "comfy_url": args.comfy_url,
             "model": args.seedvr2_model,
             "batch_size": args.seedvr2_batch_size,
+            "temporal_overlap": args.seedvr2_temporal_overlap,
+            # Films from before this have double exposures where a section ended in part of a batch.
+            "whole_batches": True,
             "color_correction": args.seedvr2_color_correction,
             "input_noise_scale": args.seedvr2_input_noise_scale,
             "latent_noise_scale": args.seedvr2_latent_noise_scale,
@@ -384,6 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--flashvsr-seed", type=int, default=0)
     parser.add_argument("--seedvr2-model", default=DEFAULT_SEEDVR2_MODEL)
     parser.add_argument("--seedvr2-batch-size", type=int, default=5, help="Frames per SeedVR2 batch. Values in the 4n+1 sequence (1, 5, 9, ...) are supported; at least 5 enables temporal consistency.")
+    parser.add_argument("--seedvr2-temporal-overlap", type=int, default=0, help="Frames that two batches share and blend, 0-16 and fewer than a batch. Softens the step from batch to batch and takes longer.")
     parser.add_argument("--seedvr2-color-correction", choices=["wavelet", "adain", "none"], default="wavelet")
     parser.add_argument("--seedvr2-input-noise-scale", type=float, default=0.0)
     parser.add_argument("--seedvr2-latent-noise-scale", type=float, default=0.0)
@@ -743,7 +747,7 @@ def seedvr2_prompt(
             "max_resolution": 0,
             "batch_size": int(args.seedvr2_batch_size),
             "uniform_batch_size": False,
-            "temporal_overlap": 0,
+            "temporal_overlap": int(args.seedvr2_temporal_overlap),
             "prepend_frames": 0,
             "color_correction": args.seedvr2_color_correction,
             "input_noise_scale": float(args.seedvr2_input_noise_scale),
@@ -1975,22 +1979,37 @@ def lanczos_upscale_run(ffmpeg: str, source: Path, output: Path, width: int, hei
     partial.unlink(missing_ok=True)
 
 
-def chunk_ranges(total_frames: int, fps: float, chunk_seconds: float, overlap_frames: int) -> list[tuple[int, int, int]]:
-    if total_frames <= 0 or fps <= 0 or chunk_seconds <= 0:
+def chunk_ranges(
+    total_frames: int, fps: float, chunk_seconds: float, overlap_frames: int, batch: int = 1, batch_overlap: int = 0,
+) -> list[tuple[int, int, int]]:
+    """The sections of a film as (first frame, end, frames to drop at the front).
+
+    A model that works through a section in batches gets only sections of whole batches: of the two
+    frames left over at the end of one, SeedVR2 made a double exposure. The room for that comes from
+    the frames before a section, which are dropped again.
+    """
+    step = max(1, batch - batch_overlap)
+
+    def whole(frames: int, up: bool) -> int:
+        steps = max(0, frames - batch)
+        return batch + step * (-(-steps // step) if up else steps // step)
+
+    if total_frames <= 0 or fps <= 0 or total_frames < batch:
         return [(0, 0, total_frames)]
-    chunk_frames = max(1, int(round(chunk_seconds * fps)))
+    chunk_frames = whole(max(1, int(round(chunk_seconds * fps))), up=True) if chunk_seconds > 0 else total_frames
     if chunk_frames >= total_frames:
-        return [(0, 0, total_frames)]
+        chunk_frames = whole(total_frames, up=False)
+        if chunk_frames == total_frames:
+            return [(0, 0, total_frames)]
     overlap = max(0, min(int(overlap_frames), chunk_frames - 1))
-    ranges: list[tuple[int, int, int]] = []
-    start = 0
+    ranges = [(0, chunk_frames, 0)]
+    start = chunk_frames
     while start < total_frames:
         end = min(total_frames, start + chunk_frames)
-        source_start = max(0, start - overlap)
-        trim_start = start - source_start
-        ranges.append((source_start, end, trim_start))
-        if end >= total_frames:
-            break
+        length = whole(end - start + overlap, up=True)
+        if length > end:
+            length = whole(end, up=False)
+        ranges.append((end - length, end, start - (end - length)))
         start = end
     return ranges
 
@@ -2184,7 +2203,8 @@ def chunked_standard_upscale_run(
     ffmpeg = find_ffmpeg(args.ffmpeg)
     audio_source = audio_source or source
     fps = args.fps or float(info["fps"])
-    ranges = chunk_ranges(int(info["frames"]), fps, args.chunk_seconds, args.overlap_frames)
+    batches = (args.seedvr2_batch_size, args.seedvr2_temporal_overlap) if method == "seedvr2" else (1, 0)
+    ranges = chunk_ranges(int(info["frames"]), fps, args.chunk_seconds, args.overlap_frames, *batches)
     if len(ranges) <= 1:
         raw_partial = output.with_suffix(output.suffix + f".{method}.partial" + output.suffix)
         final_partial = output.with_suffix(output.suffix + ".partial" + output.suffix)
@@ -2453,6 +2473,8 @@ def run(args: argparse.Namespace) -> int:
     if backend == "seedvr2":
         if args.seedvr2_batch_size < 1 or (args.seedvr2_batch_size - 1) % 4 != 0:
             raise ValueError("SeedVR2 batch size must use the 4n+1 sequence: 1, 5, 9, 13, ...")
+        if not 0 <= args.seedvr2_temporal_overlap <= min(16, args.seedvr2_batch_size - 1):
+            raise ValueError("SeedVR2 batches can share 0 to 16 frames, and fewer than a batch has.")
         if args.seedvr2_vae_tile_overlap >= args.seedvr2_vae_tile_size:
             raise ValueError("SeedVR2 VAE tile overlap must be smaller than the tile size.")
     delivery_width, delivery_height = delivery_dimensions(args, output_width, output_height)
