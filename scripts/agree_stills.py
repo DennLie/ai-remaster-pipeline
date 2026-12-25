@@ -26,9 +26,9 @@ NEAR = 100  # stills that are compared, the nearest ones in the film first
 BLOCK = 200  # new stills that agree at a time; the next ones follow those before them
 ROUNDS = 10
 
-# From trials with 31 scenes of a silent film and nine things in them marked by hand. Their colours were 5.0 apart in
-# CIE Lab, and are 2.1 apart now. Plants went brown when unlike things had more say.
-LIKENESS = 0.25  # how fast the say of a place shrinks with its unlikeness, which is 0 to 2
+# From trials with 31 scenes of a silent film and nine things in them marked by hand. Their colours were 4.6 apart in
+# CIE Lab, and are 1.1 apart now. Plants went brown when unlike things had more say.
+LIKENESS = 0.2  # how fast the say of a place shrinks with its unlikeness, which is 0 to 2
 LIGHT = 25.0  # the same for its lightness
 OWN_SAY = 0.15  # of the colour that the still itself had, where a scene that shows the very same has 1
 OUTLIER = 6.0  # colours further apart than this count less and less, so that most decide and not the average
@@ -106,9 +106,12 @@ def _settle(views: list[_View], known: list[_View]) -> None:
     for _ in range(ROUNDS):
         for view, others, (best, say, unlike) in filter(None, found):
             theirs = torch.cat([other.now for other in others])[best]
-            apart = ((theirs - view.now[:, None]) ** 2).sum(-1)
+            # In one light the colours of dark things lie far apart, although hardly anybody sees it. There a model
+            # only guesses: such a difference is no reason for doubt, and the still's own colour has less say.
+            seen = ((view.light[:, None] + 16) / 66).clamp(max=1) ** 2
+            apart = seen * ((theirs - view.now[:, None]) ** 2).sum(-1)
             say = say * torch.exp(-unlike * apart / (0.6 * DOUBT**2)) / (1 + apart / OUTLIER**2)
-            own = OWN_SAY / (1 + ((view.colour - view.now) ** 2).sum(-1, keepdim=True) / OUTLIER**2)
+            own = OWN_SAY * seen / (1 + ((view.colour - view.now) ** 2).sum(-1, keepdim=True) / OUTLIER**2)
             view.now = (own * view.colour + (say[..., None] * theirs).sum(1)) / (own + say.sum(1, keepdim=True))
 
 

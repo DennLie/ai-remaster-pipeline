@@ -62,6 +62,28 @@ class AgreeTests(unittest.TestCase):
             self.assertLess(float(np.hypot(*(self.colour(still, slice(340, 420)) - usual))), 9, still.path.name)
         self.assertLess(float(np.abs(Still(stills[2].path).lab[..., 0] - before).mean()), 1)  # brightness stays
 
+    def test_a_dark_thing_agrees_also_where_it_is_only_half_recognised(self) -> None:
+        # Two colours that hardly differ in the dark are a guess of the model, and no sign of two things.
+        def coat(shot: int, colour: tuple[int, int]) -> Still:
+            lab = np.zeros((240, 320, 3), np.float32)
+            lab[:120], lab[120:] = (SKY / 2.55, *BLUE), (12, *colour)
+            path = self.folder / f"{shot}.png"
+            cv2.imwrite(str(path), np.round(np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), 0, 1) * 255).astype(np.uint8))
+            return Still(path, shot, shot * 24)
+
+        shots = iter(range(5))
+
+        def half_sure(grey: np.ndarray) -> torch.Tensor:
+            looks = torch.eye(7)[describe(grey).argmax(1).clamp(max=1)]
+            looks[looks[:, 0] == 1] = 0.87 * torch.eye(7)[0] + 0.5 * torch.eye(7)[2 + next(shots)]
+            return looks
+
+        stills = [coat(shot, (9, -9) if shot == 2 else (5, 5)) for shot in range(5)]
+        with redirect_stdout(io.StringIO()):
+            agree_stills.agree(stills, [], half_sure, torch.device("cpu"))
+        usual, changed = (self.colour(stills[shot], slice(340, 420)) for shot in (0, 2))
+        self.assertLess(float(np.hypot(*(changed - usual))), 4)
+
     def test_unlike_things_do_not_share_a_colour(self) -> None:
         stills = [self.still(shot, YELLOW) for shot in range(4)]
         sky = self.colour(stills[0], slice(5, 90))
