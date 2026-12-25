@@ -4,9 +4,13 @@
     python scripts/upscale_job.py status 1
     python scripts/upscale_job.py cancel 1
 
-Made for a computer that runs a second ComfyUI for something else. The address is always given, port
-8188 is refused, and only the given address is ever asked (see comfy_guard.py). The command does not
-start ComfyUI, unloads no models, downloads nothing, and cancels only its own work.
+Made for a computer whose ComfyUI also do other work. The address comes from the call or from
+"upscale_comfy_urls" in .ai_remaster_config.json, never from a default, and only that address is ever
+asked (see comfy_guard.py). The command does not start ComfyUI, unloads no models, downloads nothing,
+and cancels only its own work.
+
+With two addresses the sections of the film are shared between them. A ComfyUI that is busy with other
+work gets none and is named in the answer. Port 8188 is refused unless it is one of two named addresses.
 
 Every call prints one JSON object. "ok" says whether the call worked; the exit code is 0 or 2.
 """
@@ -71,13 +75,50 @@ def write_state(folder: Path, state: str, message: str = "") -> None:
     write_json(folder / "state.json", {"state": state, "message": message, "updated": time.time()})
 
 
-def sent_prompts(folder: Path) -> tuple[set[str], set[str]]:
+def addresses(job: dict[str, Any]) -> list[dict[str, str]]:
+    return job.get("addresses") or [{"url": job["url"]}]
+
+
+def sent_prompts(folder: Path, url: str, main: str) -> tuple[set[str], set[str]]:
+    """The prompt and client ids that were sent to ``url``. A line without an address means the main one."""
     try:
         lines = (folder / "prompts.txt").read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return set(), set()
-    pairs = [line.split() for line in lines if len(line.split()) == 2]
-    return {prompt for prompt, _client in pairs}, {client for _prompt, client in pairs}
+    sent = [[*line.split(), main][:3] for line in lines if len(line.split()) >= 2]
+    return {prompt for prompt, _client, place in sent if place == url}, {client for _prompt, client, place in sent if place == url}
+
+
+def busy_note(busy: list[str], used: list[str]) -> str:
+    """One sentence for the person about every ComfyUI that does something else."""
+    if not busy:
+        return ""
+    others = [url for url in used if url not in busy]
+    rest = f"The job runs on {others[0]} alone." if others else "The job waits until it is free."
+    return f"{' and '.join(busy)} is busy with other work. {rest}"
+
+
+def cancel_everywhere(folder: Path, job: dict[str, Any], own: set[str], beat: Any = lambda: None, wait: float = 1800.0) -> str:
+    """Take what the job sent out of each ComfyUI, at the same time. Returns what is left to say."""
+    main = addresses(job)[0]["url"]
+    left: dict[str, str] = {}
+    helpers = []
+    for place in addresses(job):
+        prompts, clients = sent_prompts(folder, place["url"], main)
+        if not prompts:
+            continue
+        own.update(prompts)
+
+        def cancel(url: str = place["url"], prompts: set[str] = prompts, clients: set[str] = clients) -> None:
+            left[url] = comfy_guard.cancel_own(url, own, prompts, clients, wait)
+
+        helpers.append(threading.Thread(target=cancel, daemon=True))
+    for helper in helpers:
+        helper.start()
+    while any(helper.is_alive() for helper in helpers):
+        beat()
+        time.sleep(1)
+    return " ".join(f"{url}: {text}" for url, text in left.items() if text)
 
 
 def current_state(folder: Path) -> dict[str, Any]:
@@ -115,7 +156,12 @@ def job_folder(number: str | None) -> Path:
 def report(folder: Path) -> dict[str, Any]:
     state = current_state(folder)
     job = read_json(folder / "job.json")
-    result = {"job": int(folder.name), "state": state["state"], "percent": 0, "message": state.get("message", ""), "output": job.get("output", ""), "log": str(folder / "log.txt")}
+    used = [place["url"] for place in addresses(job)] if job else []
+    notes = read_json(folder / "notes.json") or {"busy": job.get("busy", []), "failed": []}
+    busy = notes["busy"] if state["state"] not in FINISHED else []
+    failed = [f"No further sections go to {url}: {text}" for url, text in notes["failed"]] if state["state"] not in FINISHED else []
+    message = " ".join(filter(None, [state.get("message", ""), busy_note(busy, used), *failed]))
+    result = {"job": int(folder.name), "state": state["state"], "percent": 0, "message": message, "comfy": used, "busy": busy, "output": job.get("output", ""), "log": str(folder / "log.txt")}
     if state["state"] == "done":
         result["percent"] = 100
     else:
@@ -139,8 +185,8 @@ def _argument(argv: list[Any], name: str) -> str | None:
     return None
 
 
-def check_comfy(url: str, comfy_dir: Path, output_root: str) -> Path:
-    """Refuse everything that would only fail later or touch others. Returns ComfyUI's output folder."""
+def check_comfy(url: str, comfy_dir: Path, output_root: str, released: bool = False) -> tuple[Path, str]:
+    """Refuse everything that would only fail later or touch others. Returns ComfyUI's output folder and port."""
     from model_paths import resolve_comfy_model_path
     from upscale_video import default_from_spec
 
@@ -154,7 +200,8 @@ def check_comfy(url: str, comfy_dir: Path, output_root: str) -> Path:
         raise Refused("comfy_unreachable", f"{url} answers, but not like ComfyUI.")
 
     argv = (stats.get("system") or {}).get("argv") or []
-    if argv and (_argument(argv, "--port") or str(comfy_guard.PROTECTED_PORT)) == str(comfy_guard.PROTECTED_PORT):
+    port = (_argument(argv, "--port") or str(comfy_guard.PROTECTED_PORT)) if argv else ""
+    if port == str(comfy_guard.PROTECTED_PORT) and not released:
         raise Refused("protected_port", f"{url} leads to the ComfyUI on port {comfy_guard.PROTECTED_PORT}, which is protected. No work was sent.")
     if queue.get("queue_running") or queue.get("queue_pending"):
         raise Refused("comfy_busy", f"ComfyUI at {url} is working on something else. Try again when it is finished.")
@@ -176,7 +223,7 @@ def check_comfy(url: str, comfy_dir: Path, output_root: str) -> Path:
     results = resolve_path(output_root) if output_root else comfy_dir / (_argument(argv, "--output-directory") or base_dir / "output")
     if not results.is_dir():
         raise Refused("comfy_folder", f"The output folder of ComfyUI was not found: {results}. Give it with --comfy-output.")
-    return results
+    return results, port
 
 
 def new_job() -> Path:
@@ -197,14 +244,21 @@ def new_job() -> Path:
 
 
 def start(args: argparse.Namespace) -> dict[str, Any]:
+    named = args.comfy_url or load_local_config().get("upscale_comfy_urls", "").split()
+    if not 1 <= len(named) <= 2 or len(args.comfy_output) > len(named):
+        raise Refused("bad_arguments", "Give one or two --comfy-url, or set upscale_comfy_urls. At most one --comfy-output for each, in the same order.")
     try:
-        url = comfy_guard.checked_url(args.comfy_url)
+        # On its own, 8188 is more likely a slip than a choice.
+        urls = [comfy_guard.checked_url(text, released=len(named) == 2) for text in named]
     except ValueError as exc:
         raise Refused("protected_port" if f"Port {comfy_guard.PROTECTED_PORT} " in str(exc) else "bad_address", str(exc)) from exc
+    if len(set(urls)) < len(urls):
+        raise Refused("bad_address", "The two addresses are the same.")
+    released = any(url.endswith(f":{comfy_guard.PROTECTED_PORT}") for url in urls)
     try:
-        comfy_guard.install(url)
+        comfy_guard.install(urls, released=released)
     except OSError as exc:
-        raise Refused("bad_address", f"The address {url} was not found.") from exc
+        raise Refused("bad_address", f"An address was not found: {', '.join(urls)}") from exc
 
     from common import video_info
     from upscale_video import default_output, fit_dimensions
@@ -222,7 +276,21 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     comfy_dir = Path(args.comfy_dir).expanduser().resolve()
     if not (comfy_dir / "main.py").is_file():
         raise Refused("comfy_folder", f"There is no ComfyUI in {comfy_dir}.")
-    comfy_output = check_comfy(url, comfy_dir, args.comfy_output)
+    places, ports, busy = [], [], []
+    for index, url in enumerate(urls):
+        try:
+            results, port = check_comfy(url, comfy_dir, args.comfy_output[index] if index < len(args.comfy_output) else "", released=released)
+        except Refused as exc:
+            if exc.code != "comfy_busy":
+                raise
+            busy.append(url)
+            continue
+        if port and port in ports:
+            raise Refused("bad_address", "The two addresses lead to the same ComfyUI.")
+        ports.append(port)
+        places.append({"url": url, "output_root": str(results)})
+    if not places:
+        raise Refused("comfy_busy", f"{' and '.join(busy)} is busy with other work. Nothing was started. Try again when it is finished.")
 
     output = Path(args.output).expanduser().resolve() if args.output else None
     if output and output.exists():
@@ -237,12 +305,14 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
         while output.exists():  # the job folders were cleared, so the numbers began again
             output = output.with_name(f"{output.stem}_new{output.suffix}")
     write_json(folder / "job.json", {
-        "url": url,
+        "addresses": places,
+        "busy": busy,
+        "released": released,
         "output": str(output),
         "arguments": [
             "--input", str(source), "--output", str(output), "--method", "seedvr2", "--seedvr2-model", MODEL,
             "--target-width", str(width), "--target-height", str(height),
-            "--comfy-url", url, "--comfy-dir", str(comfy_dir), "--comfy-output-root", str(comfy_output),
+            "--comfy-url", places[0]["url"], "--comfy-dir", str(comfy_dir), "--comfy-output-root", places[0]["output_root"],
             "--keep-comfy-loaded",  # never /free
         ],
     })
@@ -266,7 +336,7 @@ def supervise(folder: Path) -> int:
     try:
         job = read_json(folder / "job.json")
         own: set[str] = set()
-        comfy_guard.install(job["url"], own)
+        comfy_guard.install([place["url"] for place in addresses(job)], own, job.get("released", False))
         cancel = folder / "cancel"
         if not cancel.exists():
             process = subprocess.Popen(
@@ -288,9 +358,7 @@ def supervise(folder: Path) -> int:
                 write_state(folder, "done")
                 return 0
         ending = "cancelling" if cancel.exists() else "running"
-        prompts, clients = sent_prompts(folder)
-        own.update(prompts)
-        left = comfy_guard.cancel_own(job["url"], own, clients, beat=lambda: write_state(folder, ending))
+        left = cancel_everywhere(folder, job, own, beat=lambda: write_state(folder, ending))
         if cancel.exists():
             write_state(folder, "cancelled", left)
         else:
@@ -320,19 +388,59 @@ def render(folder: Path) -> int:
 
     threading.Thread(target=end_with_supervisor, daemon=True).start()
     job = read_json(folder / "job.json")
-    comfy_guard.install(job["url"])
+    places = addresses(job)
+    main_url, guest_urls = places[0]["url"], {place["url"] for place in places[1:]}
+    own: set[str] = set()
+    busy, failed = list(job.get("busy", [])), []
+    lock = threading.Lock()
+    comfy_guard.install([place["url"] for place in places], own, job.get("released", False))
 
     import comfy_api
     import upscale_video
 
-    def note_prompt(prompt_id: str, client_id: str) -> None:
+    def mark(url: str, is_busy: bool) -> None:
+        with lock:
+            if is_busy != (url in busy):
+                (busy.append if is_busy else busy.remove)(url)
+                write_json(folder / "notes.json", {"busy": busy, "failed": failed})
+
+    def note_prompt(url: str, prompt_id: str, client_id: str) -> None:
+        # The last moment before it is sent. The id may already be in use there if the server chose it.
+        while comfy_guard.busy_with_others(url, own | {prompt_id}):
+            mark(url, True)
+            if url in guest_urls:
+                raise RuntimeError("it is busy with other work")
+            time.sleep(2)
+        mark(url, False)
+        own.add(prompt_id)
         with (folder / "prompts.txt").open("a", encoding="utf-8") as handle:
-            handle.write(f"{prompt_id} {client_id}\n")
+            handle.write(f"{prompt_id} {client_id} {url}\n")
         if (folder / "cancel").exists():
             raise SystemExit("Cancelled.")
 
-    comfy_api.on_prompt = note_prompt
-    return upscale_video.run(upscale_video.build_parser().parse_args(job["arguments"]))
+    def let_others_first(url: str, prompt_id: str) -> None:
+        # Other work can come in between the look and the sending. Then ours waits behind it: take it back.
+        if url in guest_urls and any(str(entry[1]) == prompt_id for entry in comfy_guard.request(url, "/queue").get("queue_pending") or []):
+            if comfy_guard.busy_with_others(url, own):
+                comfy_guard.request(url, "/queue", {"delete": [prompt_id]})
+                mark(url, True)
+                raise RuntimeError("it is busy with other work")
+
+    def guest_left(place: argparse.Namespace, error: BaseException) -> None:
+        print(f"No further sections go to {place.comfy_url}: {error}", flush=True)
+        with lock:
+            if place.comfy_url not in busy:
+                failed.append([place.comfy_url, str(error)[:300]])
+                write_json(folder / "notes.json", {"busy": busy, "failed": failed})
+        prompts, clients = sent_prompts(folder, place.comfy_url, main_url)
+        if prompts:
+            comfy_guard.cancel_own(place.comfy_url, own, prompts, clients, wait=60)
+
+    comfy_api.on_prompt, comfy_api.on_queued = note_prompt, let_others_first
+    args = upscale_video.build_parser().parse_args(job["arguments"])
+    args.guests = [argparse.Namespace(**{**vars(args), "comfy_url": place["url"], "comfy_output_root": place["output_root"]}) for place in places[1:]]
+    args.guest_left = guest_left
+    return upscale_video.run(args)
 
 
 # --- cancel ----------------------------------------------------------------------------------------
@@ -343,12 +451,12 @@ def cancel_job(folder: Path, wait: float = 20.0) -> dict[str, Any]:
         return report(folder)
     (folder / "cancel").touch()
     if state.get("dead"):  # nobody is left to do it, so take what it had sent out of ComfyUI here
-        prompts, clients = sent_prompts(folder)
         left = ""
-        if prompts:
-            url = read_json(folder / "job.json")["url"]
-            comfy_guard.install(url, prompts)
-            left = comfy_guard.cancel_own(url, prompts, clients, wait=wait)
+        if (folder / "prompts.txt").exists():
+            job = read_json(folder / "job.json")
+            own: set[str] = set()
+            comfy_guard.install([place["url"] for place in addresses(job)], own, job.get("released", False))
+            left = cancel_everywhere(folder, job, own, wait=wait)
         write_state(folder, "cancelled", left)
         return report(folder)
     deadline = time.monotonic() + wait
@@ -365,9 +473,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
     begin = commands.add_parser("start", allow_abbrev=False, help="Start a job and return at once.")
     begin.add_argument("--input", required=True, help="The film.")
-    begin.add_argument("--comfy-url", required=True, help="The ComfyUI to use, for example http://127.0.0.1:8189. Port 8188 is refused.")
+    begin.add_argument("--comfy-url", action="append", default=[], help="The ComfyUI to use, for example http://127.0.0.1:8189. Give it twice to share the work between two. Default: upscale_comfy_urls in the settings of ARP. Port 8188 is refused on its own.")
     begin.add_argument("--comfy-dir", default=load_local_config().get("comfy_dir", ""), help="Folder of that ComfyUI. Default: the one in the settings of ARP.")
-    begin.add_argument("--comfy-output", default="", help="Its output folder. Default: the one it was started with.")
+    begin.add_argument("--comfy-output", action="append", default=[], help="Its output folder, once for each address. Default: the one it was started with.")
     begin.add_argument("--height", type=int, choices=[720, 1080, 1440, 2160], default=1080, help="Height of the finished film; the width follows.")
     begin.add_argument("--output", default="", help="The finished film (.mp4). An existing file is never replaced.")
     status = commands.add_parser("status", help="How far a job is. Asks only the job's files, never ComfyUI.")

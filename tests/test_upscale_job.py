@@ -27,8 +27,11 @@ FOREIGN = [0, "somebody-else", {}, {"client_id": "somebody-else"}, []]
 class FakeComfy:
     """Keeps every request. Runs a prompt by scaling its film, or never finishes it when ``hang`` is set."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, port: int = 0, results: str = "elsewhere") -> None:
         self.folder, self.requests, self.history = folder, [], {}
+        self.results = folder / results
+        self.delay = 0.0
+        self.when_queued = lambda: None
         self.running: list = []
         self.pending: list = []
         self.version, self.hang, self.as_pending, self.fail = "0.3.57", False, False, False
@@ -70,6 +73,8 @@ class FakeComfy:
                 fake.requests.append(("POST", self.path, body))
                 if self.path == "/prompt":
                     prompt_id = body["prompt_id"] if fake.honours_id else f"server-{len(fake.requests)}"
+                    fake.when_queued()
+                    time.sleep(fake.delay)
                     entry = [1, prompt_id, body["prompt"], {"client_id": body["client_id"]}, []]
                     if fake.hang:
                         (fake.pending if fake.as_pending else fake.running).append(entry)
@@ -85,7 +90,7 @@ class FakeComfy:
                 else:
                     self.answer({}, 404)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -94,7 +99,7 @@ class FakeComfy:
         if self.fail:
             self.history[prompt_id] = {"status": {"status_str": "error", "messages": [["execution_error", {"exception_message": "out of memory"}]]}}
             return
-        target = self.folder / "elsewhere" / "result.mp4"
+        target = self.results / "result.mp4"
         subprocess.run([
             find_ffmpeg(), "-y", "-v", "error", "-i", str(self.folder / "input" / prompt["1"]["inputs"]["video"]),
             "-vf", f"scale=-2:{prompt['4']['inputs']['resolution']}", "-c:v", "libx264", str(target),
@@ -149,7 +154,7 @@ def bench(tmp_path: Path):
     film = tmp_path / "film.mp4"
     subprocess.run([find_ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=24:d=0.5", "-c:v", "libx264", str(film)], check=True)
     comfy = FakeComfy(comfy_dir)
-    comfy.argv = ["main.py", "--port", str(comfy.port), "--output-directory", str(comfy_dir / "elsewhere")]
+    comfy.argv = ["main.py", "--port", str(comfy.port), "--output-directory", str(comfy.results)]
     env = {**os.environ, "ARP_UPSCALE_JOBS": str(tmp_path / "jobs"), "HTTP_PROXY": "http://127.0.0.1:8188", "http_proxy": "http://127.0.0.1:8188"}
 
     class Bench:
@@ -176,6 +181,10 @@ def bench(tmp_path: Path):
             assert time.monotonic() < end, log.read_text() if log.exists() else "no log"
             time.sleep(0.2)
 
+    def long_film(seconds: int) -> None:
+        subprocess.run([find_ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=160x120:r=8:d={seconds}", "-c:v", "libx264", str(film)], check=True)
+
+    result.long_film = long_film
     result.call, result.begin, result.until = call, begin, until
     yield result
     comfy.server.shutdown()
@@ -281,7 +290,8 @@ def test_the_guard_refuses_everything_that_could_touch_others() -> None:
 import json, socket, sys, urllib.request
 sys.path.insert(0, sys.argv[1])
 import comfy_guard, comfy_api
-url = comfy_guard.install("http://127.0.0.1:59998", {"mine"})
+url = "http://127.0.0.1:59998"
+comfy_guard.install([url], {"mine"})
 refused = 0
 def attempt(call):
     global refused
@@ -336,3 +346,157 @@ def test_only_checked_addresses_get_through() -> None:
     assert comfy_guard.checked_url("http://127.0.0.1:8189/") == "http://127.0.0.1:8189"
     with pytest.raises(ValueError):
         comfy_guard.checked_url("http://user@127.0.0.1:8189")
+
+
+@pytest.fixture
+def guest(bench):
+    """A second ComfyUI of the same installation, on the protected port."""
+    (bench.dir / "film").mkdir()
+    if os.name == "nt":  # there a second server could share the port unnoticed
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", 8188)) == 0:
+                pytest.skip("port 8188 is in use on this computer")
+    try:
+        second = FakeComfy(bench.dir, 8188, "film")
+    except OSError:
+        pytest.skip("port 8188 is in use on this computer")
+    second.argv = ["main.py", "--output-directory", str(second.results)]
+    yield second
+    second.server.shutdown()
+    second.server.server_close()
+
+
+BOTH = ("--comfy-url", "http://127.0.0.1:8188")
+
+
+def sections(comfy: FakeComfy) -> list[str]:
+    return [body["prompt"]["1"]["inputs"]["video"] for path, body in comfy.posts() if path == "/prompt"]
+
+
+def finish(bench) -> None:
+    bench.until(lambda: bench.call("status", "1")["state"] in {"done", "failed"})
+    assert bench.call("status", "1")["state"] == "done", (bench.jobs / "1" / "log.txt").read_text()
+
+
+def picture(film: Path, second: float):
+    import numpy as np
+
+    raw = subprocess.run([find_ffmpeg(), "-v", "error", "-ss", str(second), "-i", str(film), "-frames:v", "1", "-vf", "scale=80:60", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).astype(int)
+
+
+def test_two_comfy_share_the_sections_and_the_film_stays_in_order(bench, guest) -> None:
+    bench.long_film(20)
+    bench.comfy.delay = guest.delay = 1.0
+    assert bench.begin(*BOTH)["ok"]
+    finish(bench)
+    here, there = sections(bench.comfy), sections(guest)
+    assert here and there and len(here + there) == len(set(here + there)) == 4
+    assert {path for path, _body in bench.comfy.posts() + guest.posts()} == {"/prompt"}
+    assert video_info(bench.output)["frames"] == 160
+    for second in (1, 8, 14, 19):
+        assert abs(picture(bench.output, second) - picture(bench.film, second)).mean() < 8
+
+
+def test_the_same_address_twice_is_refused(bench) -> None:
+    assert bench.begin("--comfy-url", bench.comfy.url)["error"] == "bad_address"
+    assert bench.comfy.requests == []
+
+
+@pytest.mark.parametrize("busy_first", [False, True])
+def test_a_busy_comfy_is_named_and_left_out(bench, guest, busy_first: bool) -> None:
+    busy, free = (bench.comfy, guest) if busy_first else (guest, bench.comfy)
+    busy.running = [FOREIGN]
+    free.delay = 2.0
+    started = bench.begin(*BOTH)
+    assert started["busy"] == [busy.url] and started["comfy"] == [free.url]
+    assert started["message"] == f"{busy.url} is busy with other work. The job runs on {free.url} alone."
+    finish(bench)
+    assert busy.posts() == [] and len(sections(free)) == 1
+
+
+def test_with_both_busy_nothing_starts(bench, guest) -> None:
+    bench.comfy.running, guest.pending = [FOREIGN], [FOREIGN]
+    refused = bench.begin(*BOTH)
+    assert refused["error"] == "comfy_busy" and guest.url in refused["message"] and bench.comfy.url in refused["message"]
+    assert bench.comfy.posts() == guest.posts() == [] and not bench.jobs.exists()
+
+
+def test_the_only_comfy_is_waited_for_while_it_has_other_work(bench) -> None:
+    bench.long_film(13)
+    bench.comfy.when_queued = lambda: setattr(bench.comfy, "pending", [FOREIGN])
+    bench.begin()
+    bench.until(lambda: bench.call("status", "1")["busy"] == [bench.comfy.url])
+    assert "waits" in bench.call("status", "1")["message"] and len(sections(bench.comfy)) == 1
+    bench.comfy.when_queued, bench.comfy.pending = (lambda: None), []
+    finish(bench)
+    assert len(sections(bench.comfy)) == 3
+
+
+def test_the_addresses_can_come_from_the_settings(tmp_path: Path, monkeypatch) -> None:
+    import upscale_job
+
+    def named(urls: str) -> str:
+        monkeypatch.setattr(upscale_job, "load_local_config", lambda: {"comfy_url": "http://127.0.0.1:8189", "upscale_comfy_urls": urls})
+        seen: list[list[str]] = []
+        monkeypatch.setattr(comfy_guard, "install", lambda urls, **_more: seen.append(urls))
+        with pytest.raises(upscale_job.Refused) as refused:
+            upscale_job.start(upscale_job.build_parser().parse_args(["start", "--input", str(tmp_path / "none.mp4")]))
+        return seen[0] if seen else refused.value.code
+
+    assert named("http://127.0.0.1:8189 http://127.0.0.1:8188") == ["http://127.0.0.1:8189", "http://127.0.0.1:8188"]
+    assert named("http://127.0.0.1:8188") == "protected_port"
+    assert named("") == "bad_arguments"  # comfy_url, the setting of the page, is not used
+
+
+def test_a_guest_that_gets_other_work_gets_no_further_section(bench, guest) -> None:
+    bench.long_film(26)
+    bench.comfy.delay = 3.0
+
+    def other_work() -> None:  # comes in while our first section is being worked on
+        guest.pending = [FOREIGN]
+
+    guest.when_queued = other_work
+    bench.begin(*BOTH)
+    bench.until(lambda: bench.call("status", "1")["busy"] == [guest.url])
+    finish(bench)
+    assert len(sections(guest)) == 1 and len(sections(bench.comfy)) == 4
+    assert guest.pending == [FOREIGN] and [path for path, _body in guest.posts()] == ["/prompt"]
+    assert video_info(bench.output)["frames"] == 208
+
+
+def test_a_section_that_ended_up_behind_other_work_is_taken_back(bench, guest) -> None:
+    bench.long_film(13)
+    bench.comfy.delay, guest.hang, guest.as_pending = 1.0, True, True
+
+    def other_work() -> None:
+        guest.running = [FOREIGN]
+
+    guest.when_queued = other_work
+    bench.begin(*BOTH)
+    finish(bench)
+    assert guest.running == [FOREIGN] and guest.pending == []
+    assert {path for path, _body in guest.posts()} == {"/prompt", "/queue"}
+    assert video_info(bench.output)["frames"] == 104
+
+
+def test_an_error_on_the_guest_does_not_end_the_job(bench, guest) -> None:
+    bench.long_film(13)
+    guest.fail = True
+    bench.comfy.delay = 1.0
+    bench.begin(*BOTH)
+    finish(bench)
+    assert len(sections(guest)) == 1
+    assert "out of memory" in (bench.jobs / "1" / "log.txt").read_text()
+
+
+def test_cancel_takes_only_its_own_work_out_of_both(bench, guest) -> None:
+    bench.long_film(13)
+    bench.comfy.hang = guest.hang = True
+    bench.begin(*BOTH)
+    bench.until(lambda: bench.comfy.running and guest.running)
+    own = [comfy.running[0][1] for comfy in (bench.comfy, guest)]
+    guest.pending = [FOREIGN]
+    assert bench.call("cancel", "1")["state"] == "cancelled"
+    assert [comfy.posts()[1:] for comfy in (bench.comfy, guest)] == [[("/interrupt", {"prompt_id": prompt})] for prompt in own]
+    assert guest.pending == [FOREIGN]
