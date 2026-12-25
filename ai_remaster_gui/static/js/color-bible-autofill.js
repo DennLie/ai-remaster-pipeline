@@ -185,13 +185,15 @@ function cbAutoTakesUsual(draft) {
   return draft.usual && !cbAutoKnown(draft);
 }
 
-// The objects decided in this film, the ones from the nearest shots first: one click says that this is the same thing.
+// The objects decided in this film: one click says that this is the same thing. A fence is offered the fences first,
+// then come the objects from the nearest shots.
 function cbAutoSameHtml(proposal) {
   const id = esc(proposal.id);
   const name = cbAutoDraft(proposal).name.trim().toLowerCase();
   const far = item => Math.min(...item.shots.map(shot => Math.abs(shot - proposal.best_shot)));
+  const other = item => !(item.kinds || []).includes(proposal.label.trim().toLowerCase());
   const known = (cbAuto.data.decided || []).map((item, index) => ({ ...item, index })).filter(item => item.picture)
-    .sort((one, other) => far(one) - far(other)).slice(0, 8);
+    .sort((one, two) => other(one) - other(two) || far(one) - far(two)).slice(0, 8);
   return known.length ? `<span>The same as</span>${known.map(item => `
     <button type="button" class="cb-auto-same-as" data-key="${id}-same-${item.index}" aria-pressed="${item.name.toLowerCase() === name}" onclick="cbAutoSameAs('${id}', ${item.index})">
       <img src="${media(item.picture)}" alt="" loading="lazy"><span translate="no">${esc(item.name)}</span></button>`).join('')}` : '';

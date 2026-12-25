@@ -86,6 +86,14 @@ test('one click on a picture says that this is an object decided before, and it 
   assert.doesNotMatch(page({ proposals: [proposal('a', [shot(4)])] }).cbAutoHtml(), /The same as/);
 });
 
+test('things of the same kind are offered first as the same, also from far away', () => {
+  const known = (name, shots, kinds) => ({ name, colour: '#123456', picture: 'p.jpg', shots, kinds });
+  const context = page({ proposals: [proposal('a', [shot(30)], { label: 'fence' })],
+    decided: [known('Coat', [29], ['clothes']), known('Barrel', [31], ['barrel']), known('Garden fence', [2], ['fence'])] });
+  const html = context.cbAutoSameHtml(context.cbAuto.data.proposals[0]);
+  assert.deepEqual([...html.matchAll(/translate="no">([^<]+)/g)].map(found => found[1]), ['Garden fence', 'Coat', 'Barrel']);
+});
+
 test('the page leads from one step to the next', () => {
   const step = data => /aria-current="step">([^<]+)/.exec(page(data).cbAutoHtml())[1];
   const accepted = proposal('a', [shot(1)], { status: 'accepted', name: 'Coat' });

@@ -653,8 +653,10 @@ def colours_of_other_films(space: Workspace, service: ColorBibleService) -> list
 def decided_here(space: Workspace, service: ColorBibleService, proposals: Iterable[Proposal]) -> list[dict[str, Any]]:
     """Objects decided in this film, with a picture: the same coat from another side is told by a look at it."""
     used: dict[str, list[ProposalShot]] = {}
+    kinds: dict[str, set[str]] = {}
     for item in proposals:
         if item.status == "accepted":
+            kinds.setdefault(item.name.strip().casefold(), set()).add(item.label.strip().casefold())
             shots = sorted((shot for shot in item.shots if shot.ticked), key=lambda shot: shot.shot != item.best_shot)
             used.setdefault(item.name.strip().casefold(), []).extend(shots)
     result = []
@@ -662,6 +664,7 @@ def decided_here(space: Workspace, service: ColorBibleService, proposals: Iterab
         shots = used.get(item["name"].casefold(), [])
         result.append({
             "name": item["name"], "colour": item["colour"], "picture": shots[0].crop if shots else "", "shots": sorted({shot.shot for shot in shots}),
+            "kinds": sorted(kinds.get(item["name"].casefold(), set())),
         })
     return result
 
