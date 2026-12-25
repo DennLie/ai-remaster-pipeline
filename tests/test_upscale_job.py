@@ -415,6 +415,20 @@ def test_a_busy_comfy_is_named_and_left_out(bench, guest, busy_first: bool) -> N
     assert busy.posts() == [] and len(sections(free)) == 1
 
 
+@pytest.mark.parametrize("leave_protected", [True, False])
+def test_one_of_the_two_can_be_left_out(bench, guest, leave_protected: bool) -> None:
+    out, used = (guest, bench.comfy) if leave_protected else (bench.comfy, guest)
+    assert bench.begin(*BOTH, "--without", str(out.port))["comfy"] == [used.url]
+    finish(bench)
+    assert out.requests == [] and len(sections(used)) == 1
+
+
+def test_without_has_to_name_one_of_two(bench) -> None:
+    assert bench.begin("--without", str(bench.comfy.port))["error"] == "bad_arguments"
+    assert bench.begin(*BOTH, "--without", "1")["error"] == "bad_arguments"
+    assert bench.comfy.requests == []
+
+
 def test_with_both_busy_nothing_starts(bench, guest) -> None:
     bench.comfy.running, guest.pending = [FOREIGN], [FOREIGN]
     refused = bench.begin(*BOTH)

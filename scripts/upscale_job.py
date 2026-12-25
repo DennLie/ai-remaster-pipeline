@@ -254,6 +254,12 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
         raise Refused("protected_port" if f"Port {comfy_guard.PROTECTED_PORT} " in str(exc) else "bad_address", str(exc)) from exc
     if len(set(urls)) < len(urls):
         raise Refused("bad_address", "The two addresses are the same.")
+    if args.without:
+        kept = [url for url in urls if not url.endswith(f":{args.without}")]
+        if len(kept) != 1 or len(urls) != 2:
+            raise Refused("bad_arguments", f"--without {args.without} has to name the port of one of two addresses: {', '.join(urls)}")
+        args.comfy_output = [text for url, text in zip(urls, args.comfy_output) if url in kept]
+        urls = kept
     released = any(url.endswith(f":{comfy_guard.PROTECTED_PORT}") for url in urls)
     try:
         comfy_guard.install(urls, released=released)
@@ -474,6 +480,7 @@ def build_parser() -> argparse.ArgumentParser:
     begin = commands.add_parser("start", allow_abbrev=False, help="Start a job and return at once.")
     begin.add_argument("--input", required=True, help="The film.")
     begin.add_argument("--comfy-url", action="append", default=[], help="The ComfyUI to use, for example http://127.0.0.1:8189. Give it twice to share the work between two. Default: upscale_comfy_urls in the settings of ARP. Port 8188 is refused on its own.")
+    begin.add_argument("--without", type=int, metavar="PORT", help="Leave one of the two ComfyUI out of this job, for example --without 8188. Nothing is sent to it.")
     begin.add_argument("--comfy-dir", default=load_local_config().get("comfy_dir", ""), help="Folder of that ComfyUI. Default: the one in the settings of ARP.")
     begin.add_argument("--comfy-output", action="append", default=[], help="Its output folder, once for each address. Default: the one it was started with.")
     begin.add_argument("--height", type=int, choices=[720, 1080, 1440, 2160], default=1080, help="Height of the finished film; the width follows.")

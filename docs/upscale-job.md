@@ -58,6 +58,10 @@ To make this the normal case, put the addresses into `.ai_remaster_config.json` 
 {"comfy_dir": "/path/to/ComfyUI", "upscale_comfy_urls": "http://127.0.0.1:8189 http://127.0.0.1:8188"}
 ```
 
+**Leave one out for a job:** add `--without 8188` (or the other port) to `start`. Nothing at all is sent to that ComfyUI.
+Do this whenever a longer piece of work is going on there. The command only sees the queue, and between two items of
+such work the queue is empty for a moment, so the ComfyUI looks free although it is not.
+
 - If one ComfyUI is busy at the start, the job runs on the other alone and names the busy one. If both are, nothing starts.
 - If other work arrives on the second address in use, no further section goes there and the first does the rest. On the
   first, or the only one, the job waits until the other work is done.
