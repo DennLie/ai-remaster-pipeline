@@ -49,7 +49,7 @@ function cacheFileTable(category) {
       <td class="cache-path">${esc(file.path)}</td>
       <td>${esc(file.size_label)}</td>
       <td>
-        <button class="icon-button inline" type="button" title="Delete file" onclick='deleteCacheFile(${jsArg(file.path)})'>&#128465;</button>
+        <button class="icon-button inline" type="button" title="Delete file" onclick='deleteCacheFile(${jsArg(file.path)})'>${ICON_BIN}</button>
       </td>
     </tr>
   `).join('');

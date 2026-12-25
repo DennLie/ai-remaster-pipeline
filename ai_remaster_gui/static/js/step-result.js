@@ -45,21 +45,25 @@ function refreshStepResult() {
 function drawStepResult(st) {
   const progress = stageProgress(st.key), done = progress.percent === 100, look = STEP_LOOKS[st.key];
   document.getElementById('app').innerHTML = `
-    <section class="card step-result" data-key="${esc(stepResultKey(st.key))}">
-      <h1>${esc(st.title)}</h1>
-      ${done ? `<p>This is the result, and the film uses it.</p><p>${look.look}</p>
-        <div class="dust-by-itself-actions" role="group" aria-label="Before and after">
-          <button type="button" data-step="before" onclick="showStepSide(false)">Before</button><button type="button" data-step="after" onclick="showStepSide(true)">After</button>
+    <section class="${done ? 'work-page' : 'work-start'} step-result" data-key="${esc(stepResultKey(st.key))}">
+      ${done ? `<div class="work-stage">
+        <div class="work-picture">${['before', 'after'].map(side => look.moving
+          ? `<video data-step-side="${side}" muted loop autoplay playsinline controls hidden></video>` : `<img data-step-side="${side}" alt="" hidden>`).join('')}</div>
+        <div class="work-transport">
+          <div class="work-switch" role="group" aria-label="Before and after"><button type="button" data-step="before" onclick="showStepSide(false)">Before</button><button type="button" data-step="after" onclick="showStepSide(true)">After</button></div>
           <button type="button" onclick="showStepPlace(-1)">Previous place</button><button type="button" onclick="showStepPlace(1)">Next place</button>
           <output data-step="status" role="status"></output>
         </div>
-        <div class="step-result-picture">${['before', 'after'].map(side => look.moving
-          ? `<video data-step-side="${side}" muted loop autoplay playsinline controls hidden></video>` : `<img data-step-side="${side}" alt="" hidden>`).join('')}</div>`
-      : `<p>ARP does this by itself, with the method that suits most films. You do not have to choose anything.</p>${progressHtml(progress.percent, progress.label)}`}
-      <div class="actions">
-        ${done ? '<button type="button" class="primary" onclick="selectTab(\'global\')">Looks good</button>'
-          : `<button type="button" class="primary" onclick="runStage('${st.key}')" ${notNow()}>Run ${esc(st.title)}</button>`}
-        <button type="button" onclick="showStepDesk(true)">Try another method</button>
+      </div>` : ''}
+      <div class="${done ? 'work-panel' : ''}">
+        <h1>${esc(st.title)}</h1>
+        ${done ? `<p>This is the result, and the film uses it.</p><p>${look.look}</p>`
+          : `<p>ARP does this by itself, with the method that suits most films. You do not have to choose anything.</p>${progressHtml(progress.percent, progress.label)}`}
+        <div class="actions">
+          ${done ? '<button type="button" class="primary" onclick="selectTab(\'global\')">Looks good</button>'
+            : `<button type="button" class="primary" onclick="runStage('${st.key}')" ${notNow()}>Run ${esc(st.title)}</button>`}
+          <button type="button" onclick="showStepDesk(true)">Try another method</button>
+        </div>
       </div>
     </section>`;
   if (!done) return;

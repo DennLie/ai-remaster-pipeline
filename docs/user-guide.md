@@ -147,7 +147,7 @@ The chosen profile is passed directly into local and RunPod producers, including
 
 ## Basic Workflow
 
-The line **Next** at the top of every page says what to do now, and its button does it. It is the only green button. The line names the first step that is still open and what comes after it. If you start a step too early on its own page, ARP names the step that has to come first and offers to run it. Following the line is enough for a black-and-white film:
+The line **Next** at the top of every page says what to do now, and its button does it. It is the only light button. The line names the first step that is still open and what comes after it. If you start a step too early on its own page, ARP names the step that has to come first and offers to run it. Following the line is enough for a black-and-white film:
 
 1. **Choose…** a film, a clip or a single scene. On Overview you can also mark the start and end of the part you want; only that part is processed.
 2. **Prepare the film** finds the shots, makes a coloured still for each and looks for objects that need one colour throughout.
@@ -200,7 +200,7 @@ The guard checks which model is selected, not the content of the file on disk, a
 
 ## Tabs
 
-The pages stand in five groups: **Film** (Overview), **Repair the film** (Single Scenes, the repair steps that are switched on, Outpainting), **Colours** (Shot Detection to Recomposition), **Finished film** (Output, the soundtrack, Upscaling) and **Settings** (Settings, Cached Files, System & info). The second row shows the pages of the chosen group, on a phone as a menu; a group with one page has none. A yellow dot marks what is still to be done.
+The five groups of pages stand along the bottom edge, the pages of the chosen group at the top: **Film** (Overview), **Repair the film** (Single Scenes, the repair steps that are switched on, Outpainting), **Colours** (Shot Detection to Recomposition), **Finished film** (Output, the soundtrack, Upscaling) and **Settings** (Settings, Cached Files, System & info). The second row shows the pages of the chosen group, on a phone as a menu; a group with one page has none. A yellow dot marks what is still to be done.
 
 ### Overview
 
@@ -376,7 +376,7 @@ On this page ARP judges the condition of the film, and you set single scenes dif
 1. **Find scenes** looks through the film once: where its cuts are, and how much noise, flicker, weave, dust and how many scratches every scene shows. Every four seconds of a scene ARP takes a closer look at some pictures.
 2. **What the film needs** sums this up and says what ARP would do. **Set it up like this** switches the steps on, for the whole film where many scenes need them, otherwise only in the scenes that do. If there is a little dirt here and there all over the film, ARP suggests **Dust & Scratches** as well, although no scene stands out; a clean film with much quick movement can look the same to it, and then the step costs time but hardly changes the picture. It never switches off a step that you turned on, and what you chose for a scene yourself stays. You can change everything afterwards.
 3. Click one or several scenes. For each restoration step choose **Like the film**, **Own settings** or **Leave out**. A step that is off for the film can be on for a single scene.
-4. **Try this scene** restores only that scene and shows it beside the film. **Play both together** compares them.
+4. **Try this scene** restores only that scene. The buttons below the picture change between the film before, the film as it is and this scene with its own settings, at the same moment. A click on a scene shows it, the box on it takes several scenes together.
 5. **Put changed scenes into the film** does so for every scene that differs. When you use **Next** or run everything, this happens by itself after the restoration.
 
 Every picture outside the changed scenes stays exactly as it was. The shot list, your prompts and your coloured stills are kept, and Colorization colours only the shots in which a picture has changed. Outpainting, Recomposition and Upscaling still work through the whole film again.

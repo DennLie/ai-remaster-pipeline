@@ -189,11 +189,12 @@ const GERMAN = {
   'Leave out': 'Auslassen',
   'Like the film': 'Wie im ganzen Film',
   'With the settings of this scene': 'Mit der Einstellung dieser Szene',
-  'Play both together': 'Beide zusammen abspielen',
+  'More': 'Mehr',
+  'Select several scenes': 'Mehrere Szenen auswählen',
   'Try this scene': 'Diese Szene ausprobieren',
   'Everything like the film': 'Alles wie im ganzen Film',
   'This is not one scene': 'Das ist nicht genau eine Szene',
-  'Stop the first video where the new scene begins, then split. Both parts keep their settings.':
+  'Stop the video where the new scene begins, then split. Both parts keep their settings.':
     'Halte das erste Video dort an, wo die neue Szene beginnt, und teile dann. Beide Teile behalten ihre Einstellung.',
   'Split here': 'Hier teilen',
   'Join with the scene before': 'Mit der Szene davor verbinden',
@@ -201,7 +202,7 @@ const GERMAN = {
     'Was du in die Staubmaske des Films gemalt hast, gilt nicht für eine Szene mit eigener Einstellung.',
   'Scenes that you split or joined will begin and end as ARP finds them, and lose their settings. Go on?':
     'Szenen, die du geteilt oder verbunden hast, werden wieder so eingeteilt, wie ARP sie findet, und verlieren ihre Einstellung. Trotzdem neu suchen?',
-  'Stop the first video at the picture where the new scene begins.': 'Halte das erste Video bei dem Bild an, mit dem die neue Szene beginnt.',
+  'Stop the video at the picture where the new scene begins.': 'Halte das Video bei dem Bild an, mit dem die neue Szene beginnt.',
   'These scenes are set like the rest of the film. Change a step first.': 'Diese Szenen sind wie der Rest des Films eingestellt. Ändere zuerst einen Schritt.',
   'Find the scenes of the film first.': 'Suche zuerst die Szenen des Films.',
   'ARP is working on the film. Try again when it has finished.': 'ARP arbeitet gerade am Film. Versuche es noch einmal, wenn es fertig ist.',
@@ -2853,6 +2854,7 @@ const GERMAN_PATTERNS = [
   [/^(\d+) shots?$/, '$1 Szenen'],
   [/^(\d+) frames?$/, '$1 Bilder'],
   [/^Scene (\d+)$/, 'Szene $1'],
+  [/^Select scene (\d+) as well$/, 'Szene $1 dazunehmen'],
   [/^Scene (\d+) of (\d+): (.+)$/, 'Szene $1 von $2: {3}'],
   [/^Scenes that could not be restored: (.+)\. All others are kept\.$/, 'Diese Szenen konnten nicht restauriert werden: $1. Alle anderen bleiben erhalten.'],
   [/^Scenes that could not be restored: (.+)\. All others are kept\. Set these scenes differently, or like the film, and start again\.$/, 'Diese Szenen konnten nicht restauriert werden: $1. Alle anderen bleiben erhalten. Stelle diese Szenen anders ein oder so wie den Film, und starte noch einmal.'],

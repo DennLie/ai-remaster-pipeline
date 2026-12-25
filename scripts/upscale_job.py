@@ -419,7 +419,8 @@ def render(folder: Path) -> int:
             time.sleep(2)
         mark(url, False)
         own.add(prompt_id)
-        with (folder / "prompts.txt").open("a", encoding="utf-8") as handle:
+        # One at a time: on Windows two that append at once can write over each other, and then a cancelled job leaves work behind.
+        with lock, (folder / "prompts.txt").open("a", encoding="utf-8") as handle:
             handle.write(f"{prompt_id} {client_id} {url}\n")
         if (folder / "cancel").exists():
             raise SystemExit("Cancelled.")

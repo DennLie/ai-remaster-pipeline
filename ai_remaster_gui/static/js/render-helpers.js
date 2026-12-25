@@ -1,3 +1,6 @@
+const drawnIcon = path => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+const ICON_SAVE = drawnIcon('M12 4v11m-5-5 5 5 5-5M5 20h14'), ICON_BIN = drawnIcon('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5');
+
 const SOURCE_INFO_LABELS = {
   resolution: 'Resolution',
   aspect: 'Aspect',
@@ -1250,7 +1253,7 @@ function audioStemItem(stem) {
     <audio controls preload="none" src="${media(path)}"></audio>
     <div class="audio-stem-actions">
       <a class="button-like" href="${media(path)}" download>Download WAV</a>
-      <button class="icon-button inline" type="button" title="Save this stem as..." onclick="exportMedia(${jsArg(path)})">&#128190;</button>
+      <button class="icon-button inline" type="button" title="Save this stem as..." onclick="exportMedia(${jsArg(path)})">${ICON_SAVE}</button>
     </div>
   ` : '<p>Not generated yet.</p>';
   return `

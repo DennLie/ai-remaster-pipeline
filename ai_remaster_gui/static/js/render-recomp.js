@@ -61,7 +61,7 @@ function recompLayerItem(label, path, fallback, saveTitle = 'Save this layer as.
           title="${esc(saveTitle)}"
           onclick="exportMedia(${jsArg(path)})"
           ${path ? '' : 'disabled'}
-        >&#128190;</button>
+        >${ICON_SAVE}</button>
       </div>
     </div>
   `;
@@ -133,11 +133,14 @@ function drawOutput() {
   const done = Boolean(path && steps.length && !open.length), name = filmName();
 
   document.getElementById('app').innerHTML = `
-    <section class="card editor-viewer">
+    <section class="${path ? 'work-page' : 'work-start'} finished-page">
+      ${path ? `<div class="work-stage">${done && finishedFilmSwitches() ? filmSwitchHtml(path) : `<div class="work-picture">${filmVideoHtml(path)}</div>`}</div>` : ''}
+      <div class="${path ? 'work-panel' : ''}">
       <h2>${esc(`${done ? 'Finished film' : 'Not finished yet'}${name ? `: ${name}` : ''}`)}</h2>
       ${done ? finishedFilmHtml(path) : unfinishedFilmHtml(open, path)}
       ${filmFormatHtml()}
       ${path || expected[0] ? `<p class="shot-empty expert-only">${esc(path ? `File: ${path}` : `It will be saved as ${expected[0]}`)}</p>` : ''}
+      </div>
     </section>
   `;
   bindStageFields('output');
@@ -155,15 +158,13 @@ function unfinishedFilmHtml(open, path) {
     ${missing.length ? `<p>These steps are still missing. The line at the top starts the next one.</p><ol class="open-steps">${missing.join('')}</ol>` : '<p>The line at the top shows the next step.</p>'}
     ${path ? `
       <h3>${esc(`Interim version · ${state.output_selection?.label || 'Selected output'}`)}</h3>
-      <p class="shot-empty">The film as far as it is. What is still missing cannot be seen in it.</p>
-      ${filmVideoHtml(path)}` : ''}
+      <p class="shot-empty">The film as far as it is. What is still missing cannot be seen in it.</p>` : ''}
   `;
 }
 
 function finishedFilmHtml(path) {
   const film = state.finished_film || {}, inOutput = path.startsWith('output/');
   return `
-    ${film.playable === false || !state.source_playback ? filmVideoHtml(path) : filmSwitchHtml(path)}
     <div class="actions">
       ${inOutput ? '<button type="button" onclick="openFilmFolder()" title="On the computer that runs ARP">Open folder</button>' : ''}
       <button type="button" onclick="exportMedia(${jsArg(path)})" title="On the computer that runs ARP">Save as…</button>
@@ -171,6 +172,9 @@ function finishedFilmHtml(path) {
     ${!inOutput && film.plain === 'working' && !film.format ? '<p>This is still a working file, which few players open. Choose a format, and ARP saves it as a film file in one more step.</p>' : ''}
   `;
 }
+
+/* Before and after need two films that the browser can show. */
+const finishedFilmSwitches = () => state.finished_film?.playable !== false && Boolean(state.source_playback);
 
 function filmVideoHtml(path) {
   return state.finished_film?.playable === false

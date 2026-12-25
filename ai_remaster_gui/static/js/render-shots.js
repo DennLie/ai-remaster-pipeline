@@ -1205,7 +1205,7 @@ function colorBibleChips(entities) {
     const status = (asgn && asgn.approval_status) || item.approval_status || '';
     const variantPart = variantId ? ` [${esc(variantId)}]` : '';
     const statusPart = status ? ` · <span class="approval-badge ${esc(status.toLowerCase())}" style="font-size:0.75em;padding:1px 5px;">${esc(status)}</span>` : '';
-    return `<span class="chip cb-chip" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;margin:2px 4px 2px 0;background:#1e293b;border:1px solid #334155;border-radius:12px;font-size:0.82em;color:#e2e8f0;"><strong>${esc(name)}</strong>${variantPart}${confStr}${statusPart}</span>`;
+    return `<span class="chip cb-chip" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;margin:2px 4px 2px 0;background:#2c2c2c;border:1px solid #454545;border-radius:12px;font-size:0.82em;color:#ededed;"><strong>${esc(name)}</strong>${variantPart}${confStr}${statusPart}</span>`;
   }).join('');
   return `<div class="color-bible-chips-list" style="margin:6px 0;"><strong>Color Bible:</strong> <div style="display:inline-flex;flex-wrap:wrap;gap:4px;vertical-align:middle;margin-left:4px;">${chips}</div></div>`;
 }
@@ -1219,7 +1219,7 @@ function referenceCard(context) {
 
   const needsReview = Boolean(row.needs_review && String(row.needs_review).toLowerCase() !== 'false');
   const reviewBadge = needsReview
-    ? `<span class="badge badge-warn" style="background:#b45309;color:#fff;padding:2px 8px;border-radius:4px;font-size:0.85em;font-weight:600;">Needs Review</span>`
+    ? `<span class="badge badge-warn" style="background:#ffd27d;color:#161616;padding:2px 8px;border-radius:4px;font-size:0.85em;font-weight:600;">Needs Review</span>`
     : '';
   const reviewReasonsHtml = (needsReview && row.review_reasons && row.review_reasons.length)
     ? `<div class="inline-warning" style="margin:8px 0;"><strong>Review needed:</strong><ul style="margin:4px 0 0 16px;padding:0;">${row.review_reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>`
@@ -1289,7 +1289,7 @@ function referenceAnchorCard(manifest, row, idx, item) {
       <div class="reference-anchor-images">
         <div>
           <label>Source frame</label>
-          ${sourceReady ? `<div class="thumb-wrap"><img id="${image}" src="${sourceUrl}" alt="B&W keyframe" onclick="openImageModal(this.src,${jsArg('B&W keyframe')})"><button class="icon-button" type="button" title="Save source frame" onclick="exportMedia('${esc(item.source_reference)}')">&#128190;</button></div>` : `<img id="${image}" alt="Scrub to preview this source frame">`}
+          ${sourceReady ? `<div class="thumb-wrap"><img id="${image}" src="${sourceUrl}" alt="B&W keyframe" onclick="openImageModal(this.src,${jsArg('B&W keyframe')})"><button class="icon-button" type="button" title="Save source frame" onclick="exportMedia('${esc(item.source_reference)}')">${ICON_SAVE}</button></div>` : `<img id="${image}" alt="Scrub to preview this source frame">`}
         </div>
         <div>
           <label>Colour reference</label>
@@ -1316,9 +1316,11 @@ function referenceAnchorCard(manifest, row, idx, item) {
         <button type="button" onclick="useReferenceAnchorFrame('${esc(manifest)}',${idx},${referenceIndex},document.getElementById('${slider}').value,${fps})">Use Frame</button>
         <button type="button" onclick="chooseCustomReference('${esc(manifest)}',${idx},${referenceIndex})">Use Custom Image</button>
         <button type="button" onclick="regenerateReference('${esc(manifest)}',${idx},${referenceIndex})" ${state.running ? 'disabled' : ''}>${regenerating ? 'Generating...' : 'Generate Reference'}</button>
+        ${colorReady || referenceIndex > 0 ? `<details class="more-tools"><summary>More</summary><div>
         ${colorReady ? `<button type="button" title="Every other still that shows the same place or person takes over these colours. Revert in the editor of a still takes it back." onclick="leadOtherStills('${esc(manifest)}',${idx},${referenceIndex})" ${state.running ? 'disabled' : ''}>Use these colours in matching shots</button>` : ''}
         ${colorReady ? `<button type="button" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">Delete Colour</button>` : ''}
         ${referenceIndex > 0 ? `<button type="button" class="danger" onclick="removeAdditionalReference('${esc(manifest)}',${idx},${referenceIndex})">Remove Reference</button>` : ''}
+        </div></details>` : ''}
       </div>
     </section>
   `;
@@ -1408,7 +1410,7 @@ function colorReferenceThumb(manifest, idx, colorUrl, reference, referenceIndex 
     <div class="thumb-wrap">
       <img src="${colorUrl}" alt="" onclick="openReferenceEditor('${esc(manifest)}',${idx},${referenceIndex})" title="Open advanced reference editor">
       ${reference.color_reference_edited ? '<span class="edit-badge">Edited</span>' : ''}
-      <button class="icon-button" type="button" title="Delete color reference" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">&#128465;</button>
+      <button class="icon-button" type="button" title="Delete color reference" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">${ICON_BIN}</button>
     </div>
   `;
 }

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -51,6 +52,14 @@ class MediaClipTests(unittest.TestCase):
             for first, last in ((0, 5), (1, 4), (7, 20), (23, 40)):
                 with self.subTest(film=name, first=first):
                     self.assertEqual(self.pictures(media.media_clip_path(film, first / 24, last / 24)), list(range(first, last)))
+
+    def test_requests_at_the_same_time_get_one_whole_clip(self) -> None:
+        film = self.film("film.mp4")
+        with mock.patch.object(media.subprocess, "run", side_effect=subprocess.run) as run, ThreadPoolExecutor(6) as pool:
+            clips = list(pool.map(lambda _: media.media_clip_path(film, 0, 10 / 24), range(6)))
+        encoded = [call for call in run.call_args_list if "libx264" in call.args[0]]
+        self.assertEqual((len(set(clips)), len(encoded)), (1, 1))
+        self.assertEqual(self.pictures(clips[0]), list(range(10)))
 
 
 if __name__ == "__main__":
