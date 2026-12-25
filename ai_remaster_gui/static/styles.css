@@ -128,10 +128,7 @@
 .dust-by-itself > button { margin-top:16px; }
 .dust-by-itself-picture { margin:12px 0 0; }
 .dust-by-itself-picture img { display:block; width:100%; max-height:62vh; min-height:200px; object-fit:contain; background:#000; }
-.step-result p { max-width:70ch; }
 .comparison-workbench-title > button:first-child + div { margin-right:auto; }  /* the button back to the result */
-.step-result-picture { min-height:200px; margin:12px 0; background:#000; }
-.step-result-picture :is(img,video) { display:block; width:100%; max-height:62vh; object-fit:contain; }
 .source-frames { max-width:62ch; margin:12px 0 0; font-size:14px; line-height:1.4; }
 .source-frames label { display:flex; align-items:center; gap:8px; margin:8px 0 0; font-size:14px; color:var(--text); }
 .source-frames input { flex:none; width:auto; margin:0; }
@@ -1691,7 +1688,6 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .cb-draw-canvas canvas { max-width:100%; max-height:62vh; }
 #cbDrawPaintLayer { position:absolute; inset:0; cursor:crosshair; touch-action:none; }
 @media(max-width:700px) { .cb-auto-card { grid-template-columns:1fr; } }
-.scene-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px,440px); gap:24px; align-items:start; margin-top:16px; }
 .scene-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
 .scene-card { display:grid; align-content:start; padding:4px; text-align:left; border:2px solid transparent; background:var(--bg); }
 .scene-card[aria-pressed="true"] { border-color:var(--accent); }
@@ -1708,13 +1704,9 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .scene-advice dt { color:var(--muted); }
 .scene-advice dd { display:flex; flex-wrap:wrap; gap:4px 20px; margin:0; }
 @media (max-width:600px) { .scene-advice dl { grid-template-columns:minmax(0,1fr); } .scene-advice dd + dt { margin-top:8px; } .scenes-page > .actions { flex-wrap:wrap; } }
-.scene-panel { position:sticky; top:120px; max-height:calc(100vh - 140px); overflow:auto; padding:16px; background:var(--bg); }
 .scene-panel-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
 .scene-panel-head h2 { margin:0; }
 .scene-panel-head button { margin-left:auto; }
-.scene-videos { display:grid; gap:8px; margin:12px 0; }
-.scene-videos figure { margin:0; }
-.scene-videos video { width:100%; max-height:32vh; background:#000; }
 .open-steps { margin:8px 0 16px; padding-left:24px; line-height:1.7; }
 .film-switch { display:grid; }
 .film-side { grid-area:1/1; min-width:0; }
@@ -1729,8 +1721,6 @@ body:not(.show-advanced) .expert-only { display:none !important; }
 .scene-fields { grid-column:1/-1; display:grid; gap:8px; padding:4px 0 8px 12px; }
 .scene-check { display:flex; align-items:center; gap:8px; margin:0; }
 .scene-check input { width:auto; margin:0; }
-@media (max-width:1000px) { .scene-columns { grid-template-columns:minmax(0,1fr); } .scene-panel { position:static; max-height:none; } }
-
 /* What is missing for a run, in the question before it begins. */
 .image-modal > * { max-width: 100%; }
 .choice-dialog-panel { max-height: 92vh; overflow: auto; }

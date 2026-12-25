@@ -24,7 +24,7 @@ function setup(changes={},more={}) {
   places.app={innerHTML:''};places.sceneGrid={innerHTML:''};places.scenePanel={innerHTML:''};
   return {context,places,sent,said};
 }
-const choose=(context,...starts)=>starts.forEach(start=>context.chooseScene(start));
+const choose=(context,...starts)=>starts.forEach(start=>context.chooseScene(start,true));
 test('without a list the page offers to look for the scenes',()=>{
   const {context,places}=setup({starts:[],frames:0});context.drawScenes();
   assert.match(places.app.innerHTML,/>Find scenes</);assert.doesNotMatch(places.app.innerHTML,/scene-card/);
@@ -88,17 +88,26 @@ test('settings of its own begin with something that works and is allowed',async(
 });
 test('a tried scene stands beside the film, in the same pictures',()=>{
   const {context}=setup({film:'done.mkv',changed:[24],settings:{24:{denoise:{mode:'skip'}}},tried:{24:'piece.mkv'}});choose(context,24);
-  const html=context.scenePanelHtml();
+  const html=context.sceneStageHtml();
   assert.match(html,/path=done\.mkv&(amp;)?clip_start=1&(amp;)?clip_end=2/);assert.match(html,/path=piece\.mkv&(amp;)?clip_start=0&(amp;)?clip_end=1/);
-  assert.match(html,/Like the film</);assert.match(html,/Play both together/);
+  assert.deepEqual([...html.matchAll(/data-scene-show="(\w+)" aria-pressed="(\w+)"/g)].map(found=>found.slice(1,3)),[['source','false'],['film','false'],['tried','true']]);
+  assert.equal((html.match(/ hidden>/g)||[]).length,2,'one picture at a time');
+  context.chooseScene(24,true);assert.equal((context.sceneStageHtml().match(/<video/g)||[]).length,2,'the whole film, before and after');
+});
+test('a click shows one scene, the box takes several',()=>{
+  const {context}=setup();context.chooseScene(0);context.chooseScene(24);
+  assert.match(context.sceneStageHtml(),/Scene 2/);assert.match(context.scenePanelHtml(),/<h2>Scene 2/);
+  context.chooseScene(48,true);assert.match(context.scenePanelHtml(),/2 scenes/);
+  context.chooseScene(24,true);assert.match(context.scenePanelHtml(),/<h2>Scene 3/);
+  context.chooseScene(null);assert.match(context.scenePanelHtml(),/Select one or several scenes/);
 });
 test('pictures that arrive after another page was opened do no harm',()=>{
   const {context}=setup();vm.runInContext('state.scenes={}',context);
   assert.doesNotThrow(()=>context.sceneEnd(24));assert.doesNotThrow(()=>context.shownScenes());
 });
 test('a scene is split only inside itself',()=>{
-  const {context,places,sent,said}=setup();places.sceneBefore={currentTime:0};
-  context.splitScene(24);assert.equal(said.length,1);places.sceneBefore.currentTime=0.5;context.splitScene(24);
+  const {context,sent,said}=setup();const video={currentTime:0};context.document.querySelector=()=>video;
+  context.splitScene(24);assert.equal(said.length,1);video.currentTime=0.5;context.splitScene(24);
   assert.deepEqual(sent,[['/api/scenes/split',{frame:36}]]);
 });
 test('nothing starts while ARP is working',()=>{

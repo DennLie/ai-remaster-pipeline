@@ -841,6 +841,10 @@ def _picture_delay(source: Path) -> float:
         return 0.0
 
 
+# A browser asks for the same clip several times at once. One request makes it, the others wait for it.
+_CLIP_LOCKS: dict[Path, threading.Lock] = {}
+
+
 def media_clip_path(source: Path, start: float, end: float, key: str = "") -> Path:
     # A Matroska .partial.mkv cannot be previewed while its EBML header/index
     # is still being written. The finalized video is published atomically.
@@ -854,9 +858,14 @@ def media_clip_path(source: Path, start: float, end: float, key: str = "") -> Pa
     duration = max(0.041, end - start)
     stat = source.stat()
     digest = hashlib.sha1(
-        f"2|{source.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{start:.3f}|{end:.3f}|{key}".encode("utf-8", errors="ignore")
+        f"3|{source.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{start:.3f}|{end:.3f}|{key}".encode("utf-8", errors="ignore")
     ).hexdigest()[:20]
     target = MEDIA_CLIP_DIR / f"{safe_preview_name(source)[:80]}_{digest}.mp4"
+    with _CLIP_LOCKS.setdefault(target, threading.Lock()):
+        return _made_clip(ffmpeg, source, start, duration, target)
+
+
+def _made_clip(ffmpeg: str, source: Path, start: float, duration: float, target: Path) -> Path:
     if target.exists() and target.stat().st_size > 0:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)

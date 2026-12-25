@@ -25,11 +25,55 @@ main a { color:inherit; }
 .workbench-navigation .next-step .primary { min-height:36px; }
 
 /* What stays in place beside a long page ends above the areas. */
-.scene-panel { top:calc(var(--workbench-chrome-height) + 16px); max-height:calc(100dvh - var(--workbench-chrome-height) - var(--areas) - 32px); }
 .comparison-workbench > .denoise-settings-sidebar { top:calc(var(--workbench-chrome-height) + 8px); max-height:calc(100dvh - var(--workbench-chrome-height) - var(--areas) - 82px); }
 
 .comparison-transport-strip { bottom:calc(var(--areas) + env(safe-area-inset-bottom,0px)); z-index:3; border-top-color:#000; }
 html:has(.comparison-workbench) { scroll-padding-bottom:calc(75px + var(--areas) + env(safe-area-inset-bottom,0px)); }
+
+/* On the comparison pages, too, what can be set stands on the right. */
+@media(min-width:1101px) {
+  .comparison-workbench { grid-template-columns:minmax(0,1fr) 340px !important; }
+  .comparison-workbench > .denoise-settings-sidebar { grid-column:2; }
+  .comparison-workbench > .denoise-compare-card { grid-column:1; background:none; padding:0; }
+}
+
+/* A page with one large picture: the picture, what can be set for it, and below it the scenes. */
+main:has(> .work-page) { padding:0; }
+.work-page { display:grid; grid-template:minmax(0,1fr) auto / minmax(0,1fr) 380px; grid-template-areas:"stage panel" "strip panel"; height:calc(100dvh - var(--workbench-chrome-height) - var(--areas)); min-height:560px; }
+.work-stage { grid-area:stage; display:flex; flex-direction:column; min-height:0; padding:12px 20px 0; }
+.work-picture { position:relative; flex:1; min-height:0; background:var(--well); }
+.work-picture > :is(img,video) { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.work-picture > [hidden] { display:none; }
+.work-transport { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; min-height:56px; padding:8px 0; color:var(--muted); font-variant-numeric:tabular-nums; }
+.work-transport button { color:var(--text); }
+.work-switch { display:flex; }
+.work-switch button { border-radius:0; margin-left:-1px; }
+.work-switch button:first-child { border-radius:3px 0 0 3px; margin-left:0; }
+.work-switch button:last-child { border-radius:0 3px 3px 0; }
+.work-switch [aria-pressed="true"] { background:#4a4a4a; font-weight:600; }
+.work-panel { grid-area:panel; padding:20px; overflow-y:auto; background:var(--panel); border-left:1px solid #000; }
+.work-panel :is(h1,h2) { margin:0 0 8px; font-size:20px; font-weight:600; }
+.work-panel p { max-width:60ch; }
+.work-panel > .actions { flex-wrap:wrap; }
+.work-strip { grid-area:strip; min-width:0; padding:8px 20px 12px; border-top:1px solid #000; }
+.work-strip .actions { float:right; align-items:center; margin:0; color:var(--muted); }
+.work-start { width:min(560px,100%); margin:clamp(24px,16vh,160px) auto; }
+.work-start h1 { font-size:28px; }
+
+/* Single scenes */
+.work-strip .shot-pager { margin:0 0 8px; min-height:36px; }
+.work-strip .shot-pager select { width:auto; }
+.work-strip .scene-grid { display:flex; gap:4px; overflow-x:auto; padding-bottom:4px; }
+.scene-tile { position:relative; flex:0 0 128px; }
+.scene-tile .scene-card { width:100%; height:100%; border-radius:0; }
+.scene-tile > input { position:absolute; top:8px; right:8px; width:20px; height:20px; margin:0; }
+@media(pointer:coarse) { .scene-tile > input { width:28px; height:28px; } }
+.work-strip .scene-card[aria-pressed="true"] { background:#4a4a4a; }
+.work-panel .scene-steps li { grid-template-columns:minmax(0,1fr) 208px; }
+.work-panel .scene-steps li > label { color:var(--text); font-size:14px; }
+.work-panel .scene-advice { margin:16px 0; padding:0; background:none; }
+.work-panel .scene-advice dl { grid-template-columns:minmax(0,1fr); }
+.work-panel .scene-advice dd { display:grid; gap:2px; margin-bottom:8px; }
 
 /* Film: the picture as large as the window allows, the steps beside it. */
 main:has(> .film-page) { padding:0; }
@@ -83,6 +127,10 @@ main:has(> .film-page) { padding:0; }
 .film-page.is-empty .film-head h1 { margin-bottom:20px; font-size:32px; }
 
 @media(max-width:1100px) {
+  .work-page { display:flex; flex-direction:column; height:auto; min-height:0; }
+  .work-panel { order:1; }
+  .work-picture { height:min(56dvh,75vw); flex:none; }
+  .work-panel { border-left:0; border-top:1px solid #000; }
   .film-page { grid-template-columns:minmax(0,1fr); grid-template-rows:none; }
   .film-panel { grid-column:1; grid-row:auto; position:static; height:auto; overflow:visible; border-left:0; border-top:1px solid #000; }
   .film-panel .overview-run-panel { position:static; }
@@ -97,6 +145,8 @@ main:has(> .film-page) { padding:0; }
   .workbench-navigation .tab-group .open-mark { top:6px; }
   .workbench-navigation .next-step { margin:0 -12px -6px; padding:8px 12px; }
   .film-page > :not(.film-panel) { padding-inline:12px; }
+  .work-stage,.work-strip,.work-panel { padding-inline:12px; }
+  .work-strip .actions { float:none; margin-bottom:8px; }
   .film-head { gap:8px 12px; }
   .film-head > .field-row { grid-column:1/-1; }
   .film-panel { padding-inline:12px; }

@@ -62,12 +62,12 @@ function sceneCardHtml(start) {
   const picture = scenePictures.get(`${start}-${sceneEnd(start)}`);
   const number = starts.indexOf(start) + 1;
   return `
-    <button type="button" class="scene-card" data-scene="${start}" aria-pressed="${scenesChosen.has(start)}" aria-label="Scene ${number}" onclick="chooseScene(${start})">
+    <div class="scene-tile"><button type="button" class="scene-card" data-scene="${start}" aria-pressed="${scenesChosen.has(start)}" aria-label="Scene ${number}" onclick="chooseScene(${start},event.ctrlKey||event.metaKey)">
       <span class="scene-picture">${picture ? `<img src="${media(picture)}" alt="" loading="lazy">` : ''}</span>
       <span class="scene-name"><strong>${number}</strong> <span>${sceneTime(start)}</span></span>
       ${condition?.levels[start] ? `<span class="scene-findings">${sceneFindingsHtml(start)}</span>` : ''}
       ${changed.includes(start) ? `<span class="scene-mark">${different.map(title => `<span>${esc(title)}</span>`).join(', ')}</span>` : ''}
-    </button>`;
+    </button><input type="checkbox" data-scene-more="${start}" aria-label="Select scene ${number} as well" title="Select several scenes" ${scenesChosen.has(start) ? 'checked' : ''} onchange="chooseScene(${start},true)"></div>`;
 }
 
 function sceneGridHtml() {
@@ -128,22 +128,62 @@ function sceneStepHtml(step) {
     </li>`;
 }
 
-function sceneVideosHtml(start) {
-  const { fps, film, source, tried } = sceneList(), end = sceneEnd(start);
-  const clip = (path, from, to, title, id) => `
-    <figure><figcaption>${title}</figcaption><video id="${id}" controls loop muted playsinline preload="metadata" src="${mediaClip(path, from / fps, to / fps, `scene-${path}`)}"></video></figure>`;
+/* One place for the picture. What there is of the scene lies on top of each other at the same moment, one of it is shown. */
+function sceneSides(start) {
+  const { film, source, tried } = sceneList(), end = start === undefined ? 0 : sceneEnd(start);
+  const all = (key, title, path) => ({ key, title, path, from: start || 0, to: end });
+  return [all('source', 'Before', source), film && film !== source && all('film', 'Like the film', film),
+    tried[start] && { key: 'tried', title: 'With the settings of this scene', path: tried[start], from: 0, to: end - start }].filter(Boolean);
+}
+
+function sceneStageHtml() {
+  const { fps, starts } = sceneList();
+  const chosen = [...scenesChosen].sort((a, b) => a - b), [start] = chosen, sides = sceneSides(start);
+  const shown = sides.find(side => side.key === sceneSide) || sides.at(-1);
   return `
-    <div class="scene-videos">
-      ${clip(film || source, start, end, film ? 'Like the film' : 'Before', 'sceneBefore')}
-      ${tried[start] ? clip(tried[start], 0, end - start, 'With the settings of this scene', 'sceneAfter') : ''}
-    </div>
-    ${tried[start] ? '<button type="button" onclick="playSceneTogether()">Play both together</button>' : ''}`;
+    <div class="work-picture">${sides.map(({ key, path, from, to }) => `
+      <video data-scene-side="${key}" controls loop muted playsinline preload="metadata" src="${to ? mediaClip(path, from / fps, to / fps, `scene-${path}`) : media(path)}" ${key === shown.key ? '' : 'hidden'}></video>`).join('')}</div>
+    <div class="work-transport">
+      ${sides.length > 1 ? `<div class="work-switch" role="group" aria-label="Before and after">${sides.map(({ key, title }) => `<button type="button" data-scene-show="${key}" aria-pressed="${key === shown.key}" onclick="showSceneSide('${key}')">${title}</button>`).join('')}</div>` : ''}
+      ${start === undefined ? '' : `<span>Scene ${starts.indexOf(start) + 1}</span>`}
+    </div>`;
+}
+
+let sceneSide = 'tried';  // the furthest of them, until another one is chosen
+
+const sceneVideo = () => document.querySelector('[data-scene-side]:not([hidden])');
+
+function showSceneSide(key) {
+  const now = sceneVideo(), next = document.querySelector(`[data-scene-side="${key}"]`);
+  sceneSide = key;
+  if (!next || next === now) return;
+  if (now) {
+    next.currentTime = now.currentTime;
+    if (!now.paused) void next.play();
+    now.pause();
+    now.hidden = true;
+  }
+  next.hidden = false;
+  document.querySelectorAll('[data-scene-show]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.sceneShow === key)));
+}
+
+function drawSceneStage() {
+  const place = document.getElementById('sceneStage'), html = sceneStageHtml();
+  if (!place || place.dataset.drawn === html) return;  // a video that is watched goes on while something else changes
+  place.dataset.drawn = html;
+  place.innerHTML = html;
 }
 
 function scenePanelHtml() {
   const { starts, steps, changed, settings } = sceneList();
   const chosen = [...scenesChosen], [start] = chosen;
-  if (!chosen.length) return '<p>Select one or several scenes to set them differently.</p>';
+  if (!chosen.length) {
+    return `
+      <h1>Single Scenes</h1>
+      <p>Repair single scenes more strongly, more gently or not at all. All others follow the settings of the film. Only the scenes that differ are computed again.</p>
+      ${sceneAdviceHtml()}
+      <p>Select one or several scenes to set them differently.</p>`;
+  }
   const some = chosen.filter(item => changed.includes(item)).length;
   return `
     <div class="scene-panel-head">
@@ -152,7 +192,6 @@ function scenePanelHtml() {
       <button type="button" onclick="chooseScene(null)">Select none</button>
     </div>
     ${chosen.length === 1 && sceneFindingsHtml(start) ? `<p class="scene-findings">${sceneFindingsHtml(start)}</p>` : ''}
-    ${chosen.length === 1 ? sceneVideosHtml(start) : ''}
     <ul class="scene-steps">${steps.map(sceneStepHtml).join('')}</ul>
     <div class="actions">
       <button type="button" class="primary" onclick="changeScenes('try',{starts:[...scenesChosen]})" ${sceneBusy() || (some ? '' : 'disabled')}>${chosen.length === 1 ? 'Try this scene' : `Try these scenes (${some})`}</button>
@@ -160,7 +199,7 @@ function scenePanelHtml() {
     </div>
     ${chosen.length === 1 ? `
       <details class="scene-borders"><summary>This is not one scene</summary>
-        <p class="field-help">Stop the first video where the new scene begins, then split. Both parts keep their settings.</p>
+        <p class="field-help">Stop the video where the new scene begins, then split. Both parts keep their settings.</p>
         <div class="actions">
           <button type="button" onclick="splitScene(${start})">Split here</button>
           <button type="button" onclick="joinScene(${start})" ${start ? '' : 'disabled'}>Join with the scene before</button>
@@ -175,20 +214,25 @@ function drawScenes() {
   for (const start of scenesChosen) if (!starts.includes(start)) scenesChosen.delete(start);
   const waiting = (state.phase_progress?.stages || []).find(item => item.key === 'scenes')?.percent !== 100;
   const find = first => `<button type="button" ${first ? 'class="primary"' : ''} onclick="findScenes()" ${sceneBusy() || (source ? '' : 'disabled')}>${first ? 'Find scenes' : 'Find scenes again'}</button>`;
-  document.getElementById('app').innerHTML = `
-    <section class="card scenes-page">
-      <h1>Single Scenes</h1>
-      <p>Repair single scenes more strongly, more gently or not at all. All others follow the settings of the film. Only the scenes that differ are computed again.</p>
-      ${starts.length ? `
+  document.getElementById('app').innerHTML = starts.length ? `
+    <section class="work-page scenes-page">
+      <div id="sceneStage" class="work-stage"></div>
+      <aside id="scenePanel" class="work-panel">${scenePanelHtml()}</aside>
+      <div class="work-strip">
         <div class="actions">
           ${changed.length ? `<button type="button" class="${waiting ? 'primary' : 'expert-only'}" onclick="runStage('scenes')" ${sceneBusy()}>Put changed scenes into the film (${changed.length})</button>` : ''}
+          ${changed.length && !waiting ? '<span>The scenes that you changed are in the film.</span>' : ''}
           ${find(false)}
         </div>
-        ${changed.length && !waiting ? '<p class="field-help">The scenes that you changed are in the film.</p>' : ''}
-        ${sceneAdviceHtml()}
-        <div class="scene-columns"><div id="sceneGrid">${sceneGridHtml()}</div><aside id="scenePanel" class="scene-panel">${scenePanelHtml()}</aside></div>`
-    : `<div class="actions">${find(true)}</div><p class="field-help">${source ? 'ARP looks through the film once: where its cuts are, and how much every scene is damaged. A long film takes a while.' : 'Choose a film on the Overview tab first.'}</p>`}
+        <div id="sceneGrid">${sceneGridHtml()}</div>
+      </div>
+    </section>` : `
+    <section class="work-start scenes-page">
+      <h1>Single Scenes</h1>
+      <p>Repair single scenes more strongly, more gently or not at all. All others follow the settings of the film. Only the scenes that differ are computed again.</p>
+      <div class="actions">${find(true)}</div><p class="field-help">${source ? 'ARP looks through the film once: where its cuts are, and how much every scene is damaged. A long film takes a while.' : 'Choose a film on the Overview tab first.'}</p>
     </section>`;
+  drawSceneStage();
   loadScenePictures();
 }
 
@@ -197,6 +241,7 @@ function redrawScenes() {
   if (!grid || !panel) return drawScenes();
   grid.innerHTML = sceneGridHtml();
   panel.innerHTML = scenePanelHtml();
+  drawSceneStage();
   loadScenePictures();
 }
 
@@ -224,11 +269,14 @@ function goToScene(number) {
   showScenePage(Math.floor((number - 1) / SCENES_PER_PAGE));
 }
 
-function chooseScene(start) {
-  if (start === null) scenesChosen.clear();
-  else if (!scenesChosen.delete(start)) scenesChosen.add(start);
+/* A click shows that scene. Its box, or a click with Ctrl, takes it along with the others or out again. */
+function chooseScene(start, more = false) {
+  if (!more) scenesChosen.clear();
+  if (start !== null && !scenesChosen.delete(start)) scenesChosen.add(start);
   document.querySelectorAll('[data-scene]').forEach(card => card.setAttribute('aria-pressed', scenesChosen.has(Number(card.dataset.scene))));
+  document.querySelectorAll('[data-scene-more]').forEach(box => { box.checked = scenesChosen.has(Number(box.dataset.sceneMore)); });
   document.getElementById('scenePanel').innerHTML = scenePanelHtml();
+  drawSceneStage();
 }
 
 function chooseShownScenes() {
@@ -277,9 +325,8 @@ async function findScenes() {
 }
 
 function splitScene(start) {
-  const video = document.getElementById('sceneBefore');
-  const frame = start + Math.round((video?.currentTime || 0) * sceneList().fps);
-  if (frame <= start || frame >= sceneEnd(start)) return alert('Stop the first video at the picture where the new scene begins.');
+  const frame = start + Math.round((sceneVideo()?.currentTime || 0) * sceneList().fps);
+  if (frame <= start || frame >= sceneEnd(start)) return alert('Stop the video at the picture where the new scene begins.');
   return changeScenes('split', { frame });
 }
 
@@ -288,9 +335,4 @@ function joinScene(start) {
   scenesChosen.clear();
   scenesChosen.add(before);
   return changeScenes('join', { start });
-}
-
-function playSceneTogether() {
-  const videos = ['sceneBefore', 'sceneAfter'].map(id => document.getElementById(id));
-  videos.forEach(video => { video.currentTime = 0; void video.play(); });
 }
