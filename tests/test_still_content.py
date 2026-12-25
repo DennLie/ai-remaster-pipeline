@@ -61,6 +61,7 @@ class TextCardTests(unittest.TestCase):
             "very short": written(ground(), "No!", size=1.5),
             "the end": written(ground(), "THE END", size=2),
             "two lines": written(ground(), "THE", "END", size=1.2),
+            "wide": written(ground(), "THE END", size=3.2),
             "faded": written(ground(12, 2.0), "Dawn.", light=80, size=1.5),
             "framed": written(framed, "Finis", size=1.5),
             "dusty": written(dusty, "Next day", size=1.5),

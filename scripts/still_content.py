@@ -124,13 +124,13 @@ def _mostly_letters(grey: np.ndarray) -> bool:
 
 
 def _few_words(grey: np.ndarray) -> bool:
-    """Whether there is nothing but one to three short lines of writing in the middle of an empty dark picture.
+    """Whether there is nothing but up to six lines of writing in the middle of an empty dark picture.
 
     "No!" has three letters, and lamps at night or a face in a closing iris are light marks on black too. Writing is
     wider than high, made of strokes of about one width, and between them one sees the same ground as everywhere else.
-    Of 1040 made-up cards with one or two short words, in 13 typefaces, faded, framed, dusty and on uneven grounds, 906
-    are found; before it were 120. Among 10000 photographs and 1468 stills of a colour film, half of them darkened,
-    none was newly taken for a card. Of 7500 made-up irises and binocular views, 13 were, most of them tiny.
+    Checked on 40104 stills of 72 films from 1905 to 1929, one a second: it found 85 cards more, some of them long ones
+    whose letters touch, and nothing else, no iris either. Of 1040 made-up cards with one or two short words 909 are
+    found; before it were 120. Of 7500 made-up irises and binocular views, 13 more are taken for a card, most of them tiny.
     """
     height, width = grey.shape
     if not 0.4 < height / width < 1.4:
@@ -152,6 +152,10 @@ def _few_words(grey: np.ndarray) -> bool:
     lines = _short_lines(places[1:])
     if not lines:
         return False
+    written = np.concatenate(lines)
+    left, right = places[written, 0].min(), (places[written, 0] + places[written, 2]).max()
+    if abs(left + right - marks.shape[1]) > 0.12 * _WIDTH:
+        return False
     empty = np.ones(marks.shape, dtype=bool)
     beside = np.zeros_like(empty)
     writing = np.zeros_like(empty)
@@ -163,7 +167,7 @@ def _few_words(grey: np.ndarray) -> bool:
         thick = cv2.distanceTransform(np.pad(word.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
         strokes = thick[word & (thick >= cv2.dilate(thick, np.ones((3, 3), np.uint8)) - 1e-3)]
         if (
-            abs(left + right - marks.shape[1]) > 0.12 * _WIDTH or wide > 0.66 * _WIDTH or high > 0.29 * height
+            wide > 0.66 * _WIDTH and len(line) < 4 or high > 0.29 * height
             or word.sum() > 0.62 * wide * high
             or 2 * thick.max() > min(0.5 * high, 4.4 * float(np.median(strokes)) + 0.05 * high)
         ):
@@ -179,17 +183,17 @@ def _few_words(grey: np.ndarray) -> bool:
         return False
     shades = cv2.GaussianBlur(np.where(empty, level, 0), (0, 0), 12)[empty]
     blurred = ((level > 0.25) & (level < 0.75) & ~empty).sum()
-    return np.percentile(shades, 98) - np.percentile(shades, 2) < 0.2 and blurred < 1.2 * writing.sum()
+    return np.percentile(shades, 98) - np.percentile(shades, 2) < 0.25 and blurred < 1.2 * writing.sum()
 
 
 def _short_lines(places: np.ndarray) -> list[np.ndarray]:
-    """The numbers of the marks in each line of writing, at most three lines; none if the marks are no such lines."""
+    """The numbers of the marks in each line of writing, at most six lines; none if the marks are no such lines."""
     left, top, wide, high, area = places.T
     foot = top + high
     free = (area >= 8) & (high >= 4)
     lines: list[np.ndarray] = []
     most = 0
-    while len(lines) < 3:
+    while len(lines) < 6:
         best = np.empty(0, dtype=int)
         for tallest in np.flatnonzero(free & (area >= 12) & (high >= 6)):
             size = high[tallest]
