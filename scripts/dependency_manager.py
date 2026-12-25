@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -641,6 +642,32 @@ DDCOLOR_VARIANTS: dict[str, tuple[str, Path]] = {
     "ddcolor_paper_tiny": ("piddnad/ddcolor_paper_tiny", ROOT / "models" / "ddcolor" / "ddcolor_paper_tiny.pth"),
     "ddcolor_artistic": ("piddnad/ddcolor_artistic", ROOT / "models" / "ddcolor" / "ddcolor_artistic.pth"),
 }
+
+
+DINOV2_REPO = "facebook/dinov2-small"
+DINOV2_REVISION = "ed25f3a31f01632728cabb09d1542f84ab7b0056"
+DINOV2_SHA256 = "1051e25b2ed69ddad24f3c41e7b6eed6e7f7d012103ea227e47eb82e87dc2050"
+DINOV2_TARGET = ROOT / "models" / "dinov2" / "dinov2_small.bin"
+
+
+def ensure_dinov2_model(target: Path = DINOV2_TARGET, auto_download: bool = True) -> Path:
+    """The DINOv2 small weights (Apache-2.0), which recognise the same thing in several stills."""
+    if target.is_file():
+        return target
+    if not auto_download:
+        raise FileNotFoundError(f"DINOv2 model weights not found at: {target}.")
+    ensure_huggingface_hub()
+    from huggingface_hub import hf_hub_download
+
+    print(f"Downloading official DINOv2 weights ({DINOV2_REPO}) -> {target}", flush=True)
+    weights = Path(hf_hub_download(repo_id=DINOV2_REPO, filename="pytorch_model.bin", revision=DINOV2_REVISION)).read_bytes()
+    if hashlib.sha256(weights).hexdigest() != DINOV2_SHA256:
+        raise RuntimeError(f"The downloaded file of {DINOV2_REPO} is not the reviewed one.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(".partial")
+    partial.write_bytes(weights)
+    partial.replace(target)
+    return target
 
 
 def resolve_ddcolor_target(variant: str = "piddnad/ddcolor_modelscope", model_path: Path | None = None) -> tuple[str, Path]:

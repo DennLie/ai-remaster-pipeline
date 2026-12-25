@@ -94,7 +94,7 @@ class StartCheckTests(StartCheckCase):
         self.settings["upscale"].update(method="ltx25")
         item = self.look(goal="finish")["missing"][0]
         self.assertEqual((item["what"], item["stops"]), ("AI models have to be downloaded", False))
-        self.assertEqual(item["steps"], [{"step": "Outpainting", "size": 19}, {"step": "Reference Generation", "size": 0.9}, {"step": "Upscaling", "size": 0}])
+        self.assertEqual(item["steps"], [{"step": "Outpainting", "size": 19}, {"step": "Reference Generation", "size": 1}, {"step": "Upscaling", "size": 0}])
         self.assertIn(dm.WAN_VACE_GGUF_MODEL, item["names"])
         self.have(*(model.destination for model in dm.WAN_VACE_OUTPAINT_MODELS))
         self.assertNotIn("outpaint", self.look(goal="finish")["missing"][0]["keys"])

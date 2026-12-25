@@ -35,6 +35,7 @@ OBJECTS = "objects"         # the search for the Color Bible, with which the pre
 TITLES = {**{stage.key: stage.title for stage in STAGES}, OBJECTS: autofill_api.FIND_LABEL}
 FLORENCE = ("florence-community/Florence-2-large", "model.safetensors", 1.6)
 DDCOLOR_SIZE = {"piddnad/ddcolor_modelscope": 0.9}
+DINOV2_SIZE = 0.1
 
 
 def _on(values: Values, key: str, default: str = "false") -> bool:
@@ -131,6 +132,8 @@ def _downloads(stage_key: str, settings: Settings) -> Iterator[Download]:
         repo, target = dm.resolve_ddcolor_target(values.get("ddcolor_model") or "piddnad/ddcolor_modelscope")
         if not target.is_file() and not _in_cache(repo, "pytorch_model.bin"):
             yield [target], DDCOLOR_SIZE.get(repo, 0), repo
+    if stage_key == "references" and _uses_ddcolor(values) and not dm.DINOV2_TARGET.is_file() and not _in_cache(dm.DINOV2_REPO, "pytorch_model.bin"):
+        yield [dm.DINOV2_TARGET], DINOV2_SIZE, dm.DINOV2_REPO
     if stage_key == "upscale":
         # The packages of ComfyUI fetch these themselves.
         method = values.get("cq_finish", "flashvsr") if values.get("method") == "ltx25cq" else values.get("method", "flashvsr")

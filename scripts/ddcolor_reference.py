@@ -15,7 +15,9 @@ import io
 import os
 import random
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -77,9 +79,10 @@ from scripts.reference_sets import (
 )
 
 try:
-    from scripts.dependency_manager import ensure_ddcolor_model, resolve_ddcolor_target
+    from scripts.dependency_manager import ensure_ddcolor_model, ensure_dinov2_model, resolve_ddcolor_target
 except ImportError:
     ensure_ddcolor_model = None  # type: ignore[assignment]
+    ensure_dinov2_model = None  # type: ignore[assignment]
     resolve_ddcolor_target = None  # type: ignore[assignment]
 
 try:
@@ -640,6 +643,29 @@ def save_changes(manifest_path: Path, before: list[dict[str, str]], after: list[
     write_manifest_lines(manifest_path, comments, fieldnames, rows)
 
 
+def find_agreement_model(auto_download: bool, settings: dict[str, Any]) -> Path | None:
+    """The model that recognises the same thing in several stills. Without it only the very same places are matched."""
+    try:
+        path = ensure_dinov2_model(auto_download=auto_download)
+    except Exception as error:  # no connection, no room, not the reviewed file: the stills themselves are worth more
+        print(f"Like things may get different colours, because the model that recognises them is missing: {error}", flush=True)
+        return None
+    decision = evaluate_component("dinov2_small", component_type="checkpoint", file_path=path, settings=settings)
+    if not decision.allowed:
+        raise CommercialPolicyError(f"Commercial Model Guard blocked DINOv2: {decision.reason}")
+    return path
+
+
+def _agreement(model_path: Path | None, device: str) -> Callable[..., int] | None:
+    if model_path is None:
+        return None
+    from scripts.agree_stills import agree, recogniser
+    from scripts.dinov2_arch import load_dinov2
+
+    target = resolve_device(device)
+    return partial(agree, describe=recogniser(load_dinov2(model_path, target), target), device=target)
+
+
 def process_manifest(
     manifest_path: Path,
     output_manifest_path: Path | None,
@@ -661,6 +687,7 @@ def process_manifest(
     further_stills: bool = True,
     match_stills: bool = True,
     strength: float = DEFAULT_STRENGTH,
+    agreement_model: Path | None = None,
 ) -> int:
     """Process reference rows in a manifest with resumable signatures and optional Color Bible review gate."""
     if not manifest_path.is_file():
@@ -774,7 +801,8 @@ def process_manifest(
             sig = {
                 # 2: stills made before the DDColor port was corrected have wrong colours.
                 # 3: text cards and black borders without colour; the still that others confirm leads.
-                "version": 3,
+                # 4: like things agree on one colour; letters without colour.
+                "version": 4,
                 "tool": "ddcolor_reference.py",
                 "shot_index": shot_idx,
                 "reference_index": ref_idx,
@@ -840,7 +868,7 @@ def process_manifest(
             if matching and coloured:
                 from scripts.match_stills import match_new_stills
 
-                match_new_stills(manifest_path, coloured)
+                match_new_stills(manifest_path, coloured, _agreement(agreement_model, device))
                 for path, made_with in coloured.items():
                     write_signature(path, made_with)
         else:
@@ -1082,10 +1110,13 @@ def main() -> int:
         print(f"Colorized still saved to: {output_image}")
 
     # Manifest processing mode
+    agreement_model: Path | None = None
     if args.manifest:
         manifest_path = resolve_path(args.manifest)
         output_manifest = None if (args.input_image and args.row_index is not None) else (resolve_path(args.output) if args.output else None)
         output_root = resolve_path(args.output_root) if args.output_root else DEFAULT_OUTPUT_ROOT
+        if args.match_stills and not args.dry_run and output_manifest in (None, manifest_path):
+            agreement_model = find_agreement_model(args.auto_download, comm_settings)
 
         process_manifest(
             manifest_path=manifest_path,
@@ -1108,6 +1139,7 @@ def main() -> int:
             further_stills=args.further_stills,
             match_stills=args.match_stills,
             strength=args.colour_strength,
+            agreement_model=agreement_model,
         )
 
     # Compliance reporting
@@ -1126,7 +1158,8 @@ def main() -> int:
                     "status": getattr(decision, "status", "allowed_osi"),
                     "sha256": getattr(decision, "sha256", None),
                     "reason": getattr(decision, "reason", "DDColor Apache-2.0 still reference draft generator"),
-                }
+                },
+                *([{"model_id": "dinov2_small", "component_type": "checkpoint", "file_path": str(agreement_model)}] if agreement_model else []),
             ],
             settings={"references": {"method": "ddcolor"}},
             seeds={"references": args.seed} if args.seed is not None else None,

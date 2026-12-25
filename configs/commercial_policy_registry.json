@@ -15,6 +15,14 @@
           "component_types": ["checkpoint"],
           "audited_hashes": []
         },
+        "dinov2_small": {
+          "name": "DINOv2 small",
+          "aliases": ["dinov2_small", "dinov2-small"],
+          "license": "Apache-2.0",
+          "source_repo": "https://huggingface.co/facebook/dinov2-small",
+          "component_types": ["checkpoint"],
+          "audited_hashes": ["1051e25b2ed69ddad24f3c41e7b6eed6e7f7d012103ea227e47eb82e87dc2050"]
+        },
         "deoldify": {
           "name": "DeOldify",
           "aliases": ["deoldify"],

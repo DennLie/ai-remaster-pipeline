@@ -2,9 +2,10 @@
 """Give coloured stills the same colours wherever they show the same place or person.
 
 An image model colours every still on its own, so a tree is green in one still and orange in the next.
-Here a new still is compared with the stills that exist already: where both show the same thing, the new
+First ``agree_stills`` gives like things one colour, also when the camera stands elsewhere; that takes a model.
+Then a new still is compared with the stills that exist already: where both show the very same place, the new
 one takes over those colours, and whatever else had the same colour in the new still changes with it.
-Brightness never changes, and no model is involved.
+Brightness never changes.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -292,16 +293,19 @@ def leaders_first(stills: list[Still]) -> tuple[list[Still], set[frozenset[Still
     return sorted(stills, key=lambda still: -support[still]), strangers
 
 
-def match_new_stills(manifest: Path, new_paths: Iterable[Path]) -> int:
-    """Match the stills that were just made to the ones that existed before, and to each other."""
+def match_new_stills(manifest: Path, new_paths: Iterable[Path], agree: Callable[[list[Still], list[Still]], int] | None = None) -> int:
+    """Match the stills that were just made to the ones that existed before, and to each other.
+
+    ``agree`` gets both and gives like things one colour before the stills are compared place by place."""
     source, _fields, rows = read_manifest_details(manifest)
     stills = stills_of(rows)
     waiting = {Path(path).resolve() for path in new_paths}
     settled = [still for still in stills if still.path not in waiting]
     film = resolve_path(source) if source else None
     between = film_frames(film) if film is not None and film.is_file() else None
-    changed = 0
-    order, strangers = leaders_first([still for still in stills if still.path in waiting])
+    new = [still for still in stills if still.path in waiting]
+    changed = agree(new, settled) if agree else 0
+    order, strangers = leaders_first(new)
     for still in order:
         nearest = sorted(settled, key=lambda other: (other.shot != still.shot, abs(other.frame - still.frame)))
         for other in nearest[NEAR_STILLS:]:

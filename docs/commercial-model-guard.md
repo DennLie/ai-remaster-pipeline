@@ -37,6 +37,7 @@ reporting enabled. Existing outputs are not audited.
 | Stage / backend | Strict guard result | Rationale |
 | --- | --- | --- |
 | DDColor (reference generation) | Allowed (OSI) | Apache-2.0 upstream code and checkpoints, OSI-compliant |
+| DINOv2 small (like things get one colour in all stills) | Allowed (OSI) | Apache-2.0 code and checkpoint, one reviewed file |
 | DeVignette only | Not blocked | No generative model; toolchain still needs review |
 | ProPainter / AI DeScratch | Blocked | NTU S-Lab License 1.0, non-commercial |
 | LTX Dearchive | Blocked until confirmed | LTX 2.3, see below. The licence link of its LoRA is dead; ask the author before you confirm it |

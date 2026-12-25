@@ -27,7 +27,7 @@ BLOCK = 200  # new stills that agree at a time; the next ones follow those befor
 ROUNDS = 10
 
 # From trials with 31 scenes of a silent film and nine things in them marked by hand. Their colours were 5.0 apart in
-# CIE Lab, and 2.2 to 2.8 with settings around these. Plants went brown when unlike things had more say.
+# CIE Lab, and are 2.1 apart now. Plants went brown when unlike things had more say.
 LIKENESS = 0.25  # how fast the say of a place shrinks with its unlikeness, which is 0 to 2
 LIGHT = 25.0  # the same for its lightness
 OWN_SAY = 0.15  # of the colour that the still itself had, where a scene that shows the very same has 1
