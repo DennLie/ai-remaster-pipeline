@@ -13,6 +13,7 @@ Das Repository ist öffentlich. Angaben zur Firma und zum eigenen Rechner stehen
 | Geprüfter Stand | Branch `main`, Commit `39cb4a1`. Danach wurde nichts mehr übernommen |
 | Neu seit `main` | `1c4b676` Masken finden ihr Ding wieder, `7b2304a` und `b69c4a4` gleiche Dinge bekommen gleiche Farben, dazu diese Übergabe |
 | Bedienung | [`docs/user-guide.md`](user-guide.md) |
+| Hochskalieren per Befehl | [`docs/upscale-job.md`](upscale-job.md) |
 | Regeln für Agenten | [`AGENTS.md`](../AGENTS.md) |
 | Messwerkzeuge | [`benchmarks/messwerkzeuge`](../benchmarks/messwerkzeuge/README.md) und [`benchmarks/zaunszene`](../benchmarks/zaunszene/README.md) |
 
