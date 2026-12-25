@@ -42,6 +42,20 @@ lässt sich einzeln nachbessern, und die Farben bleiben über den ganzen Film gl
 - **Lizenzen:** Ein Schalter lässt nur Modelle zu, die gewerblich erlaubt sind
   ([`commercial-model-guard.md`](commercial-model-guard.md), [`model-license-audit.md`](model-license-audit.md)).
 
+## Nur auf dem Windows-PC, noch nicht gesichert
+
+Bis das hier auf GitHub oder in einer Sicherungskopie liegt, im Projektordner auf dem PC nichts löschen, aufräumen oder aktualisieren.
+Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
+
+- **Szenen-Zeitleiste:** Branch `feat/shot-timeline-workbench`, laut [#42](https://github.com/DennLie/ai-remaster-pipeline/issues/42)
+  die Commits `022645e` bis `502618b`. Die Aufgaben #42 bis #48 sind als erledigt geschlossen, der Code war aber nie auf GitHub
+  (zuletzt geprüft am 25. Dezember 2026). [#49](https://github.com/DennLie/ai-remaster-pipeline/issues/49) bis
+  [#52](https://github.com/DennLie/ai-remaster-pipeline/issues/52) sind offen und bauen darauf auf.
+- **Vor dem Übernehmen vergleichen:** Seitdem sind eine Szenenliste und Einstellungen pro Szene auf anderem Weg entstanden. Beides
+  überschneidet sich mit der Zeitleiste. Erst sichern, dann entscheiden, was davon noch gebraucht wird.
+- **Weitere Staub-Detektoren:** eigener Code in `tools/bopb`, `tools/anomalib` und `tools/neural_defects`. `.gitignore` schließt die Ordner
+  aus, deshalb lädt ein `git push` sie nicht mit hoch. Ob es eine Sicherungskopie gibt, ist nicht bekannt.
+
 ## Was offen ist
 
 1. **Noch nie auf einer Grafikkarte gelaufen.** Alles wurde auf dem Prozessor eines Cloud-Rechners und in den Prüfungen auf GitHub
