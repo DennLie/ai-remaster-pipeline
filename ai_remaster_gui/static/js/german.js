@@ -189,6 +189,7 @@ const GERMAN = {
   'Leave out': 'Auslassen',
   'Like the film': 'Wie im ganzen Film',
   'With the settings of this scene': 'Mit der Einstellung dieser Szene',
+  'More': 'Mehr',
   'Select several scenes': 'Mehrere Szenen auswählen',
   'Try this scene': 'Diese Szene ausprobieren',
   'Everything like the film': 'Alles wie im ganzen Film',

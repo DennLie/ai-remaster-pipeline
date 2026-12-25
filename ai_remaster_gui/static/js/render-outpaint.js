@@ -544,7 +544,7 @@ function chunkStillFigure(row, path, label, position, canAnchor) {
     <figure class="still-figure">
       <img src="${src}" alt="" onclick="openImageModal(${jsArg(src)},${jsArg(title)})">
       <div class="still-actions">
-        <button type="button" onclick="event.stopPropagation(); exportMedia(${jsArg(shownPath)})" title="Save this frame">&#128190;</button>
+        <button type="button" onclick="event.stopPropagation(); exportMedia(${jsArg(shownPath)})" title="Save this frame">${ICON_SAVE}</button>
       </div>
       <figcaption>${esc(label)}</figcaption>
     </figure>
@@ -628,7 +628,7 @@ async function loadOutpaintThumb(img) {
     if (!img.parentElement.querySelector('.still-actions')) {
       img.insertAdjacentHTML('afterend', `
         <div class="still-actions">
-          <button type="button" onclick="event.stopPropagation(); exportMedia(${jsArg(result.preview)})" title="Save this frame">&#128190;</button>
+          <button type="button" onclick="event.stopPropagation(); exportMedia(${jsArg(result.preview)})" title="Save this frame">${ICON_SAVE}</button>
         </div>
       `);
     }

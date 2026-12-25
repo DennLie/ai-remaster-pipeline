@@ -130,7 +130,7 @@ function drawColorBible(followLogs = false) {
             </select>
             <button type="button" class="small" onclick="cbPromptNewFilm()">+ New Film</button>
           </div>
-          <button type="button" class="accent expert-only" onclick="cbSyncManifest()" title="Import or sync shots from current project manifest">&#128259; Sync Manifest</button>
+          <button type="button" class="accent expert-only" onclick="cbSyncManifest()" title="Import or sync shots from current project manifest">Sync Manifest</button>
           <button type="button" class="small" onclick="cbRefresh()" title="Refresh database">&#8635; Refresh</button>
         </div>
 
@@ -138,7 +138,7 @@ function drawColorBible(followLogs = false) {
           <div class="cb-hash-badge-wrap">
             <span class="cb-hash-label">Snapshot Hash:</span>
             <code class="cb-hash-code" id="cbSnapshotHashDisplay" title="${esc(data.snapshot_hash || 'No approved references/assignments')}">${data.snapshot_hash ? esc(data.snapshot_hash.slice(0, 19) + '…') : 'None'}</code>
-            ${data.snapshot_hash ? `<button type="button" class="small" onclick="cbCopyHash('${esc(data.snapshot_hash)}')" title="Copy full snapshot hash">&#128203; Copy</button>` : ''}
+            ${data.snapshot_hash ? `<button type="button" class="small" onclick="cbCopyHash('${esc(data.snapshot_hash)}')" title="Copy full snapshot hash">Copy</button>` : ''}
           </div>
         </div>
       </section>
@@ -228,7 +228,6 @@ function renderCharactersList(characters, variants) {
         return `
           <div class="cb-entity-item ${isSelected ? 'selected' : ''}">
             <div class="cb-entity-row" onclick="cbSelectCharacter('${esc(c.character_id)}')">
-              <span class="cb-entity-icon">&#128100;</span>
               <div class="cb-entity-info">
                 <strong>${esc(c.name)}</strong>
                 ${c.notes ? `<span class="cb-entity-notes">${esc(c.notes)}</span>` : ''}
@@ -263,7 +262,6 @@ function renderCharactersList(characters, variants) {
                     const isVarSelected = cbState.selectedVariantId === v.variant_id;
                     return `
                       <div class="cb-variant-item ${isVarSelected ? 'selected' : ''}" onclick="cbSelectVariant('${esc(v.variant_id)}')">
-                        <span class="cb-var-icon">&#128087;</span>
                         <div class="cb-var-info">
                           <strong>${esc(v.costume_id)}</strong>
                           ${v.lighting_context ? `<span class="cb-pill-badge">${esc(v.lighting_context)}</span>` : ''}
@@ -316,7 +314,6 @@ function renderObjectsList(objects) {
         return `
           <div class="cb-entity-item ${isSelected ? 'selected' : ''}" onclick="cbSelectObject('${esc(o.object_id)}')">
             <div class="cb-entity-row">
-              <span class="cb-entity-icon">&#128663;</span>
               <div class="cb-entity-info">
                 <strong>${esc(o.name)}</strong>
                 <span class="cb-pill-badge">${esc(o.kind)}</span>
@@ -362,7 +359,6 @@ function renderLocationsList(locations) {
         return `
           <div class="cb-entity-item ${isSelected ? 'selected' : ''}" onclick="cbSelectLocation('${esc(l.location_id)}')">
             <div class="cb-entity-row">
-              <span class="cb-entity-icon">&#127963;</span>
               <div class="cb-entity-info">
                 <strong>${esc(l.set_name)}</strong>
                 ${l.lighting_context ? `<span class="cb-pill-badge">${esc(l.lighting_context)}</span>` : ''}
@@ -430,7 +426,7 @@ function renderAssignmentsCard(data) {
                     <td><span class="approval-badge ${esc(a.approval_status)}">${esc(a.approval_status)}</span></td>
                     <td>${(a.confidence * 100).toFixed(0)}%</td>
                     <td>
-                      <button type="button" class="icon-button warn inline" title="Delete assignment" onclick="cbDeleteAssignment('${esc(a.assignment_id)}')">&#128465;</button>
+                      <button type="button" class="icon-button warn inline" title="Delete assignment" onclick="cbDeleteAssignment('${esc(a.assignment_id)}')">${ICON_BIN}</button>
                     </td>
                   </tr>
                 `;

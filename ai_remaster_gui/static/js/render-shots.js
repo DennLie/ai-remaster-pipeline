@@ -1289,7 +1289,7 @@ function referenceAnchorCard(manifest, row, idx, item) {
       <div class="reference-anchor-images">
         <div>
           <label>Source frame</label>
-          ${sourceReady ? `<div class="thumb-wrap"><img id="${image}" src="${sourceUrl}" alt="B&W keyframe" onclick="openImageModal(this.src,${jsArg('B&W keyframe')})"><button class="icon-button" type="button" title="Save source frame" onclick="exportMedia('${esc(item.source_reference)}')">&#128190;</button></div>` : `<img id="${image}" alt="Scrub to preview this source frame">`}
+          ${sourceReady ? `<div class="thumb-wrap"><img id="${image}" src="${sourceUrl}" alt="B&W keyframe" onclick="openImageModal(this.src,${jsArg('B&W keyframe')})"><button class="icon-button" type="button" title="Save source frame" onclick="exportMedia('${esc(item.source_reference)}')">${ICON_SAVE}</button></div>` : `<img id="${image}" alt="Scrub to preview this source frame">`}
         </div>
         <div>
           <label>Colour reference</label>
@@ -1316,9 +1316,11 @@ function referenceAnchorCard(manifest, row, idx, item) {
         <button type="button" onclick="useReferenceAnchorFrame('${esc(manifest)}',${idx},${referenceIndex},document.getElementById('${slider}').value,${fps})">Use Frame</button>
         <button type="button" onclick="chooseCustomReference('${esc(manifest)}',${idx},${referenceIndex})">Use Custom Image</button>
         <button type="button" onclick="regenerateReference('${esc(manifest)}',${idx},${referenceIndex})" ${state.running ? 'disabled' : ''}>${regenerating ? 'Generating...' : 'Generate Reference'}</button>
+        ${colorReady || referenceIndex > 0 ? `<details class="more-tools"><summary>More</summary><div>
         ${colorReady ? `<button type="button" title="Every other still that shows the same place or person takes over these colours. Revert in the editor of a still takes it back." onclick="leadOtherStills('${esc(manifest)}',${idx},${referenceIndex})" ${state.running ? 'disabled' : ''}>Use these colours in matching shots</button>` : ''}
         ${colorReady ? `<button type="button" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">Delete Colour</button>` : ''}
         ${referenceIndex > 0 ? `<button type="button" class="danger" onclick="removeAdditionalReference('${esc(manifest)}',${idx},${referenceIndex})">Remove Reference</button>` : ''}
+        </div></details>` : ''}
       </div>
     </section>
   `;
@@ -1408,7 +1410,7 @@ function colorReferenceThumb(manifest, idx, colorUrl, reference, referenceIndex 
     <div class="thumb-wrap">
       <img src="${colorUrl}" alt="" onclick="openReferenceEditor('${esc(manifest)}',${idx},${referenceIndex})" title="Open advanced reference editor">
       ${reference.color_reference_edited ? '<span class="edit-badge">Edited</span>' : ''}
-      <button class="icon-button" type="button" title="Delete color reference" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">&#128465;</button>
+      <button class="icon-button" type="button" title="Delete color reference" onclick="deleteReference('${esc(manifest)}',${idx},${referenceIndex})">${ICON_BIN}</button>
     </div>
   `;
 }

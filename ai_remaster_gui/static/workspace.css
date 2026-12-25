@@ -75,6 +75,49 @@ main:has(> .work-page) { padding:0; }
 .work-panel .scene-advice dl { grid-template-columns:minmax(0,1fr); }
 .work-panel .scene-advice dd { display:grid; gap:2px; margin-bottom:8px; }
 
+/* Finished film: before and after in one place, as on the pages of the steps. */
+.work-stage > .film-switch { position:relative; flex:1; min-height:0; background:var(--well); }
+.work-stage > .film-switch .film-side,.work-stage > .film-switch video { position:absolute; inset:0; width:100%; height:100%; max-height:none; object-fit:contain; background:none; border:0; }
+.work-stage > .film-switch-buttons { gap:0; margin:0; padding:8px 0; }
+.work-stage > .film-switch-buttons button { min-width:104px; border-radius:0; }
+.work-stage > .film-switch-buttons button + button { margin-left:-1px; }
+.work-stage > .film-switch-buttons [aria-pressed="true"] { background:#4a4a4a; border-color:var(--line); font-weight:600; }
+
+/* Pages of the steps: the scenes or the picture on the left, what can be set on the right, as everywhere. */
+main:has(> .shot-page,> .audio-page,> .editor-page:not(.denoise-editor-page,.cleanup-editor-page)) { padding:0; }
+.more-tools > summary { display:inline-flex; align-items:center; min-height:31px; padding:0 8px; cursor:pointer; color:var(--muted); font-size:13px; }
+.more-tools > summary::before { content:'▸'; margin-right:6px; }
+.more-tools[open] > summary::before { content:'▾'; }
+.more-tools > div { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.shot-card { padding:14px 0; background:none; border:0; border-bottom:1px solid var(--line); border-radius:0; }
+.reference-anchor-card { background:none; border-color:transparent; padding:0 0 12px; }
+.icon-button svg { display:block; margin:auto; }
+main > .chunk-section,main > .upscale-shot-panel { margin:0; padding:20px; background:none; border-top:1px solid #000; }
+@media(min-width:1101px) {
+  .shot-page,.grid.audio-page,.editor-page:not(.denoise-editor-page,.cleanup-editor-page) { grid-template-columns:minmax(0,1fr) 380px; gap:0; align-items:stretch; }
+  .shot-page > .card,.audio-page > .card,.editor-page:not(.denoise-editor-page,.cleanup-editor-page) > .card { grid-row:1; grid-column:1; padding:16px 20px; background:none; }
+  .shot-page > .card:first-child,.audio-page > .card:first-child,.editor-page:not(.denoise-editor-page,.cleanup-editor-page) > .card:first-child { grid-column:2; align-self:start; position:sticky; top:var(--workbench-chrome-height); height:calc(100dvh - var(--workbench-chrome-height) - var(--areas)); overflow-y:auto; padding:20px; background:var(--panel); border-left:1px solid #000; }
+
+  .editor-page.cleanup-editor-page { grid-template-columns:minmax(0,1fr) 340px; }
+  .editor-page.cleanup-editor-page > .cleanup-settings-sidebar { grid-column:2; top:calc(var(--workbench-chrome-height) + 8px); max-height:calc(100dvh - var(--workbench-chrome-height) - var(--areas) - 24px); }
+  .editor-page.cleanup-editor-page > .cleanup-workspace-viewer { grid-column:1; }
+
+  /* Dust and scratches, the result of the automatic repair. */
+  main:has(> .dust-by-itself:first-child .dust-by-itself-picture) { padding-top:0; padding-right:0; }
+  .dust-by-itself:has(.dust-by-itself-picture) { display:grid; grid-template-columns:minmax(0,1fr) 380px; grid-template-rows:repeat(5,auto) 1fr; margin:0 0 24px; height:calc(100dvh - var(--workbench-chrome-height) - var(--areas)); background:linear-gradient(to left,var(--panel) 379px,#000 379px 380px,transparent 380px); }
+  .dust-by-itself:has(.dust-by-itself-picture) > :not(figure) { grid-column:2; margin-inline:20px; justify-self:start; align-self:start; }
+  .dust-by-itself:has(.dust-by-itself-picture) > h2 { margin-top:20px; font-size:20px; }
+  .dust-by-itself-picture { grid-column:1; grid-row:1/-1; margin:0 20px 0 0 !important; display:flex; flex-direction:column-reverse; min-height:0; margin:0; padding-top:12px; }
+  .dust-by-itself-picture img { flex:1; min-height:0; max-height:none; background:var(--well); }
+  .dust-by-itself-picture .dust-by-itself-actions { justify-content:center; align-items:center; min-height:56px; margin:0; }
+}
+.dust-by-itself-actions button[aria-pressed="true"] { background:#4a4a4a; border-color:var(--line); color:var(--text); font-weight:600; }
+
+/* Pages without a picture: one quiet column. */
+:is(.settings-page,.system-page,.cache-page).card { max-width:1080px; margin-inline:auto; background:none; }
+
+.cb-auto.card { background:none; }
+
 /* Film: the picture as large as the window allows, the steps beside it. */
 main:has(> .film-page) { padding:0; }
 .film-page { display:grid; grid-template-columns:minmax(0,1fr) 380px; grid-template-rows:auto auto 1fr; align-items:start; }
@@ -129,7 +172,7 @@ main:has(> .film-page) { padding:0; }
 @media(max-width:1100px) {
   .work-page { display:flex; flex-direction:column; height:auto; min-height:0; }
   .work-panel { order:1; }
-  .work-picture { height:min(56dvh,75vw); flex:none; }
+  .work-picture,.work-stage > .film-switch { height:min(56dvh,75vw); flex:none; }
   .work-panel { border-left:0; border-top:1px solid #000; }
   .film-page { grid-template-columns:minmax(0,1fr); grid-template-rows:none; }
   .film-panel { grid-column:1; grid-row:auto; position:static; height:auto; overflow:visible; border-left:0; border-top:1px solid #000; }
