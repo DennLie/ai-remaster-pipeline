@@ -9,7 +9,13 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+# Told (comfy_url, prompt_id, client_id) of every prompt just before it is sent, so that a caller can
+# later cancel exactly its own prompts. Told again if the server chose another id. A RuntimeError stops the prompt.
+on_prompt: Callable[[str, str, str], None] | None = None
+# Told (comfy_url, prompt_id) once a prompt is in the queue.
+on_queued: Callable[[str, str], None] | None = None
 
 
 def http_json(method: str, url: str, payload: dict[str, Any] | None = None, timeout: int = 30) -> dict[str, Any]:
@@ -35,10 +41,18 @@ def queue_prompt(comfy_url: str, prompt: dict[str, Any], client_id: str | None =
     for node_id, node in sorted(prompt.items(), key=lambda x: int(x[0])):
         if node['class_type'] in ('KSampler', 'UnetLoaderGGUF', 'CLIPLoader', 'VAELoader'):
             print(f'  Node {node_id} ({node["class_type"]}): {node["inputs"]}', flush=True)
-    response = http_json('POST', f"{comfy_url.rstrip('/')}/prompt", {'prompt': prompt, 'client_id': client_id or str(uuid.uuid4())})
+    payload = {'prompt': prompt, 'client_id': client_id or str(uuid.uuid4())}
+    if on_prompt:
+        payload['prompt_id'] = str(uuid.uuid4())
+        on_prompt(comfy_url, payload['prompt_id'], payload['client_id'])
+    response = http_json('POST', f"{comfy_url.rstrip('/')}/prompt", payload)
     prompt_id = response.get('prompt_id')
     if not prompt_id:
         raise RuntimeError(f'ComfyUI did not return prompt_id: {response}')
+    if on_prompt and str(prompt_id) != payload['prompt_id']:
+        on_prompt(comfy_url, str(prompt_id), payload['client_id'])
+    if on_queued:
+        on_queued(comfy_url, str(prompt_id))
     return str(prompt_id)
 
 
