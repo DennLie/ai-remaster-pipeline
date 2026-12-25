@@ -1,0 +1,106 @@
+/* The workspace: the film in the middle, what can be set beside it, the areas of the program along the bottom.
+   Every surface and button is pure grey (R = G = B), so that nothing beside the film shifts how its colours look.
+   Only warnings, errors and marks drawn on the film have a colour. */
+:root { --areas:52px; }
+body { padding-bottom:calc(var(--areas) + env(safe-area-inset-bottom)); }
+header { background:var(--bg); border-bottom-color:#000; }
+main { padding:16px; }
+.card { border:0; border-radius:0; }
+input,select,textarea { background:var(--bg); border-color:var(--line); }
+input[type=checkbox],input[type=radio],input[type=range],progress { accent-color:var(--accent); }
+.warn:not(:disabled),.danger { color:#ffb4a8; }
+main a { color:inherit; }
+.card > :is(h1,h2):first-child { margin-top:0; }
+.card > h1 { font-size:22px; }
+
+/* The pages of the chosen area stand at the top, the areas at the bottom as in a cutting room. */
+.workbench-navigation { align-items:center; min-height:48px; padding:0 16px; gap:0 16px; }
+.workbench-navigation .tab-groups { position:fixed; inset:auto 0 0; z-index:5; justify-content:center; flex-wrap:nowrap; gap:0; height:calc(var(--areas) + env(safe-area-inset-bottom)); padding-bottom:env(safe-area-inset-bottom); background:var(--bg); border-top:1px solid #000; }
+.workbench-navigation .tab-group { min-width:136px; min-height:0; justify-content:center; padding:0 16px; border:0; border-top:2px solid transparent; font-size:15px; }
+.workbench-navigation .tab-group.active { border-top-color:var(--accent); background:var(--panel); }
+.workbench-navigation .tabs .tab { border:0; border-radius:0; min-height:48px; padding:0 12px; color:var(--muted); }
+.workbench-navigation .tabs .tab:hover { color:var(--text); background:none; }
+.workbench-navigation .tabs .tab.active { background:none; color:var(--text); box-shadow:inset 0 -2px var(--accent); }
+.workbench-navigation .next-step { min-height:48px; margin:0 -16px; padding:6px 16px; background:var(--panel); border-top-color:#000; }
+.workbench-navigation .next-step .primary { min-height:36px; }
+
+/* What stays in place beside a long page ends above the areas. */
+.scene-panel { top:calc(var(--workbench-chrome-height) + 16px); max-height:calc(100dvh - var(--workbench-chrome-height) - var(--areas) - 32px); }
+.comparison-workbench > .denoise-settings-sidebar { top:calc(var(--workbench-chrome-height) + 8px); max-height:calc(100dvh - var(--workbench-chrome-height) - var(--areas) - 82px); }
+
+.comparison-transport-strip { bottom:calc(var(--areas) + env(safe-area-inset-bottom,0px)); z-index:3; border-top-color:#000; }
+html:has(.comparison-workbench) { scroll-padding-bottom:calc(75px + var(--areas) + env(safe-area-inset-bottom,0px)); }
+
+/* Film: the picture as large as the window allows, the steps beside it. */
+main:has(> .film-page) { padding:0; }
+.film-page { display:grid; grid-template-columns:minmax(0,1fr) 380px; grid-template-rows:auto auto 1fr; align-items:start; }
+.film-page > :not(.film-panel) { grid-column:1; padding-inline:20px; }
+.film-head { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 16px; align-items:center; padding-top:12px; }
+.film-head h1 { margin:0; font-size:20px; font-weight:600; }
+.film-head > :not(h1,.field-row) { grid-column:1/-1; }
+.film-head > label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.film-page:not(.is-empty) .film-head > .field-help { display:none; }
+.film-page .section-picker.overview-section-picker { max-width:none; margin:12px 0 0; }
+.film-page .overview-source-layout { display:flex !important; flex-wrap:wrap; gap:12px 20px; align-items:start; }
+.film-page .overview-source-layout .section-video { flex:1 0 100%; max-height:none; height:max(240px,calc(100dvh - var(--workbench-chrome-height) - var(--areas) - 176px)); background:var(--well); border:0; border-radius:0; }
+.film-page .source-samples h3,.film-page .source-samples p { display:none; }
+.film-page .source-sample-images { display:flex; gap:2px; }
+.film-page .source-sample-images figure { display:block; width:96px; }
+.film-page .source-sample-images img { border:0; border-radius:0; background:var(--well); }
+.film-page .source-sample-images figcaption { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.film-page #overviewSourceInfo { flex:1 1 300px; max-width:none; }
+.film-page .source-frames { margin:0; color:var(--muted); }
+.film-bin { padding-block:8px 24px; }
+.film-panel { grid-column:2; grid-row:1/-1; position:sticky; top:var(--workbench-chrome-height); display:flex; flex-direction:column; height:calc(100dvh - var(--workbench-chrome-height) - var(--areas)); padding:20px 20px 0; overflow-y:auto; background:var(--panel); border-left:1px solid #000; }
+.film-panel > * { flex:none; }
+.film-panel-head h2,.overview-run-panel h2 { margin:0 0 4px; font-size:18px; }
+.film-panel-head p { margin:0 0 10px; color:var(--muted); }
+.film-panel .workflow-list { margin:12px 0; }
+.film-panel .workflow-sequence-list { padding:0; list-style:none; }
+.film-panel .workflow-stage-tile { padding:0 !important; border-bottom:1px solid var(--line); }
+.film-panel .workflow-sequence-list > li:first-child { border-top:1px solid var(--line); }
+.film-panel .workflow-paired-row { grid-template-columns:minmax(0,1fr); gap:0; }
+.film-panel .workflow-option { grid-template-columns:minmax(0,1fr) 36px; min-height:52px; padding:8px 0; background:none !important; }
+.film-panel .workflow-thumb { display:none; }
+.film-panel .workflow-option strong { grid-column:1; }
+.film-panel .workflow-option .workflow-summary { grid-column:1/-1; color:var(--muted); }
+.film-panel .workflow-option .workflow-stage-state { grid-column:2; width:36px; height:20px; padding:2px; border:1px solid var(--muted); border-radius:10px; }
+.film-panel .workflow-stage-state::after { content:'' !important; display:block; width:14px; height:14px; border-radius:50%; background:var(--muted); }
+.film-panel input:checked ~ .workflow-stage-state { background:var(--accent); border-color:var(--accent); }
+.film-panel input:checked ~ .workflow-stage-state::after { margin-left:auto; background:var(--on-accent); }
+.film-panel .workflow-stage-progress { padding:0 0 10px; }
+.film-panel .workflow-stage-progress:empty { display:none; }
+.film-panel .workflow-status-entry { grid-template-columns:minmax(0,1fr) auto; }
+.film-panel .workflow-status-entry > strong { font-size:13px; font-weight:400; color:var(--muted); }
+.film-panel .workflow-status-entry h3 { font-size:14px; font-weight:400; }
+.show-advanced .film-panel .workflow-stage-control .workflow-option { padding-right:92px; }
+.show-advanced .film-panel .is-preprocessing .workflow-order-buttons { right:0; }
+.film-panel .overview-rerun-note { margin:12px 0; font-size:13px; }
+.film-panel .overview-run-panel { position:sticky; bottom:0; margin:auto -20px 0; padding:14px 20px; background:var(--panel); border-top:1px solid #000; }
+.film-panel .overview-run-panel #overviewPipelineProgress { margin:0; }
+/* Without a film the page asks for one, and nothing else is in the way. */
+.film-page.is-empty .film-head { display:block; width:min(560px,100%); margin:clamp(40px,18vh,180px) auto 40px; }
+.film-page.is-empty .film-head h1 { margin-bottom:20px; font-size:32px; }
+
+@media(max-width:1100px) {
+  .film-page { grid-template-columns:minmax(0,1fr); grid-template-rows:none; }
+  .film-panel { grid-column:1; grid-row:auto; position:static; height:auto; overflow:visible; border-left:0; border-top:1px solid #000; }
+  .film-panel .overview-run-panel { position:static; }
+  .film-page .overview-source-layout .section-video { height:auto; max-height:60dvh; }
+}
+@media(max-width:870px) {
+  main { padding:12px; }
+  .workbench-navigation { padding:6px 12px; gap:6px 12px; }
+  .workbench-navigation .tabs { grid-column:1/-1; }
+  .workbench-navigation .tabs:has(> .tab-menu[hidden]) { display:contents; }
+  .workbench-navigation .tab-group { flex:1 1 auto; min-width:0; padding:0 4px; font-size:13px; }
+  .workbench-navigation .tab-group .open-mark { top:6px; }
+  .workbench-navigation .next-step { margin:0 -12px -6px; padding:8px 12px; }
+  .film-page > :not(.film-panel) { padding-inline:12px; }
+  .film-head { gap:8px 12px; }
+  .film-head > .field-row { grid-column:1/-1; }
+  .film-panel { padding-inline:12px; }
+  .film-panel .overview-run-panel { margin-inline:-12px; padding-inline:12px; }
+  .film-page.is-empty .film-head { margin-block:32px; }
+  .film-page.is-empty .film-head h1 { font-size:26px; }
+}

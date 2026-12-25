@@ -41,7 +41,7 @@ function navigation({keys,percent={},active='global',source='film.mkv',colour='o
 }
 const ALL=['denoise','dust','scenes','outpaint','shots','references','colour','recomp','audio','upscale'];
 
-test('five groups stand above the pages of the chosen one',()=>{
+test('five groups lead to the pages of the chosen one',()=>{
  const {groups,opens,chosen,pages}=navigation({keys:ALL,active:'dust'});
  assert.deepEqual(groups,['Film','Repair the film','Colours','Finished film','Settings']);
  assert.deepEqual(opens,['global','scenes','shots','output','settings']);

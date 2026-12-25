@@ -31,37 +31,41 @@ function drawGlobal() {
     : (state.source_monochrome ? 'Source looks black and white' : 'Source appears to contain colour');
 
   document.getElementById('app').innerHTML = `
-    <section class="card">
-      <h1>${source ? 'Your film' : 'Choose a film'}</h1>
-      ${overviewSourcePicker(source, global)}
-      ${sourceAnalysisHtml(analysis)}
+    <section class="film-page ${source ? '' : 'is-empty'}">
+      <div class="film-head">
+        <h1>${source ? 'Your film' : 'Choose a film'}</h1>
+        ${overviewSourcePicker(source, global)}
+        ${sourceAnalysisHtml(analysis)}
+      </div>
       ${source ? overviewSectionPicker(global, source, state.source_playback || source) : ''}
-      <div class="overview-workflow-layout workflow-tiles">
-      <div class="workflow-paired-head">
-        <div><h2>Processing stages</h2><p>Choose what this film needs. ARP works from top to bottom.</p>
+      <div class="film-panel overview-workflow-layout workflow-tiles">
+        <div class="film-panel-head">
+          <h2>Processing stages</h2><p>Choose what this film needs. ARP works from top to bottom.</p>
           ${source ? `<button type="button" onclick="selectTab('scenes')">Let ARP judge the film…</button>` : ''}
-          <label class="show-advanced-switch"><input type="checkbox" ${advancedShown() ? 'checked' : ''} onchange="showAdvanced(this.checked)">Show advanced settings</label></div>
+        </div>
+        ${workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint, colorize, upscale, soundtrack, sourceTone)}
+        <label class="show-advanced-switch"><input type="checkbox" ${advancedShown() ? 'checked' : ''} onchange="showAdvanced(this.checked)">Show advanced settings</label>
+        <p class="overview-rerun-note expert-only">Safe to rerun: completed work is reused when its effective inputs are unchanged. Changed settings, source files, masks, prompts, guides, or upstream outputs invalidate only the affected phase and its downstream results. A phase with Force enabled always reruns.</p>
+        ${unlocked ? `<p class="inline-warning">The protection of licences is off. You may not sell what some AI models make. <button type="button" onclick="selectTab('settings')">Go to Settings</button></p>` : ''}
+        ${noProcessing ? '<div class="inline-warning"><strong>No processing stages selected.</strong> Choose at least one workflow step, otherwise Run Whole Remaster has nothing to do.</div>' : ''}
         <section class="overview-run-panel" aria-labelledby="overviewRunTitle">
           <h2 id="overviewRunTitle">Whole remaster</h2>
           ${overviewActions()}
         </section>
       </div>
-      ${workflowPickerHtml(denoise, cleanup, stabilize, detail, expandOutpaint, colorize, upscale, soundtrack, sourceTone)}
-      <p class="overview-rerun-note expert-only">Safe to rerun: completed work is reused when its effective inputs are unchanged. Changed settings, source files, masks, prompts, guides, or upstream outputs invalidate only the affected phase and its downstream results. A phase with Force enabled always reruns.</p>
-      ${unlocked ? `<p class="inline-warning">The protection of licences is off. You may not sell what some AI models make. <button type="button" onclick="selectTab('settings')">Go to Settings</button></p>` : ''}
-      ${noProcessing ? '<div class="inline-warning"><strong>No processing stages selected.</strong> Choose at least one workflow step, otherwise Run Whole Remaster has nothing to do.</div>' : ''}
+      <div class="film-bin">
+        <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
+        <details class="project-files">
+          <summary>Project file</summary>
+          <p>Everything is kept on its own. A project file is for moving a film to another computer, or for a backup.</p>
+          <div class="actions" role="group" aria-label="Project actions">
+            <button type="button" onclick="saveProjectAs()">Create project…</button>
+            <button type="button" onclick="loadProject()">Open project…</button>
+            <button type="button" onclick="saveProject()">Save</button>
+            <button type="button" onclick="clearOverview()">Reset settings…</button>
+          </div>
+        </details>
       </div>
-      <div id="filmList" class="film-list-panel">${filmListHtml()}</div>
-      <details class="project-files">
-        <summary>Project file</summary>
-        <p>Everything is kept on its own. A project file is for moving a film to another computer, or for a backup.</p>
-        <div class="actions" role="group" aria-label="Project actions">
-          <button type="button" onclick="saveProjectAs()">Create project…</button>
-          <button type="button" onclick="loadProject()">Open project…</button>
-          <button type="button" onclick="saveProject()">Save</button>
-          <button type="button" onclick="clearOverview()">Reset settings…</button>
-        </div>
-      </details>
     </section>
   `;
 
