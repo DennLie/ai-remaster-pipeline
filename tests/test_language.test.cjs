@@ -135,7 +135,8 @@ test('the German texts belong to texts that the program still shows', () => {
 const SAME = new Set(['ARP - AI Remaster Pipeline', 'AI Remaster Pipeline', 'FFMPEG MEDIAN', 'OK', 'Name:', 'Film:', 'Deutsch', 'English',
   'CUDA GPU', 'Grounding DINO', 'Cutie', 'Qwen', 'Wan', 'OSI Masked LAB', 'LTX Colorizer', 'Deep Exemplar', 'CQ Enhancer', 'LTX 2.5 CQ Enhancer',
   'ComfyUI', 'FFmpeg Median', 'DIS Flow', 'Florence-2', 'Apache-2.0 / BSD-3-Clause', 'ORIGINAL', 'Original', 'Audio', 'Pause', 'Status', 'Zoom', 'Name*:',
-  'manifests/color_bible.db', 'EU-RO-1', 'sk-...', 'path/to/comfy.log']);
+  'manifests/color_bible.db', 'EU-RO-1', 'sk-...', 'path/to/comfy.log',
+  'brick wall', 'palm tree']);  // the last two are what the recognition is asked for; the page shows them with a capital
 /* Parts of a longer text that is translated as a whole, or with both of its values. */
 const PARTS = new RegExp(['H3 keeps a guide as painted', 'Qualitative estimate, not a benchmark', '^colour references$', ' Frame Masks$', '^Effort ',
   '^(?:mask-gated dust repair|stabilization zoom|enhancement and deblurring)$', 'The height of the bars is relative'].join('|'));

@@ -5,26 +5,45 @@ const cbAuto = {
   labels: null, drafts: {}, drawing: null,
 };
 
-// The recognition understands English words; the person ticks them in her own language.
-const CB_THINGS = {
-  clothes: 'Clothes', hat: 'Hat', car: 'Cars', carriage: 'Carriage', curtain: 'Curtain', sofa: 'Sofa', carpet: 'Carpet', flag: 'Flag', flowers: 'Flowers', house: 'House',
-};
+// ARP finds out itself what a film shows. These are only for what it has missed; the recognition understands English words.
+const CB_THINGS = [
+  'hat', 'umbrella', 'flag', 'house', 'brick wall', 'fence', 'door', 'tree', 'grass', 'flowers', 'horse', 'dog', 'car', 'carriage', 'train',
+  'boat', 'curtain', 'carpet', 'sofa', 'chair', 'table', 'bed', 'lamp',
+];
 
 function cbAutoWords() {
   return String(cbAuto.labels ?? cbAuto.data.labels).split(',').map(word => word.trim()).filter(Boolean);
 }
 
+// "*" stands for what ARP sees in the film itself, "-hat" for something of it that is to be left out.
+function cbAutoLooksFor(word) {
+  const words = cbAutoWords().map(item => item.toLowerCase());
+  const seen = (cbAuto.data.seen || []).find(item => item.word === word);
+  return words.includes(word) || Boolean(seen?.chosen && words.includes('*') && !words.includes('-' + word));
+}
+
 function cbAutoLookFor(word, on) {
-  const others = cbAutoWords().filter(item => item.toLowerCase() !== word);
-  cbAuto.labels = (on ? [...others, word] : others).join(', ');
+  const others = cbAutoWords().filter(item => ![word, '-' + word].includes(item.toLowerCase()));
+  cbAuto.labels = [...others, ...(on ? [word] : word === '*' || word === 'clothes' || !others.includes('*') ? [] : ['-' + word])].join(', ');
   const field = document.getElementById('cbAutoLabels');
   if (field) field.value = cbAuto.labels;
+  if (word === '*') drawColorBible();
+}
+
+function cbAutoThingHtml(word, count = 0) {
+  const name = word === '*' ? 'What the film shows' : word[0].toUpperCase() + word.slice(1);
+  return `<label><input type="checkbox" ${cbAutoLooksFor(word) ? 'checked' : ''} onchange="cbAutoLookFor('${esc(word)}', this.checked)"> <span>${esc(name)}</span>${count
+    ? ` <small title="${count === 1 ? 'Seen in 1 shot' : `Seen in ${count} shots`}">${count}</small>` : ''}</label>`;
 }
 
 function cbAutoThingsHtml() {
-  const words = cbAutoWords().map(word => word.toLowerCase());
-  return `<fieldset class="cb-auto-things"><legend>What shall ARP look for?</legend>${Object.entries(CB_THINGS).map(([word, name]) =>
-    `<label><input type="checkbox" ${words.includes(word) ? 'checked' : ''} onchange="cbAutoLookFor('${word}', this.checked)"> ${name}</label>`).join('')}</fieldset>`;
+  const seen = cbAuto.data.seen || [];
+  const known = new Set(seen.map(item => item.word));
+  return `<fieldset class="cb-auto-things"><legend>What shall ARP look for?</legend>${cbAutoThingHtml('*')}${cbAutoThingHtml('clothes')}</fieldset>
+    ${seen.length ? `<fieldset class="cb-auto-things"><legend>ARP has seen this in the film</legend>${seen.slice(0, 40).map(item => cbAutoThingHtml(item.word, item.stills.length)).join('')}</fieldset>`
+      : '<p class="cb-helper-text">ARP first looks at the picture of every shot and notes what is in it, for example fences, ships or a dog. Then it looks for the most frequent things.</p>'}
+    <details class="cb-auto-more" ${cbAuto.moreOpen ? 'open' : ''} ontoggle="cbAuto.moreOpen = this.open"><summary>Something is missing</summary>
+      <fieldset class="cb-auto-things"><legend>Tick only what the film really shows. ARP looks for it in every shot and may take something else for it.</legend>${CB_THINGS.filter(word => !known.has(word)).map(word => cbAutoThingHtml(word)).join('')}</fieldset></details>`;
 }
 
 const CB_FIND = 'Find objects for the Color Bible';
@@ -104,7 +123,7 @@ function cbAutoRedrawCard(id) {
 // What the person has typed and ticked on a card so far; it survives a redraw.
 function cbAutoDraft(proposal) {
   return cbAuto.drafts[proposal.id] ||= {
-    name: proposal.name || '', colour: '', colourShot: null,
+    name: proposal.name || '', colour: '', colourShot: null, usual: Boolean(proposal.usual?.first),
     shots: new Set(proposal.shots.filter(shot => shot.ticked).map(shot => shot.shot)),
   };
 }
@@ -118,7 +137,9 @@ function cbAutoFind() {
 }
 
 async function cbAutoDecide(id, action) {
-  const draft = cbAutoDraft(cbAutoFindProposal(id));
+  const proposal = cbAutoFindProposal(id);
+  const draft = cbAutoDraft(proposal);
+  const colour = draft.colour || (cbAutoTakesUsual(draft) ? proposal.usual.colour : '');
   if (action === 'accept' && !draft.name.trim()) {
     cbAuto.error = '';
     const field = document.getElementById('cbAutoName-' + id);
@@ -127,8 +148,8 @@ async function cbAutoDecide(id, action) {
     return;
   }
   const done = await cbAutoSend('decide', {
-    id, action, name: draft.name, shots: [...draft.shots], colour: draft.colour,
-    colour_shot: draft.colour ? null : draft.colourShot, colour_from: cbAutoKnown(draft)?.ref || '',
+    id, action, name: draft.name, shots: [...draft.shots], colour,
+    colour_shot: colour ? null : draft.colourShot, colour_from: cbAutoKnown(draft)?.ref || '',
   });
   if (!done) return;
   if (action !== 'accept') delete cbAuto.drafts[id];
@@ -159,13 +180,20 @@ function cbAutoKnown(draft, offered = false) {
     || null;
 }
 
-// The objects decided in this film, the ones from the nearest shots first: one click says that this is the same thing.
+// The colour that such a thing nearly always has, for example green for a tree, unless another one is picked or known.
+function cbAutoTakesUsual(draft) {
+  return draft.usual && !cbAutoKnown(draft);
+}
+
+// The objects decided in this film: one click says that this is the same thing. A fence is offered the fences first,
+// then come the objects from the nearest shots.
 function cbAutoSameHtml(proposal) {
   const id = esc(proposal.id);
   const name = cbAutoDraft(proposal).name.trim().toLowerCase();
   const far = item => Math.min(...item.shots.map(shot => Math.abs(shot - proposal.best_shot)));
+  const other = item => !(item.kinds || []).includes(proposal.label.trim().toLowerCase());
   const known = (cbAuto.data.decided || []).map((item, index) => ({ ...item, index })).filter(item => item.picture)
-    .sort((one, other) => far(one) - far(other)).slice(0, 8);
+    .sort((one, two) => other(one) - other(two) || far(one) - far(two)).slice(0, 8);
   return known.length ? `<span>The same as</span>${known.map(item => `
     <button type="button" class="cb-auto-same-as" data-key="${id}-same-${item.index}" aria-pressed="${item.name.toLowerCase() === name}" onclick="cbAutoSameAs('${id}', ${item.index})">
       <img src="${media(item.picture)}" alt="" loading="lazy"><span translate="no">${esc(item.name)}</span></button>`).join('')}` : '';
@@ -175,12 +203,17 @@ function cbAutoSameAs(id, index) {
   const draft = cbAutoDraft(cbAutoFindProposal(id));
   const { name } = cbAuto.data.decided[index];
   const again = draft.name.trim().toLowerCase() === name.toLowerCase();
-  Object.assign(draft, { name: again ? '' : name, colour: '', colourShot: null });
+  Object.assign(draft, { name: again ? '' : name, colour: '', colourShot: null, usual: false });
+  cbAutoRedrawCard(id);
+}
+
+function cbAutoPickUsual(id) {
+  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour: cbAutoFindProposal(id).usual.colour, colourShot: null, usual: true });
   cbAutoRedrawCard(id);
 }
 
 function cbAutoPickKnown(id) {
-  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour: '', colourShot: null });
+  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour: '', colourShot: null, usual: false });
   cbAutoRedrawCard(id);
 }
 
@@ -191,14 +224,16 @@ function cbAutoColoursHtml(proposal) {
   const current = proposal.shots.find(shot => shot.shot === source) || proposal.shots[0];
   const other = cbAutoKnown(draft, true);
   const taken = cbAutoKnown(draft);
+  const usual = cbAutoTakesUsual(draft);
   const from = other && (other.film ? `As in ${other.film}` : `As decided for ${other.name}`);
   const swatch = (key, colour, pressed, title, act) => `<button type="button" class="cb-auto-swatch" data-key="${id}-colour-${key}" style="background:${esc(colour)}" aria-pressed="${pressed}" title="${esc(title)} (${esc(colour)})" onclick="${act}"><span class="sr-only">${esc(title)}</span></button>`;
   return `
     <span>Colour</span>
     ${other ? swatch('known', other.colour, Boolean(taken), from, `cbAutoPickKnown('${id}')`) : ''}
-    ${cbAutoColours(proposal).map(shot => swatch(shot.shot, shot.colour, !taken && !draft.colour && shot.shot === source, `As in shot ${shot.shot + 1}`, `cbAutoPickShot('${id}', ${shot.shot})`)).join('')}
-    <label class="cb-auto-other${draft.colour ? ' chosen' : ''}">Other <input type="color" data-key="${id}-other" value="${esc(draft.colour || current.colour)}" onchange="cbAutoPickColour('${id}', this.value)"></label>
-    ${taken ? `<span>${esc(from)}</span>` : ''}`;
+    ${cbAutoColours(proposal).map(shot => swatch(shot.shot, shot.colour, !taken && !usual && !draft.colour && shot.shot === source, `As in shot ${shot.shot + 1}`, `cbAutoPickShot('${id}', ${shot.shot})`)).join('')}
+    ${proposal.usual ? swatch('usual', proposal.usual.colour, usual, 'The usual colour', `cbAutoPickUsual('${id}')`) : ''}
+    <label class="cb-auto-other${draft.colour && !usual ? ' chosen' : ''}">Other <input type="color" data-key="${id}-other" value="${esc(draft.colour || current.colour)}" onchange="cbAutoPickColour('${id}', this.value)"></label>
+    ${taken ? `<span>${esc(from)}</span>` : usual ? '<span>The usual colour, not that of the still</span>' : ''}`;
 }
 
 function cbAutoTick(id, shot, on) {
@@ -208,12 +243,12 @@ function cbAutoTick(id, shot, on) {
 }
 
 function cbAutoPickShot(id, shot) {
-  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour: '', colourShot: shot });
+  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour: '', colourShot: shot, usual: false });
   cbAutoRedrawCard(id);
 }
 
 function cbAutoPickColour(id, colour) {
-  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour, colourShot: null });
+  Object.assign(cbAutoDraft(cbAutoFindProposal(id)), { colour, colourShot: null, usual: false });
   cbAutoRedrawCard(id);
 }
 
@@ -318,7 +353,7 @@ function cbAutoHtml() {
         <button type="button" class="${open.length || data.jobs.length || data.recognition ? '' : 'primary'}" ${data.ready ? '' : 'disabled'} onclick="cbDrawOpen()">Paint an object</button>
       </div>
       <p id="cbAutoFindHelp" class="cb-helper-text">${data.recognition
-        ? '<span class="expert-only">“clothes” means the clothes of every person. Other things in English words, separated by commas: clothes, piano, dog.</span>'
+        ? '<span class="expert-only">“*” means what the film shows, “clothes” the clothes of every person, “-hat” no hats. Other things in English words, separated by commas: *, clothes, piano.</span>'
         : 'ARP cannot recognise objects by itself yet, one program is missing. Until then, paint an object in one shot; ARP finds it in the others.'}${data.recognition && !data.tracker
         ? ' <span>SAM 2.1 is not installed. With it the search is faster and the outlines are more exact.</span>' : ''}</p>
       ${data.recognition ? '' : `<div class="actions"><button type="button" onclick="installModelEnv('transformers_seg')" ${state.running ? 'disabled' : ''}>Install the recognition</button></div><p class="cb-helper-text" data-env-status="transformers_seg"></p>`}

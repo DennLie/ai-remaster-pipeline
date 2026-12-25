@@ -9,19 +9,33 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
+import numpy as np
+
 from . import color_bible_autofill as autofill
 from .color_bible_service import ColorBibleService
+from .color_science import srgb_to_lab
 from .paths import rel
 from .shot_masks import shot_spans
+from .things_in_film import USUAL_COLOURS
 
 FIND_LABEL, MASKS_LABEL = "Find objects for the Color Bible", "Make Color Bible masks"
+
+
+def _usual_colour(item: autofill.Proposal) -> dict[str, Any] | None:
+    """The colour that such a thing nearly always has. It comes first where the stills have quite another one."""
+    colour = "" if item.entity_id else USUAL_COLOURS.get(item.label.casefold(), "")
+    if not colour:
+        return None
+    usual = srgb_to_lab(np.uint8([[int(colour[place:place + 2], 16) for place in (1, 3, 5)]]))[0]
+    best = next((shot for shot in item.shots if shot.shot == item.best_shot), item.shots[0])
+    return {"colour": colour, "first": bool(np.hypot(*(usual[1:] - np.array(best.lab[1:]))) > 10)}
 
 
 def _proposals(app: Any) -> dict[str, Any]:
     try:
         space = autofill.workspace(app.settings)
     except ValueError as exc:
-        return {"ready": False, "reason": str(exc), "proposals": [], "jobs": [], "notes": [], "stills": [], "entries": [], "decided": [], "elsewhere": []}
+        return {"ready": False, "reason": str(exc), "proposals": [], "jobs": [], "notes": [], "seen": [], "stills": [], "entries": [], "decided": [], "elsewhere": []}
     spans = shot_spans(space.manifest)
     stills = autofill.film_stills(space, spans)
     content = autofill.load(space)
@@ -35,19 +49,20 @@ def _proposals(app: Any) -> dict[str, Any]:
     elif not stills:
         reason = "The shots have no coloured stills yet. Make them on the References page first."
     return {
-        "ready": not reason, "reason": reason, "film_id": space.film_id, "updated_at": content.updated_at,
-        "proposals": [asdict(item) for item in content.proposals], "jobs": [asdict(item) for item in content.jobs],
-        "notes": content.notes, "entries": names, "decided": decided, "elsewhere": elsewhere, "shot_count": len(spans),
+        "ready": not reason, "reason": reason, "film_id": space.film_id, "labels": content.labels, "updated_at": content.updated_at,
+        "proposals": [{**asdict(item), "usual": _usual_colour(item)} for item in content.proposals], "jobs": [asdict(item) for item in content.jobs],
+        "notes": content.notes, "seen": content.seen, "entries": names, "decided": decided, "elsewhere": elsewhere, "shot_count": len(spans),
         "stills": [{"shot": number, "grey": rel(still.grey), "colour": rel(still.colour)} for number, still in stills.items()],
     }
 
 
 def state(app: Any) -> dict[str, Any]:
+    shown = _proposals(app)
     return {
-        **_proposals(app),
+        **shown,
         "recognition": autofill.installed_recogniser(app.settings, say=lambda _text: None) is not None,
         "tracker": autofill.installed_tracker(app.settings) is not None,
-        "labels": autofill.DEFAULT_LABELS,
+        "labels": shown.get("labels") or autofill.DEFAULT_LABELS,
     }
 
 
@@ -73,7 +88,7 @@ def _start(app: Any, label: str, *arguments: str) -> str:
 
 def _find(app: Any, data: dict[str, Any]) -> dict[str, Any]:
     labels = ", ".join(part.strip() for part in str(data.get("labels") or autofill.DEFAULT_LABELS).split(",") if part.strip())
-    # "--labels=...": a word that starts with a dash is still a word.
+    # "--labels=...": a list that starts with a dash is still a list.
     return {"message": _start(app, FIND_LABEL, "find", f"--labels={labels}")}
 
 

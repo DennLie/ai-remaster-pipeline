@@ -325,9 +325,18 @@ def _with_margin(box: Sequence[float], width: int, height: int) -> tuple[int, in
     return max(0, int(left - across)), max(0, int(top - down)), min(width, int(right + across)), min(height, int(bottom + down))
 
 
-def _covers_the_same(first: np.ndarray, second: np.ndarray) -> bool:
-    a, b = first > 0, second > 0
-    return bool((a & b).sum() > 0.6 * min(a.sum(), b.sum()))
+def _found_before(word: str, mask: np.ndarray, found: Sequence[tuple[str, np.ndarray]]) -> bool:
+    """Whether this was found already: the same word at the same place, or another word for the very same thing.
+
+    A door is all inside its house, and still a thing of its own.
+    """
+    inside = mask > 0
+    for other_word, other in found:
+        size, other_size = int(inside.sum()), int((other > 0).sum())
+        shared = int((inside & (other > 0)).sum())
+        if shared > 0.6 * (min if word == other_word else max)(size, other_size):
+            return True
+    return False
 
 
 def _filled(outlines: Sequence[Sequence[Sequence[float]]], shape: tuple[int, int]) -> np.ndarray:
@@ -501,6 +510,20 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
             for answer, (image, task, _text) in zip(proc.batch_decode(generated, skip_special_tokens=False), questions)
         ]
 
+    def describe(self, image_rgb: np.ndarray) -> str:
+        """A few sentences on what the picture shows."""
+        task = "<MORE_DETAILED_CAPTION>"
+        with _inference_context():
+            return str(self._generate(image_rgb, task)[task]).strip()
+
+    def _ask_for_each(self, image_rgb: np.ndarray, task: str, words: Sequence[str]) -> dict[str, Any]:
+        """One question for each word but "clothes", together, which is several times as fast as one after the other."""
+        others = [word for word in words if word.strip().casefold() != "clothes"]
+        answers: list[Any] = []
+        for first in range(0, len(others), 8):
+            answers += self._answers([(image_rgb, task, word) for word in others[first:first + 8]])
+        return {word: answer[task] for word, answer in zip(others, answers)}
+
     def _people(self, image_rgb: np.ndarray) -> list[tuple[Sequence[float], tuple[int, int, int, int]]]:
         """Every person large enough to have a colour of their own: the place, and the part of the picture around it."""
         height, width = image_rgb.shape[:2]
@@ -520,10 +543,10 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
         """
         places: list[dict[str, Any]] = []
         with _inference_context():
+            found = self._ask_for_each(image_rgb, _WHERE, words)
             for word in words:
-                if word.strip().casefold() != "clothes":
-                    found = self._generate(image_rgb, _WHERE, word)[_WHERE]["bboxes"]
-                    places += [{"label": word, "box": [float(value) for value in box], "without": []} for box in found]
+                if word in found:
+                    places += [{"label": word, "box": [float(value) for value in box], "without": []} for box in found[word]["bboxes"]]
                     continue
                 people = self._people(image_rgb)
                 skin: list[list[float]] = []
@@ -546,13 +569,14 @@ class Florence2ImageSegmenter(BaseImageSegmenter):
         def keep(word: str, mask: np.ndarray, left: int = 0, top: int = 0) -> None:
             whole = np.zeros((height, width), dtype=np.uint8)
             whole[top:top + mask.shape[0], left:left + mask.shape[1]] = mask
-            if mask.any() and not any(_covers_the_same(whole, other) for _word, other in found):
+            if mask.any() and not _found_before(word, whole, found):
                 found.append((word, whole))
 
         with _inference_context():
+            outlines = self._ask_for_each(image_rgb, _OUTLINE, words)
             for word in words:
-                if word.strip().casefold() != "clothes":
-                    keep(word, self._outlined(image_rgb, _OUTLINE, word))
+                if word in outlines:
+                    keep(word, _filled(outlines[word]["polygons"], (height, width)))
                     continue
                 for box, (left, top, right, bottom) in self._people(image_rgb):
                     keep(word, self._clothes(image_rgb[top:bottom, left:right], box, left, top), left, top)
@@ -1246,7 +1270,7 @@ class SAM21ImageSegmenter(BaseImageSegmenter):
                             if tuple(part) not in skin:
                                 skin[tuple(part)] = outline(part)
                             mask[cv2.dilate(skin[tuple(part)], border) > 0] = 0
-                    if mask.any() and not any(_covers_the_same(mask, other) for _label, other in found):
+                    if mask.any() and not _found_before(str(place["label"]), mask, found):
                         found.append((str(place["label"]), mask))
         finally:
             self._release_gpu_memory()
@@ -1956,13 +1980,16 @@ def run_keyframe_segmentation(
 
 
 def find_objects_in_stills(
-    jobs: Sequence[Mapping[str, str]], words: Sequence[str], *, device: str = "auto",
+    jobs: Sequence[Mapping[str, Any]], words: Sequence[str], *, device: str = "auto",
     settings: Mapping[str, Mapping[str, str]] | None = None, backend: Any = None, step: str = "",
 ) -> None:
     """Find objects in many stills, with one model loaded at a time.
 
     Each job names an ``image`` and the ``output`` list to write: a JSON file with label and mask
-    file of every object. A list is written last, so one that exists is complete.
+    file of every object. A list is written last, so one that exists is complete. A job can have
+    ``words`` of its own: asked for something that a still does not show, the model marks something else.
+
+    The step "describe" writes a few sentences on each still instead of a list.
 
     With SAM 2.1, Florence-2 only finds the places ("places") and SAM 2.1 draws the outlines
     ("outlines"). Otherwise Florence-2 does both ("objects"), which is slower and less exact.
@@ -1983,7 +2010,7 @@ def find_objects_in_stills(
 
 
 def _run_still_step(
-    jobs: Sequence[Mapping[str, str]], words: Sequence[str], step: str, device: str,
+    jobs: Sequence[Mapping[str, Any]], words: Sequence[str], step: str, device: str,
     settings: Mapping[str, Mapping[str, str]] | None, backend: Any = None,
 ) -> None:
     name = "sam21_image" if step == "outlines" else "florence2"
@@ -2006,10 +2033,14 @@ def _run_still_step(
             places = listed.with_suffix(".places")
             listed.parent.mkdir(parents=True, exist_ok=True)
             image = load_image_rgb_array(job["image"])
-            if step == "places":
-                places.write_text(json.dumps(model.find_places(image, words)) + "\n", encoding="utf-8")
+            wanted = job.get("words", words)
+            if step == "describe":
+                listed.write_text(json.dumps(model.describe(image)) + "\n", encoding="utf-8")
                 continue
-            objects = model.outline_places(image, json.loads(places.read_text(encoding="utf-8"))) if step == "outlines" else model.find_objects(image, words)
+            if step == "places":
+                places.write_text(json.dumps(model.find_places(image, wanted)) + "\n", encoding="utf-8")
+                continue
+            objects = model.outline_places(image, json.loads(places.read_text(encoding="utf-8"))) if step == "outlines" else model.find_objects(image, wanted)
             entries = []
             for index, (word, mask) in enumerate(objects):
                 file = listed.with_name(f"{listed.stem}_{index:02d}.png")

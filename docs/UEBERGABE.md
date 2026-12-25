@@ -68,10 +68,11 @@ Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
    Grünstich über einem ganzen Bild. Meist färbt schon das Farbmodell Pflanzen braun; Einigen allein kann kein Grün hinzufügen.
 5. **Einzelne falsche Farben in *Neighbors*:** eine gelbliche Hauswand in Szene 19, eine unscharfe bläuliche Frau in Szene 29.
    Der Rasen im Stadion ist zu rötlich.
-6. **Farb-Bibel-Suche:** „Zaun“ und „Ziegelwand“ fehlen in der Wortliste (`CB_THINGS` in
-   `ai_remaster_gui/static/js/color-bible-autofill.js`).
-7. **Ein von Hand verbessertes Farbbild** überträgt sich nur auf Bilder desselben Ausschnitts, noch nicht auf andere
-   Kamerapositionen. DINOv2 könnte das leisten.
+6. **Farb-Bibel-Suche:** ARP liest jetzt selbst aus den Bildern, was in einem Film vorkommt (`ai_remaster_gui/things_in_film.py`). Offen:
+   Ohne SAM 2.1 dauert das auf dem Prozessor lange, und auf einem ganzen Film ist es noch nicht gelaufen.
+7. **Ein von Hand verbessertes Farbbild** überträgt sich nur auf Bilder desselben Ausschnitts. Für andere Kamerapositionen ist die
+   Farb-Bibel der Weg: Sie bietet bei „Dasselbe wie“ jetzt zuerst Dinge derselben Art an, und mit den Umrissen bekommt immer das
+   ganze Ding die Farbe.
 8. **Abgleich der Farbbilder** (`scripts/match_stills.py`) ist auf dem Prozessor langsam, wird aber noch gebraucht: Dieselbe Stelle in zwei
    Bildern liegt danach 0,4 statt 1,3 auseinander, und *Tears of Steel* kommt den echten Farben etwas näher. Dafür steigt der Abstand
    der markierten Dinge leicht (1,08 auf 1,16), und die Pflanzen verlieren Grün (0,13 auf 0,09).
@@ -92,6 +93,9 @@ Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
 - **Der alte Abgleich allein** (nur derselbe Ausschnitt): senkt den Farbabstand in der Zaunszene nur von 5,0 auf etwa 4,7.
 - **Kleidung derselben Person automatisch über Szenen hinweg erkennen:** nur 54 bis 59 % richtig, deshalb nicht eingebaut. Das war
   vor DINOv2; ein neuer Versuch damit steht aus.
+- **Die Farben eines verbesserten Bildes mit DINOv2 direkt auf andere Kamerapositionen übertragen:** Je Bildstelle kamen in der
+  Zaunszene 56 % der Änderung an, der Zaun wurde fleckig. Je zusammenhängender Fläche waren es 67 %, aber ein Zaun hinter einer Person
+  blieb auf einer Seite in der alten Farbe. Dinge, die im verbesserten Bild fehlten, änderten sich dabei um rund 6 %.
 - **Das Staubnetz auf zerriebenem Film weiter trainieren:** fand dreieinhalbmal so viele Schäden, löschte aber in *Neighbors* eine
   Hand und einen Arm. Zurückgenommen. Eine fehlende Hand ist schlimmer als ein Kratzer.
 - **Grüne Bilder in *Robinson Crusoe*:** Zuerst wurde fälschlich AV1 verdächtigt. Schuld war der Rauschfilter bei Schwarz-Weiß-Filmen;
