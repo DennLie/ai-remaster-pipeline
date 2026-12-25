@@ -437,7 +437,7 @@ Pick the primary reference frame inside each shot, regenerate individual Qwen/Op
 
 **The same place keeps its colours.** An image model colours every still on its own, so a tree can be green in one still and orange in the next. After DDColor has run, ARP finds the same places and people in other stills and gives them the same colours. The still whose colours most of the others confirm leads, so one still that the model got wrong does not spoil the rest. To make one still the model for all others, press **Use these colours in matching shots** on it: every other still that shows the same place or person takes them over, and stills of other places stay as they are. Only colours change, not brightness. The changed stills carry the mark **Edited**; click one and press **Revert** to get it back as it was. This works for corrected and custom images too.
 
-**How strong the colours are** is set with **Colour strength (DDColor, %)**. 100 is what the model makes by itself. Measured against a film with known colours that is about a third too strong, so the preset is 75. Very dark places and black borders stay almost without colour, and **text cards stay black and white**: ARP recognises light writing on a dark ground. It can miss a card with only one short word; remove the colour still of such a shot or replace it with a black and white picture.
+**How strong the colours are** is set with **Colour strength (DDColor, %)**. 100 is what the model makes by itself. Measured against a film with known colours that is about a third too strong, so the preset is 75. Very dark places and black borders stay almost without colour, and **text cards stay black and white**: ARP recognises light writing on a dark ground, and also a letter or a note that is shown on its own on black. It can miss a card with only one short word; remove the colour still of such a shot or replace it with a black and white picture.
 
 **Shots in which the camera moves on** get more stills by themselves with DDColor: one as soon as a third of the picture is new, at most eight for each shot. A still can only colour what it shows. Stills you remove do not come back; switch the setting off under **More stills for shots with much movement**.
 
@@ -454,7 +454,7 @@ An image model can make the same jacket grey in one shot and brown in the next. 
 
 Look through the cards yourself: recognition misses objects, especially people who are small or in a crowd. A colour you choose here is a decision, not a historical fact.
 
-**Advanced: all entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 0.75 is the preset, 1 matches the stored colour most closely.
+**Advanced: all entries, and editing by hand** holds the entries themselves, with characters, appearance variants, locations and shot ranges. **Anchor chroma strength** on Colorization sets how far a colour is pulled: 1, the preset, gives the object the stored colour, less leaves more of what the still had. In shade the same colour is weaker and in sunlight stronger, as on a real cloth.
 
 ### Colorization
 

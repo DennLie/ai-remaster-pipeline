@@ -26,6 +26,15 @@ _CIE_T_DIV: float = 3.0 * (_CIE_DELTA**2)  # 3 * (6/29)^2 ≈ 0.12841855
 _CIE_T_ADD: float = 4.0 / 29.0  # ≈ 0.13793103
 
 
+def colour_in_light(light: Any, decided_at: float) -> np.ndarray:
+    """How much of its a* and b* a cloth shows at this L*, when its colour was decided at the L* ``decided_at``.
+
+    More light on the same cloth makes all of red, green and blue brighter in proportion: the hue stays, and
+    a* and b* grow with L* + 16. Kept within limits, because a colour can also be chosen far from the film's light.
+    """
+    return np.clip((np.asarray(light, dtype=np.float32) + 16) / (float(decided_at) + 16), 0.5, 1.5)
+
+
 def srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
     """Convert sRGB array to linear RGB using standard piecewise inverse companding.
 

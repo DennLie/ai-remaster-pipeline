@@ -66,7 +66,7 @@ except ImportError:
         return None
 
 
-from scripts.still_content import is_text_card, picture_area, shadow_limit
+from scripts.still_content import picture_area, shadow_limit, stays_grey
 from scripts.reference_sets import (
     EXTRA_REFERENCES_FIELD,
     STILLS_DECIDED_FIELD,
@@ -339,7 +339,7 @@ def colorize_frame(
     """Colorize a single image frame using DDColor or synthetic dry-run.
 
     Preserves original grayscale luminance L in Lab space ("The original pixels win"),
-    predicting only chromaticity a* and b*. ``strength`` scales both; a text card stays without colour.
+    predicting only chromaticity a* and b*. ``strength`` scales both; a text card or a letter on its own stays without colour.
     """
     model_file = Path(model_path)
 
@@ -381,7 +381,7 @@ def colorize_frame(
         chroma = np.zeros((orig_h, orig_w, 2), dtype=np.float32)
         grey = cv2.cvtColor(rgb_src, cv2.COLOR_RGB2GRAY)
         area = picture_area(grey)
-        if lightness[area].size and not is_text_card(grey):
+        if lightness[area].size and not stays_grey(grey):
             chroma[area] = strength * _predicted_chroma(model, lightness[area], input_size, target_device)
             chroma *= shadow_limit(lightness, chroma)[:, :, None]
         rgb_out = cv2.cvtColor(np.dstack([lightness, chroma]), cv2.COLOR_LAB2RGB)
@@ -809,7 +809,7 @@ def process_manifest(
                 allow_builtin_arch=allow_builtin_arch,
                 strength=strength,
             )
-            card = not dry_run and is_text_card(cv2.cvtColor(rgb_in, cv2.COLOR_RGB2GRAY))
+            card = not dry_run and stays_grey(cv2.cvtColor(rgb_in, cv2.COLOR_RGB2GRAY))
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
             Image.fromarray(colorized_rgb).save(target_path)
@@ -832,7 +832,7 @@ def process_manifest(
             count += 1
             print(f"[{count}] Colorized reference: {source_path.name} -> {target_path}", flush=True)
             if card:
-                print(f"Shot {shot_idx + 1} shows a text card: it stays black and white.", flush=True)
+                print(f"Shot {shot_idx + 1} shows a text card or a letter: it stays black and white.", flush=True)
 
         dst_manifest = output_manifest_path or manifest_path
         if dst_manifest == manifest_path:

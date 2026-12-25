@@ -33,7 +33,7 @@ from .config import ROOT
 from .manifests import read_manifest, replace_file
 from .paths import rel, resolve, safe_stem
 from .rle_masks import MaskObjectMetadata, ShotMaskArchive
-from .shot_masks import ShotSpan, add_to_archive, shot_clip, shot_spans
+from .shot_masks import ShotSpan, add_to_archive, script, shot_clip, shot_spans
 from .still_matching import StillMatcher
 
 # "clothes" stands for the clothes of each person; any other word is looked for as it is.
@@ -766,27 +766,6 @@ def _link_mask(space: Workspace, shot: int, label: str, name: str, entity_type: 
 # --- masks for whole shots ----------------------------------------------------------------------
 
 
-def carry_mask(frames: list[np.ndarray], seed_frame: int, mask: np.ndarray) -> list[np.ndarray]:
-    """Follow a mask through a shot by the motion of the picture, without an AI model.
-
-    Good for calm shots. Something passing in front of the object, or the object turning
-    away, is not understood; the masks are therefore worth a look.
-    """
-    height, width = frames[0].shape
-    motion = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-    rows, columns = np.indices((height, width), dtype=np.float32)
-    seed = cv2.resize((mask > 0).astype(np.float32), (width, height), interpolation=cv2.INTER_AREA)
-    result: list[np.ndarray] = [seed] * len(frames)
-    for order, before in ((range(seed_frame + 1, len(frames)), -1), (range(seed_frame - 1, -1, -1), 1)):
-        # Where each pixel was in the still: repeated warping of the mask itself would blur its edge away.
-        place = np.dstack([columns, rows])
-        for number in order:
-            flow = motion.calc(frames[number], frames[number + before], None)
-            place = cv2.remap(place, columns + flow[..., 0], rows + flow[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-            result[number] = cv2.remap(seed, place[..., 0], place[..., 1], cv2.INTER_LINEAR)
-    return [(item > 0.5).astype(np.uint8) * 255 for item in result]
-
-
 def _shot_frames(clip: Path, width: int, height: int) -> list[np.ndarray]:
     capture = cv2.VideoCapture(str(clip))
     frames = []
@@ -850,7 +829,7 @@ def _mask_shot(space: Workspace, span: ShotSpan, job: MaskJob, track: Callable[.
             height, width = seed.shape
             scale = min(1.0, 960 / width)
             width, height = round(width * scale), round(height * scale)
-            masks = carry_mask(_shot_frames(clip, width, height), span.local_frame(None), seed)
+            masks = script("osi_masked_lab").carry_mask(_shot_frames(clip, width, height), span.local_frame(None), seed)
             archive = ShotMaskArchive(canonical_shot_id(space.film_id, job.shot), len(masks), height, width, [owner])
             for number, mask in enumerate(masks):
                 if mask.any():

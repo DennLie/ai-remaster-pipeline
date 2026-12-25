@@ -292,7 +292,7 @@ STAGES = (
             ("color_bible_db", "Color Bible DB override", "file", ""),
             ("film_id", "Color Bible Film ID override", "text", ""),
             ("osi_flow_scale", "Optical flow scale", "select:0.25|0.5|0.75|1.0", "0.5"),
-            ("osi_anchor_strength", "Anchor chroma strength", "range:0.1|1|0.05", "0.75"),
+            ("osi_anchor_strength", "Anchor chroma strength", "range:0.1|1|0.05", "1"),
             ("guided_radius", "Guided filter radius (at 1080 lines)", "range:2|24|1", "8"),
             ("guided_eps", "Guided filter epsilon", "text", "1e-3"),
             ("osi_run_qc", "Check the colours after the render", "checkbox", "true"),

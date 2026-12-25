@@ -13,6 +13,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from .color_science import colour_in_light
+
 WIDTH = 320
 SAMPLES = 12
 # Chroma in CIE Lab: below COLOURLESS a place counts as grey in the still, too.
@@ -107,11 +109,11 @@ def _blocks(picture: Picture) -> np.ndarray:
 
 def check_shot(
     frames: Iterable[np.ndarray], count: int, stills: list[tuple[int, np.ndarray]],
-    objects: Iterable[tuple[str, tuple[float, float], Any]] = (),
+    objects: Iterable[tuple[str, tuple[float, ...], Any]] = (),
 ) -> ShotCheck:
     """``frames`` are the RGB pictures of the shot in order, ``stills`` its coloured stills by frame.
 
-    ``objects`` are (name, a and b that the Color Bible asks for, function from frame and size to a mask).
+    ``objects`` are (name, a, b and L* that the Color Bible asks for, function from frame and size to a mask).
     """
     result = ShotCheck()
     count = max(1, count)
@@ -139,8 +141,9 @@ def check_shot(
             for name, wanted, mask_at in objects:
                 mask = mask_at(number, *picture.grey.shape)
                 if mask is not None and np.count_nonzero(mask) >= 40:
-                    colour = np.median(picture.lab[mask > 0][:, 1:], axis=0)
-                    apart.setdefault(name, []).append((float(np.hypot(colour[0] - wanted[0], colour[1] - wanted[1])), number))
+                    light, a, b = np.median(picture.lab[mask > 0], axis=0)
+                    share = float(colour_in_light(light, wanted[2])) if len(wanted) > 2 else 1.0
+                    apart.setdefault(name, []).append((float(np.hypot(a - share * wanted[0], b - share * wanted[1])), number))
     if not pictures:
         result.status = "fail"
         result.findings.append(Finding("NO_PICTURE", "fail", 0, 0.0, "The coloured film has no picture for this shot."))

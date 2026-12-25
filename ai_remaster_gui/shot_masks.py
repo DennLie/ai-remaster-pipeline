@@ -7,6 +7,7 @@ that masks and colouring agree on what frame 0 is.
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import ModuleType
 
 from .config import ROOT, SCRIPTS
 from .manifests import manifest_source_video
@@ -38,17 +40,16 @@ class ShotSpan:
         return max(0, min(self.count - 1, int(film_frame) - self.start))
 
 
-def _colorizer():
+def script(name: str) -> ModuleType:
+    """A module of the scripts folder: what works on a film there and here is written once."""
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
-    import colorize_video
-
-    return colorize_video
+    return importlib.import_module(name)
 
 
 def shot_spans(manifest: Path, video: Path | None = None) -> dict[int, ShotSpan]:
     """Frame range of every enabled shot, by its number in the shot list."""
-    colorizer = _colorizer()
+    colorizer = script("colorize_video")
     listed_video, rows = colorizer.read_manifest(manifest)
     source = video or resolve(listed_video or manifest_source_video(manifest) or "")
     if not rows or not source.is_file():
@@ -64,7 +65,7 @@ def shot_spans(manifest: Path, video: Path | None = None) -> dict[int, ShotSpan]
 @contextmanager
 def shot_clip(span: ShotSpan) -> Iterator[Path]:
     """A lossless file holding only this shot, so a tracker cannot run on into the rest of the film."""
-    colorizer = _colorizer()
+    colorizer = script("colorize_video")
     cache = ROOT / ".cache" / "shot_clips"
     cache.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(suffix=".mkv", dir=cache)

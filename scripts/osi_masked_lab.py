@@ -30,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from ai_remaster_gui.color_science import D65_WHITE, SRGB_TO_XYZ_MATRIX
+from ai_remaster_gui.color_science import D65_WHITE, SRGB_TO_XYZ_MATRIX, colour_in_light
 from ai_remaster_gui.rle_masks import MaskObjectMetadata, ShotMaskArchive, load_shot_masks_npz
 
 # Precompute inverse matrix from XYZ to Linear sRGB
@@ -319,6 +319,7 @@ def guided_radius_for(height: int, radius_at_1080: float) -> int:
 
 
 LIGHT_STEP = 12  # grey levels that count as about equally light
+SAME_PLACE = 0.01  # share of the picture's height around a pixel that decides which of two ways fits better
 
 
 class ShotFlow:
@@ -372,13 +373,28 @@ class ShotFlow:
         """Compare the frame with the still at the end of the path. Answers the better path, and how sure each pixel is.
 
         Every step is a little off, and over many steps that adds up: the rest is measured once more against the
-        still itself. What was hidden there, or moved too fast to be followed, still ends at some other thing,
-        and that is mostly lighter or darker. Old films flicker: what the whole picture has in common does not count.
+        still itself. Where somebody walked past, the path went along with them and never comes back; there the
+        frame is compared with the still directly, and what fits better counts. What was hidden in the still, or
+        moved too fast to be followed, still ends at some other thing, and that is mostly lighter or darker.
+        """
+        path, apart = self._measured(path, frame, still)
+        straight, straight_apart = self._measured(self.start(), frame, still)
+
+        def around(value: np.ndarray) -> np.ndarray:
+            return cv2.GaussianBlur(np.minimum(value, 40), (0, 0), SAME_PLACE * self.size[0])
+
+        better = around(straight_apart) + 2 < around(apart)
+        path, apart = np.where(better[..., None], straight, path), np.where(better, straight_apart, apart)
+        return path, np.exp(-((np.maximum(apart - 10, 0) / 10) ** 2))
+
+    def _measured(self, path: np.ndarray, frame: np.ndarray, still: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The path with its rest measured against the still, and how much lighter or darker the still is there.
+
+        Old films flicker: what the whole picture has in common does not count.
         """
         path = self.follow(path, self.dis.calc(frame, self._seen(still, path), None))
         here, there = frame.astype(np.float32) + 8, self._seen(still, path).astype(np.float32) + 8
-        apart = cv2.GaussianBlur(here - there * np.median(here / there), (0, 0), 1.5)
-        return path, np.exp(-((np.maximum(np.abs(apart) - 10, 0) / 10) ** 2))
+        return path, np.abs(cv2.GaussianBlur(here - there * np.median(here / there), (0, 0), 1.5))
 
     def enlarged(self, value: np.ndarray) -> np.ndarray:
         return value if self.size == self.full else cv2.resize(value, self.full[::-1], interpolation=cv2.INTER_LINEAR)
@@ -504,9 +520,13 @@ def _repaired(flow: ShotFlow, colours: np.ndarray, sure: np.ndarray, light: np.n
 
 
 def _anchor_objects(
-    chroma: np.ndarray, t: int, masks: ShotMaskArchive, anchors: dict[Any, Any] | None, strength: float
+    chroma: np.ndarray, gray: np.ndarray, t: int, masks: ShotMaskArchive, anchors: dict[Any, Any] | None, strength: float
 ) -> None:
-    """Move the median colour of each tracked object towards its Color Bible colour, in place."""
+    """Move the median colour of each tracked object towards its Color Bible colour, in place.
+
+    One cloth has more colour where light falls on it, and so has the change: the same change everywhere would
+    leave the lit side of a coat in its old colour.
+    """
     for obj in masks.objects:
         anchor = _resolve_color_anchor(anchors, obj)
         mask = masks.get_mask_at_size(t, obj.obj_id, *chroma.shape[:2]) if anchor is not None and masks.has_mask(t, obj.obj_id) else None
@@ -516,8 +536,27 @@ def _anchor_objects(
         # Feather mask boundary smoothly inside foreground to avoid sharp chroma halos
         soft_fg = cv2.GaussianBlur(fg.astype(np.float32), (0, 0), sigmaX=1.5)
         soft_fg = np.where(fg, np.clip(soft_fg * 1.15, 0.25, 1.0), soft_fg * 0.25) * strength
-        shift = [target - float(np.median(chroma[fg, channel])) for channel, target in enumerate(anchor)]
-        chroma += soft_fg[..., None] * np.float32(shift)
+        light = cv2.cvtColor(np.dstack([gray] * 3).astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)[..., 0]
+        share = colour_in_light(light, anchor[2] if len(anchor) > 2 else float(np.median(light[fg])))
+        shift = [target - float(np.median(chroma[fg, channel] / share[fg])) for channel, target in enumerate(anchor[:2])]
+        chroma += (soft_fg * share)[..., None] * np.float32(shift)
+
+
+def carry_mask(frames: Sequence[np.ndarray], still: int, mask: np.ndarray) -> list[np.ndarray]:
+    """Follow the mask of one frame through its shot the way colours are carried, without an AI model."""
+    height, width = frames[0].shape
+    flow = ShotFlow(height, width, cv2.DISOPTICAL_FLOW_PRESET_MEDIUM, 1.0, None)
+    seed = cv2.resize((mask > 0).astype(np.float32), (width, height), interpolation=cv2.INTER_AREA)
+    result = [seed] * len(frames)
+    for order, back in ((range(still + 1, len(frames)), -1), (range(still - 1, -1, -1), 1)):
+        path = flow.start()
+        for t in order:
+            path = flow.follow(path, flow.step(frames[t], frames[t + back], t, t + back))
+            found, sure = flow.settle(path, frames[t], frames[still])
+            # A mask is carried like a colour: where the frame shows something new, what is around it decides.
+            carried = np.dstack([flow._seen(seed, found)] * 2)
+            result[t] = _repaired(flow, carried, np.clip(2 * sure, 0, 1), frames[t])[..., 0]
+    return [(item > 0.5).astype(np.uint8) * 255 for item in result]
 
 
 def stream_shot_colors(
@@ -553,6 +592,10 @@ def stream_shot_colors(
     def frames() -> Iterator[np.ndarray]:
         flow = ShotFlow(H, W, flow_preset, flow_scale, mask_archive)
         strength = max(0.0, min(1.0, float(anchor_strength)))
+        if mask_archive is not None and strength > 0.0:
+            # The mask fits the still best. Carried from there, the colour stays on its object even where a mask slips.
+            for k, chroma in stills.items():
+                _anchor_objects(chroma, read_frames(k, k + 1)[0], k, mask_archive, color_bible_anchors, strength)
         keys = list(stills)
         for before, after in zip([None, *keys], [*keys, None]):
             if before is None and after == 0:
@@ -562,7 +605,7 @@ def stream_shot_colors(
             interval = _interval_chroma(flow, read_frames, first, last, stills.get(before), stills.get(after), window_bytes)
             for t, gray, chroma in interval:
                 if mask_archive is not None and strength > 0.0:
-                    _anchor_objects(chroma, t, mask_archive, color_bible_anchors, strength)
+                    _anchor_objects(chroma, gray, t, mask_archive, color_bible_anchors, strength)
                 yield apply_strict_l_lock(gray, guided_filter(gray.astype(np.float32) / 255.0, chroma, radius=radius, eps=eps))
 
     return frames()
@@ -849,8 +892,8 @@ def resolve_color_bible_anchors(
 def _resolve_color_anchor(
     anchors: dict[Any, Any] | None,
     obj: MaskObjectMetadata,
-) -> tuple[float, float] | None:
-    """Resolve target median (a*, b*) from color_bible_anchors dictionary."""
+) -> tuple[float, ...] | None:
+    """Resolve target median (a*, b*) from color_bible_anchors dictionary, with the L* it was decided at if given."""
     if not anchors:
         return None
 
@@ -874,7 +917,7 @@ def _resolve_color_anchor(
 
     # Parse (a*, b*) from various representations: tuple, list, or dict
     if isinstance(target_entry, (tuple, list)) and len(target_entry) >= 2:
-        return float(target_entry[0]), float(target_entry[1])
+        return tuple(float(value) for value in target_entry[:3])
 
     if isinstance(target_entry, dict):
         if "median_a" in target_entry and "median_b" in target_entry:

@@ -32,6 +32,15 @@ class ShotTarget:
     chroma: tuple[float, float]
     stats: dict[str, Any]
 
+    @property
+    def anchor(self) -> tuple[float, ...]:
+        """a* and b* to reach, and the L* they were decided at if it is known."""
+        for key in ("L", "median_L", "p50_L"):
+            light = self.stats.get(key)
+            if light:
+                return *self.chroma, float(light[len(light) // 2] if isinstance(light, (list, tuple)) else light)
+        return self.chroma
+
 
 @dataclass
 class ShotTargets:
@@ -42,12 +51,12 @@ class ShotTargets:
     entries_without_mask: list[str] = field(default_factory=list)
     entries_without_colour: list[str] = field(default_factory=list)
 
-    def anchors(self) -> dict[int, tuple[float, float]]:
-        return {obj_id: target.chroma for obj_id, target in self.by_object.items()}
+    def anchors(self) -> dict[int, tuple[float, ...]]:
+        return {obj_id: target.anchor for obj_id, target in self.by_object.items()}
 
     def signature(self) -> list[list[Any]]:
         """Changes exactly when the picture would: object and colour, not database IDs or dates."""
-        return [[obj_id, *(round(value, 3) for value in target.chroma)] for obj_id, target in sorted(self.by_object.items())]
+        return [[obj_id, *(round(value, 3) for value in target.anchor)] for obj_id, target in sorted(self.by_object.items())]
 
     def warnings(self) -> list[str]:
         messages = [f"mask '{name}' belongs to no Color Bible entry in this shot, its colour is left as it is" for name in self.unlinked_masks]

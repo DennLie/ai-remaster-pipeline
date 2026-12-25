@@ -12,7 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from still_content import is_text_card, picture_area, shadow_limit  # noqa: E402
+from still_content import is_lone_paper, is_text_card, picture_area, shadow_limit  # noqa: E402
 
 HEIGHT, WIDTH = 480, 640
 
@@ -75,6 +75,29 @@ class TextCardTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(is_text_card(picture))
                 self.assertFalse(is_text_card(np.pad(cv2.resize(picture, (1440, 1080)), ((0, 0), (240, 240)))), "in a wide film")
+
+
+class LonePaperTests(unittest.TestCase):
+    def test_a_note_on_black_is_paper_and_a_light_place_in_a_scene_is_not(self) -> None:
+        def paper(left: int, right: int, top: int = 60, bottom: int = HEIGHT - 60) -> np.ndarray:
+            picture = ground(12)
+            picture[top:bottom, left:right] = ground(235)[top:bottom, left:right]
+            return picture
+
+        note = paper(120, 520)
+        cv2.putText(note, "I love you", (170, 250), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, 2, 60, 3, cv2.LINE_AA)
+        self.assertTrue(is_lone_paper(note))
+        self.assertTrue(is_lone_paper(np.pad(cv2.resize(note, (1440, 1080)), ((0, 0), (240, 240)))), "in a wide film")
+        scene = ground(90, 30.0)
+        scene[60:-60, 120:520] = ground(235)[60:-60, 120:520]
+        for name, picture in {
+            "a light sky over a dark sea": paper(0, WIDTH, 0, 290),
+            "a door into the light": paper(260, 330),
+            "a sheet in a scene": scene,
+            "nothing": np.zeros((HEIGHT, WIDTH), dtype=np.uint8),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(is_lone_paper(picture))
 
 
 class PictureTests(unittest.TestCase):

@@ -355,7 +355,7 @@ class TargetTests(Film):
         self.set_colour((190, 60, 60))
         path = self.masks / "film_1.masks.npz"
         archive(name="red jacket").save_npz(path)
-        [(name, (a, _b), mask_at)] = qc_color_consistency.objects_of_shot(self.service, "film", 1, SHOT, 0, self.masks)
+        [(name, (a, _b, _light), mask_at)] = qc_color_consistency.objects_of_shot(self.service, "film", 1, SHOT, 0, self.masks)
         self.assertEqual(name, "red jacket")
         self.assertGreater(a, 30)
         self.assertGreater(np.count_nonzero(mask_at(0, HEIGHT, WIDTH)), 0)

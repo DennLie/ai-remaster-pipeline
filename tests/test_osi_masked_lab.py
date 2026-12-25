@@ -15,6 +15,7 @@ from scripts.osi_masked_lab import (
     ShotFlow,
     apply_strict_l_lock,
     calculate_step_flow,
+    carry_mask,
     colorize_shot_osi_masked_lab,
     fit_chroma_to_gamut,
     guided_filter,
@@ -238,6 +239,43 @@ class TestLongShots(unittest.TestCase):
                 b = cv2.cvtColor(last.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)[..., 2]
                 self.assertLess((b[left] > -5).mean(), 0.02)  # the floor where the ball was
                 self.assertLess((b[there] < 5).mean(), 0.02)  # the ball itself
+
+    def test_an_object_is_found_again_after_somebody_walked_past(self) -> None:
+        """Its colour and its mask must not leave with whoever hid it for a while."""
+        rng = np.random.default_rng(5)
+        wall, chest, walker = (
+            cv2.GaussianBlur(rng.integers(*tones, (120, 200)).astype(np.float32), (0, 0), 1.5) for tones in ((120, 220), (90, 190), (20, 120))
+        )
+        y, x = np.indices((120, 200))
+        inside = (abs(y - 65) < 25) & (abs(x - 100) < 22)
+        frames = []
+        for t in range(24):
+            passing = (y > 15) & (abs(x - 20 - 8 * t) < 28)
+            frames.append(np.where(passing, np.roll(walker, 8 * t, 1), np.where(inside, chest, wall)).astype(np.uint8))
+        frames = [np.where(inside, chest, wall).astype(np.uint8), *frames, np.where(inside, chest, wall).astype(np.uint8)]
+        mask = carry_mask(frames, 0, inside.astype(np.uint8) * 255)[-1] > 0
+        self.assertGreater((mask & inside).sum() / (mask | inside).sum(), 0.9)
+        still = self._coloured(frames[0], np.where(inside[..., None], [35.0, 25.0], [-5.0, -20.0]))
+        last = list(stream_shot_colors(lambda a, b: frames[a:b], len(frames), {0: still}, radius=1, flow_scale=1.0))[-1]
+        self.assertLess(np.abs(last.astype(int) - still).max(2).mean(), 4)
+
+    def test_a_color_bible_colour_reaches_the_lit_side_too(self) -> None:
+        """One cloth, dark on one side and lit on the other, is one hue afterwards, and not half in its old colour."""
+        gray = np.tile(np.linspace(25, 110, 120).astype(np.uint8), (60, 1))
+        light = cv2.cvtColor(cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB).astype(np.float32) / 255, cv2.COLOR_RGB2LAB)[..., :1] + 16
+        still = self._coloured(gray, light * np.float32([0.35, -0.12]))
+        masks = ShotMaskArchive("shot", 2, 60, 120, [MaskObjectMetadata(1, "coat", "object")])
+        for t in range(2):
+            masks.set_mask(t, 1, np.full((60, 120), 255, np.uint8))
+        coat = propagate_shot_chroma([gray, gray], {0: still}, mask_archive=masks, color_bible_anchors={1: (4.0, -14.0)}, radius=2)[1]
+        lab = cv2.cvtColor(coat.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+        hue = np.degrees(np.arctan2(lab[..., 2], lab[..., 1])).mean(0)
+        self.assertLess(np.ptp(hue[10:-10]), 12)
+        self.assertAlmostEqual(float(np.median(hue)), float(np.degrees(np.arctan2(-14, 4))), delta=6)
+        # Decided at L* 60, the same colour is less strong on this darker cloth.
+        shade = propagate_shot_chroma([gray, gray], {0: still}, mask_archive=masks, color_bible_anchors={1: (4.0, -14.0, 60.0)}, radius=2)[1]
+        shade_lab = cv2.cvtColor(shade.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+        self.assertAlmostEqual(float(np.median(shade_lab[..., 2])), -14 * (float(np.median(shade_lab[..., 0])) + 16) / 76, delta=1.5)
 
     @staticmethod
     def _coloured(gray: np.ndarray, chroma: np.ndarray) -> np.ndarray:

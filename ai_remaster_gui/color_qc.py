@@ -202,22 +202,3 @@ def compute_cdc(frames_rgb: Sequence[np.ndarray], stride: int = 1) -> float:
         prev_hist = hist
 
     return float(np.mean(scores)) if scores else 1.0
-
-
-def extract_reference_lab(ref_lab_stats: dict[str, Any]) -> tuple[float, float, float]:
-    """Extract (L*, a*, b*) reference coordinates from various Color Bible dictionary layouts."""
-    if "mean_lab" in ref_lab_stats and isinstance(ref_lab_stats["mean_lab"], (list, tuple)):
-        m = ref_lab_stats["mean_lab"]
-        return float(m[0]), float(m[1]), float(m[2])
-
-    stats = ref_lab_stats.get("lab_percentiles", ref_lab_stats)
-
-    def _val(ch: str) -> float:
-        v = stats.get(ch, 0.0)
-        if isinstance(v, (list, tuple)):
-            if len(v) == 0:
-                return 0.0
-            return float(v[len(v) // 2])
-        return float(v)
-
-    return _val("L"), _val("a"), _val("b")

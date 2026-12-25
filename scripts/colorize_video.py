@@ -414,11 +414,11 @@ def method_settings_signature(args: argparse.Namespace) -> dict[str, Any]:
     elif args.method == "osi_masked_lab":
         settings.update(
             {
-                "transport": 2,  # how colours are carried from a still; higher when that changes the picture
+                "transport": 3,  # how colours are carried from a still; higher when that changes the picture
                 "guided_radius": getattr(args, "guided_radius", 5),
                 "guided_eps": getattr(args, "guided_eps", 1e-3),
                 "flow_scale": getattr(args, "flow_scale", 0.5),
-                "anchor_strength": getattr(args, "anchor_strength", 0.75),
+                "anchor_strength": getattr(args, "anchor_strength", 1.0),
             }
         )
     else:
@@ -1698,7 +1698,7 @@ def run_osi_masked_lab_colorization(
             radius=guided_radius_for(height, getattr(args, "guided_radius", 8)),
             eps=getattr(args, "guided_eps", 1e-3),
             flow_scale=float(getattr(args, "flow_scale", 0.5) or 0.5),
-            anchor_strength=float(getattr(args, "anchor_strength", 0.75) or 0.75),
+            anchor_strength=float(getattr(args, "anchor_strength", 1.0)),
             window_bytes=WINDOW_BYTES // workers,
         )
 
@@ -1826,7 +1826,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--guided-radius", type=int, default=8, help="Guided filter radius in pixels at 1080 lines, scaled with the picture height (OSI Masked LAB).")
     parser.add_argument("--guided-eps", type=float, default=1e-3, help="Guided filter regularization epsilon for OSI Masked LAB colorization.")
     parser.add_argument("--flow-scale", type=float, default=0.5, help="Optical flow computation downscale factor (0.25-1.0) for OSI Masked LAB.")
-    parser.add_argument("--anchor-strength", type=float, default=0.75, help="Blend factor (0.0-1.0) for Color Bible median chroma shift inside masks.")
+    parser.add_argument("--anchor-strength", type=float, default=1.0, help="Blend factor (0.0-1.0) for Color Bible median chroma shift inside masks.")
     parser.add_argument("--workers", type=int, default=1, help="Shots that OSI Masked LAB colours at the same time.")
     parser.add_argument("--only-shots", default="", help="Comma-separated zero-based shot indices to re-render while reusing cached segments for other shots.")
     parser.add_argument("--run-qc", action="store_true", help="Run automated Color Consistency QC after OSI Masked LAB rendering.")

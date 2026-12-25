@@ -32,7 +32,6 @@ from ai_remaster_gui.color_bible_db import Film, QCEvent, ShotRecord  # noqa: E4
 from ai_remaster_gui.color_bible_service import ColorBibleService  # noqa: E402
 from ai_remaster_gui.color_bible_targets import resolve_shot_targets  # noqa: E402
 from ai_remaster_gui.color_check import WIDTH, ShotCheck, check_shot, read_frames  # noqa: E402
-from ai_remaster_gui.color_qc import extract_reference_lab  # noqa: E402
 from ai_remaster_gui.manifests import read_manifest_details, write_manifest_details  # noqa: E402
 from ai_remaster_gui.rle_masks import ShotMaskArchive  # noqa: E402
 
@@ -71,12 +70,10 @@ def objects_of_shot(
     names = {item.obj_id: item.name for item in archive.objects}
     found = []
     for number, target in resolve_shot_targets(service, film_id, shot, archive.objects).by_object.items():
-        _light, a, b = extract_reference_lab(target.stats)
-
         def mask_at(frame: int, height: int, width: int, number: int = number) -> np.ndarray | None:
             return archive.get_mask_at_size(frame + lead, number, height, width) if frame + lead < archive.frame_count else None
 
-        found.append((names.get(number, "Object"), (a, b), mask_at))
+        found.append((names.get(number, "Object"), target.anchor, mask_at))
     return found
 
 

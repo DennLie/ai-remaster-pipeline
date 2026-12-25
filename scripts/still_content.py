@@ -1,4 +1,4 @@
-"""What a grey still shows, as far as its colours depend on it: black borders, and text cards."""
+"""What a grey still shows, as far as its colours depend on it: black borders, text cards, and letters on their own."""
 
 from __future__ import annotations
 
@@ -66,6 +66,29 @@ def is_text_card(grey: np.ndarray) -> bool:
         return False
     # Black borders make the writing look small. On a card that is black itself, though, they reach up to the writing.
     return _mostly_letters(grey) or _mostly_letters(inside)
+
+
+def is_lone_paper(grey: np.ndarray) -> bool:
+    """Whether this 8-bit grey picture is a letter or a note on its own: an even light sheet, and black on every side.
+
+    An image model has nothing to go by there and makes it turquoise or green. All 9 stills of such notes in one film
+    were found, and none of about 3900 other pictures from eight films was taken for one.
+    """
+    inside = grey[picture_area(grey)]
+    if not inside.size:
+        return False
+    size = (320, max(16, round(inside.shape[0] * 320 / inside.shape[1])))
+    small = cv2.resize(inside, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    rough = cv2.GaussianBlur(np.abs(small - cv2.GaussianBlur(small, (0, 0), 4)), (0, 0), 3)
+    black, paper = small < 32, (small > 200) & (rough < 4)
+    edge = round(0.05 * small.shape[0])
+    sides = (black[:edge], black[-edge:], black[:, :edge], black[:, -edge:])
+    return paper.mean() > 0.15 and (black | paper).mean() > 0.55 and min(side.mean() for side in sides) > 0.7
+
+
+def stays_grey(grey: np.ndarray) -> bool:
+    """Whether this 8-bit grey picture is to have no colour at all."""
+    return is_text_card(grey) or is_lone_paper(grey)
 
 
 def _mostly_letters(grey: np.ndarray) -> bool:
