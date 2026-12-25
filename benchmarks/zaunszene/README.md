@@ -30,18 +30,21 @@ ersten Befehl wiederholen, weil der zweite die Szenenliste fortschreibt.
 
 Mittlerer Abstand der Farben desselben Dings (CIE Lab, auf gleiches Licht umgerechnet; kleiner ist besser):
 
-| Ding | Farbmodell allein | nach dem Einigen (DINOv2) | ganzes Programm |
-|---|---|---|---|
-| Zaun, seine Seite | 2,8 | 0,5 | 0,8 |
-| Zaun, ihre Seite | 5,8 | 2,9 | 3,5 |
-| verputztes Haus | 5,2 | 0,7 | 0,9 |
-| Ziegelwand | 4,7 | 1,1 | 1,4 |
-| Kleid der jungen Frau | 2,5 | 0,4 | 0,6 |
-| Weste von Buster | 8,0 | 6,6 | 6,8 |
-| Rock der Mutter | 5,0 | 0,3 | 0,6 |
-| Weste des Vaters | 7,1 | 5,1 | 4,8 |
-| Hemd des großen Mannes | 2,7 | 0,7 | 0,7 |
-| **alle zusammen** | **4,87** | **2,05** | **2,24** |
+| Ding | Farbmodell allein | nach dem Einigen (DINOv2) | ganzes Programm | ganzes Programm vorher |
+|---|---|---|---|---|
+| Zaun, seine Seite | 2,8 | 0,6 | 0,8 | 0,8 |
+| Zaun, ihre Seite | 5,8 | 0,5 | 0,9 | 3,5 |
+| verputztes Haus | 5,2 | 0,8 | 1,0 | 0,9 |
+| Ziegelwand | 4,7 | 1,0 | 1,1 | 1,4 |
+| Kleid der jungen Frau | 2,5 | 0,2 | 0,2 | 0,8 |
+| Weste von Buster | 5,7 | 2,8 | 2,5 | 4,6 |
+| Rock der Mutter | 5,0 | 0,7 | 0,9 | 0,6 |
+| Weste des Vaters | 7,1 | 2,4 | 2,1 | 4,7 |
+| Hemd des großen Mannes | 2,7 | 0,7 | 0,7 | 0,7 |
+| **alle zusammen** | **4,61** | **1,08** | **1,16** | **2,01** |
 
-Anteil Grün in den Pflanzen: 0,22 / 0,10 / 0,09. Die Pflanzen verlieren also etwa die
-Hälfte ihres Grüns.
+Anteil Grün in den Pflanzen: 0,22 / 0,13 / 0,09 / 0,09. Rund drei Viertel des Verlusts kommen aus Szene 23: Dort färbt das
+Farbmodell das ganze Bild grünlich, auch die Hauswand. Ohne sie sind es 0,14 / 0,10 / 0,10 / 0,11.
+
+In der letzten Spalte steht das ganze Programm, bevor Unterschiede im Dunkeln weniger zählten. Die Zahlen für Busters Weste sind
+nicht mit älteren vergleichbar (8,0 / 6,6 / 6,8): In Szene 5 lag die Markierung zum großen Teil auf dem Hemd.
