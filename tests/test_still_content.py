@@ -50,6 +50,47 @@ class TextCardTests(unittest.TestCase):
                 self.assertTrue(is_text_card(card))
                 self.assertTrue(is_text_card(np.pad(cv2.resize(card, (1440, 1080)), ((0, 0), (240, 240)))), "in a wide film")
 
+    def test_one_or_two_short_words_are_enough(self) -> None:
+        framed = ground()
+        cv2.rectangle(framed, (24, 20), (WIDTH - 25, HEIGHT - 21), 200, 3)
+        dusty = ground()
+        for x, y in np.random.default_rng(3).integers((60, 60), (WIDTH - 60, HEIGHT - 60), (12, 2)):
+            cv2.circle(dusty, (int(x), int(y)), 1, 200, -1)
+        for name, card in {
+            "one word": written(ground(), "Later", size=1.2),
+            "very short": written(ground(), "No!", size=1.5),
+            "the end": written(ground(), "THE END", size=2),
+            "two lines": written(ground(), "THE", "END", size=1.2),
+            "wide": written(ground(), "THE END", size=3.2),
+            "faded": written(ground(12, 2.0), "Dawn.", light=80, size=1.5),
+            "framed": written(framed, "Finis", size=1.5),
+            "dusty": written(dusty, "Next day", size=1.5),
+        }.items():
+            with self.subTest(name):
+                self.assertTrue(is_text_card(card))
+                self.assertTrue(is_text_card(np.pad(cv2.resize(card, (1440, 1080)), ((0, 0), (240, 240)))), "in a wide film")
+
+    def test_light_things_in_the_dark_are_no_writing(self) -> None:
+        def lit(*spots: tuple[int, int, int]) -> np.ndarray:
+            picture = ground(10)
+            for x, y, size in spots:
+                cv2.circle(picture, (x, y), size, 230, -1, cv2.LINE_AA)
+            return cv2.GaussianBlur(picture, (5, 5), 0)
+
+        rng = np.random.default_rng(4)
+        scene = cv2.resize(rng.integers(0, 255, (48, 64), dtype=np.uint8), (WIDTH, HEIGHT), interpolation=cv2.INTER_CUBIC)
+        iris = np.where(lit((320, 240, 70)) > 120, scene, ground(10))
+        for name, picture in {
+            "the moon": lit((320, 200, 40)),
+            "two lamps": lit((280, 240, 9), (360, 240, 9)),
+            "a row of lamps": lit(*((200 + 60 * number, 240, 8) for number in range(5))),
+            "a closing iris": iris,
+            "a word in a scene": written(cv2.addWeighted(scene, 0.4, scene, 0, 0), "BANK", size=1.5),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(is_text_card(picture))
+                self.assertFalse(is_text_card(np.pad(cv2.resize(picture, (1440, 1080)), ((0, 0), (240, 240)))), "in a wide film")
+
     def test_a_picture_is_no_text_card(self) -> None:
         rng = np.random.default_rng(2)
         windows = ground(20)

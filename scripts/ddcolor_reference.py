@@ -802,7 +802,8 @@ def process_manifest(
                 # 2: stills made before the DDColor port was corrected have wrong colours.
                 # 3: text cards and black borders without colour; the still that others confirm leads.
                 # 4: like things agree on one colour; letters without colour.
-                "version": 4,
+                # 5: text cards with one or two short words stay without colour too.
+                "version": 5,
                 "tool": "ddcolor_reference.py",
                 "shot_index": shot_idx,
                 "reference_index": ref_idx,

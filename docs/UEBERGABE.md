@@ -77,7 +77,9 @@ Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
    der markierten Dinge leicht (1,08 auf 1,16), und die Pflanzen verlieren Grün (0,13 auf 0,09).
 9. ***Robinson Crusoe*:** In der Sturmszene bleiben Kratzer übrig, vor allem auf stark zerriebenem Film.
 10. **Dinge, die nur in einem einzigen Bild zu sehen sind** (ein Stock, eine Radspeiche), kann die Staubsuche für Schmutz halten.
-11. **Texttafeln mit nur ein oder zwei kurzen Wörtern** werden nicht immer als Texttafel erkannt.
+11. **Texttafeln mit nur ein oder zwei kurzen Wörtern** werden jetzt meist erkannt: 909 statt 120 von 1040 nachgebauten Tafeln.
+    In 72 echten Filmen von 1905 bis 1929 kamen 85 Tafeln dazu und kein Fehlalarm. Einige Dutzend werden dort
+    weiter übersehen: Tafeln mit breitem hellem Rahmen, mit Zeichnungen oder mit Schrift am Rand, dazu sehr blasse.
 12. **Lizenz:** Die Bedingungen für Gemma (Teil von LTX 2.3) konnten nur in einer Kopie gelesen werden. Die Lizenz der
     Dearchive-LoRA ist ungeklärt.
 13. **Linux:** Es gibt kein Installationsprogramm, nur `launch_gui.sh` und `scripts/bootstrap_runpod.sh` als Vorlage.
