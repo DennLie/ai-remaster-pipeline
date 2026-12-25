@@ -8712,6 +8712,19 @@ class GuiSmokeTests(unittest.TestCase):
 
         self.assertEqual(ranges, [(0, 30, 0), (26, 60, 4), (56, 90, 4), (86, 100, 4)])
 
+    def test_upscale_sections_hold_whole_batches_and_every_frame_once(self) -> None:
+        self.assertEqual(upscale_video.chunk_ranges(360, 24.0, 6.0, 8, 5), [(0, 145, 0), (135, 290, 10), (280, 360, 10)])
+        for batch, shared in ((5, 0), (5, 2), (13, 3), (21, 4), (1, 0)):
+            for frames in range(1, 200):
+                ranges = upscale_video.chunk_ranges(frames, 24.0, 3.0, 8, batch, shared)
+                reached = 0
+                for start, end, trim in ranges if len(ranges) > 1 else [(0, frames, 0)]:
+                    self.assertEqual(start + trim, reached)
+                    if frames >= batch:
+                        self.assertEqual((end - start - batch) % (batch - shared), 0)
+                    reached = end
+                self.assertEqual(reached, frames)
+
     def test_upscale_chunk_ranges_use_single_prompt_when_clip_fits(self) -> None:
         self.assertEqual(upscale_video.chunk_ranges(total_frames=100, fps=25.0, chunk_seconds=6.0, overlap_frames=8), [(0, 0, 100)])
 

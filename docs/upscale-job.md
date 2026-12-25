@@ -39,7 +39,8 @@ computer where a second ComfyUI does other work.
 | `unknown_job` | There is no job with that number. |
 | `internal` | Anything unexpected; see `message`. |
 
-Further options of `start`: `--height` (720, 1080, 1440 or 2160; 1080 unless given), `--output` (a new `.mp4`) and
+Further options of `start`: `--height` (720, 1080, 1440 or 2160; 1080 unless given), `--output` (a new `.mp4`),
+`--batch-size` and `--batch-overlap` (how many frames SeedVR2 works on together, and how many two of these batches share) and
 `--comfy-output` (only if ComfyUI does not say where it writes).
 
 ## Two ComfyUI at once
