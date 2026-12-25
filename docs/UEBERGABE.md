@@ -13,6 +13,7 @@ Das Repository ist öffentlich. Angaben zur Firma und zum eigenen Rechner stehen
 | Geprüfter Stand | Branch `main`, Commit `39cb4a1`. Danach wurde nichts mehr übernommen |
 | Neu seit `main` | `1c4b676` Masken finden ihr Ding wieder, `7b2304a` und `b69c4a4` gleiche Dinge bekommen gleiche Farben, dazu diese Übergabe |
 | Bedienung | [`docs/user-guide.md`](user-guide.md) |
+| Hochskalieren per Befehl | [`docs/upscale-job.md`](upscale-job.md) |
 | Regeln für Agenten | [`AGENTS.md`](../AGENTS.md) |
 | Messwerkzeuge | [`benchmarks/messwerkzeuge`](../benchmarks/messwerkzeuge/README.md) und [`benchmarks/zaunszene`](../benchmarks/zaunszene/README.md) |
 
@@ -61,16 +62,19 @@ Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
 1. **Noch nie auf einer Grafikkarte gelaufen.** Alles wurde auf dem Prozessor eines Cloud-Rechners und in den Prüfungen auf GitHub
    getestet. Verbreitern, Hochskalieren und Dearchive über ComfyUI sind gar nicht mit echten Modellen getestet, ebenso SAM 2.1.
 2. **Geschwindigkeit der Restaurierung.** Die Reparaturschritte rechnen nur auf dem Prozessor. Am längsten dauert Staub.
-3. **Busters Weste** und andere sehr dunkle Dinge schwanken weiter in der Farbe. Heute hilft nur ein Eintrag in der Farb-Bibel.
-4. **Pflanzen werden durch das Angleichen brauner.** In der Zaunszene bleibt nur etwa die Hälfte des Grüns.
+3. **Busters Weste** und andere sehr dunkle Dinge schwanken noch etwas in der Farbe (2,5, vorher 4,6). Ganz gleich werden sie nur mit
+   einem Eintrag in der Farb-Bibel.
+4. **Pflanzen werden durch das Angleichen brauner.** In der Zaunszene bleibt weniger als die Hälfte des Grüns. Das meiste davon war ein
+   Grünstich über einem ganzen Bild. Meist färbt schon das Farbmodell Pflanzen braun; Einigen allein kann kein Grün hinzufügen.
 5. **Einzelne falsche Farben in *Neighbors*:** eine gelbliche Hauswand in Szene 19, eine unscharfe bläuliche Frau in Szene 29.
    Der Rasen im Stadion ist zu rötlich.
 6. **Farb-Bibel-Suche:** „Zaun“ und „Ziegelwand“ fehlen in der Wortliste (`CB_THINGS` in
    `ai_remaster_gui/static/js/color-bible-autofill.js`).
 7. **Ein von Hand verbessertes Farbbild** überträgt sich nur auf Bilder desselben Ausschnitts, noch nicht auf andere
    Kamerapositionen. DINOv2 könnte das leisten.
-8. **Abgleich der Farbbilder** (`scripts/match_stills.py`) ist auf dem Prozessor langsam. Er läuft nach dem Einigen und macht das
-   Ergebnis in der Zaunszene sogar ein wenig schlechter (2,05 auf 2,24). Zu prüfen ist, ob er noch gebraucht wird.
+8. **Abgleich der Farbbilder** (`scripts/match_stills.py`) ist auf dem Prozessor langsam, wird aber noch gebraucht: Dieselbe Stelle in zwei
+   Bildern liegt danach 0,4 statt 1,3 auseinander, und *Tears of Steel* kommt den echten Farben etwas näher. Dafür steigt der Abstand
+   der markierten Dinge leicht (1,08 auf 1,16), und die Pflanzen verlieren Grün (0,13 auf 0,09).
 9. ***Robinson Crusoe*:** In der Sturmszene bleiben Kratzer übrig, vor allem auf stark zerriebenem Film.
 10. **Dinge, die nur in einem einzigen Bild zu sehen sind** (ein Stock, eine Radspeiche), kann die Staubsuche für Schmutz halten.
 11. **Texttafeln mit nur ein oder zwei kurzen Wörtern** werden nicht immer als Texttafel erkannt.
@@ -96,26 +100,34 @@ Vor allem kein `git clean`: Es würde die drei Werkzeug-Ordner löschen.
 
 **Farbgleichheit in der Zaunszene** (kleiner ist besser):
 
-| Ding | Farbmodell allein | nach dem Einigen (DINOv2) | ganzes Programm |
-|---|---|---|---|
-| Zaun, seine Seite | 2,8 | 0,5 | 0,8 |
-| Zaun, ihre Seite | 5,8 | 2,9 | 3,5 |
-| verputztes Haus | 5,2 | 0,7 | 0,9 |
-| Ziegelwand | 4,7 | 1,1 | 1,4 |
-| Kleid der jungen Frau | 2,5 | 0,4 | 0,6 |
-| Weste von Buster | 8,0 | 6,6 | 6,8 |
-| Rock der Mutter | 5,0 | 0,3 | 0,6 |
-| Weste des Vaters | 7,1 | 5,1 | 4,8 |
-| Hemd des großen Mannes | 2,7 | 0,7 | 0,7 |
-| **alle zusammen** | **4,87** | **2,05** | **2,24** |
+| Ding | Farbmodell allein | nach dem Einigen (DINOv2) | ganzes Programm | ganzes Programm vorher |
+|---|---|---|---|---|
+| Zaun, seine Seite | 2,8 | 0,6 | 0,8 | 0,8 |
+| Zaun, ihre Seite | 5,8 | 0,5 | 0,9 | 3,5 |
+| verputztes Haus | 5,2 | 0,8 | 1,0 | 0,9 |
+| Ziegelwand | 4,7 | 1,0 | 1,1 | 1,4 |
+| Kleid der jungen Frau | 2,5 | 0,2 | 0,2 | 0,8 |
+| Weste von Buster | 5,7 | 2,8 | 2,5 | 4,6 |
+| Rock der Mutter | 5,0 | 0,7 | 0,9 | 0,6 |
+| Weste des Vaters | 7,1 | 2,4 | 2,1 | 4,7 |
+| Hemd des großen Mannes | 2,7 | 0,7 | 0,7 | 0,7 |
+| **alle zusammen** | **4,61** | **1,08** | **1,16** | **2,01** |
 
-Anteil Grün in den Pflanzen: 0,22 / 0,10 / 0,09. Die Pflanzen verlieren also etwa die
-Hälfte ihres Grüns.
+Anteil Grün in den Pflanzen: 0,22 / 0,13 / 0,09 / 0,09. Rund drei Viertel des Verlusts kommen aus Szene 23: Dort färbt das
+Farbmodell das ganze Bild grünlich, auch die Hauswand. Ohne sie sind es 0,14 / 0,10 / 0,10 / 0,11.
+
+In der letzten Spalte steht das ganze Programm, bevor Unterschiede im Dunkeln weniger zählten. Die Zahlen für Busters Weste sind
+nicht mit älteren vergleichbar (8,0 / 6,6 / 6,8): In Szene 5 lag die Markierung zum großen Teil auf dem Hemd.
 
 Alle 115 Bilder mit dem ganzen Programm einzufärben dauerte auf zwei bis vier Prozessorkernen rund 30 Minuten.
 
 Gegenprobe mit einem Film, dessen echte Farben bekannt sind (*Tears of Steel*): Der Abstand zu den echten Farben sank leicht von
 15,22 auf 14,87. Das Angleichen macht die Farben also nicht falscher.
+Neue Messung mit 143 Bildern, seit Unterschiede im Dunkeln weniger zählen: 16,95 vor dem Einigen, 16,58 mit dem alten und 16,31 mit
+dem neuen Einigen. Echtes Grün blieb zu 34 / 37 / 34 % grün.
+
+Gegenprobe mit 230 anderen Bildern aus *Neighbors*: Dieselbe Stelle in zwei Bildern lag 3,62 auseinander, nach dem alten Einigen 1,60,
+nach dem neuen 1,54.
 
 **Zeit der Restaurierung** (4 Prozessorkerne mit 2,1 GHz, 120 Bilder in Full HD, ohne Grafikkarte):
 

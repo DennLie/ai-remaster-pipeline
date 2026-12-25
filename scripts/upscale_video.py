@@ -14,6 +14,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
+import comfy_pool
 from comfy_api import ensure_node_types, extract_output_files, free_comfy_models, object_info, queue_prompt_with_progress, wait_for_comfy
 from common import ROOT, WORKING_COLOURS, copy_to_comfy_input, delivery_colours, file_fingerprint, find_ffmpeg, frame_range_input, load_local_config, newest_output as newest_comfy_output, replace_unless_identical, replace_with_retry, resolve_path, root_relative, safe_stem, resumable_output, split_matches_source, split_sidecar_path, store_colours, stored_colours, tag_colours, video_info, write_signature, write_split_sidecar
 from dependency_manager import (
@@ -2222,9 +2223,11 @@ def chunked_standard_upscale_run(
     chunk_dir = upscale_chunk_dir(args, source, output_width, output_height)
     chunk_dir.mkdir(parents=True, exist_ok=True)
     print(f"Splitting upscaling into {len(ranges)} chunk(s): {args.chunk_seconds:g}s chunks, {max(0, args.overlap_frames)} overlap frame(s)", flush=True)
-    normalized_chunks: list[Path] = []
+    normalized_chunks: list[Path] = [Path()] * len(ranges)
     digits = max(4, int(math.log10(len(ranges))) + 1)
-    for index, (start_frame, end_frame, trim_start) in enumerate(ranges):
+
+    def upscale_chunk(index: int, place: argparse.Namespace) -> None:
+        start_frame, end_frame, trim_start = ranges[index]
         keep_frames = end_frame - start_frame - trim_start
         chunk_input = chunk_dir / f"input_{index:0{digits}d}_{start_frame:06d}_{end_frame:06d}.mkv"
         chunk_raw = chunk_dir / f"raw_{index:0{digits}d}_{start_frame:06d}_{end_frame:06d}.mp4"
@@ -2235,21 +2238,26 @@ def chunked_standard_upscale_run(
         chunk_sig = signature(args, chunk_input, output_width, output_height)
         if not args.force and resumable_upscale_chunk(chunk_final, chunk_sig, output_width, output_height, keep_frames):
             print(f"Reuse upscaled chunk: {chunk_final}", flush=True)
-            normalized_chunks.append(chunk_final)
-            continue
+            normalized_chunks[index] = chunk_final
+            return
         reusable = None if args.force else find_reusable_upscale_chunk(chunk_dir, chunk_final.name, chunk_sig, output_width, output_height, keep_frames)
         if reusable:
             shutil.copy2(reusable, chunk_final)
             shutil.copy2(reusable.with_suffix(reusable.suffix + ".sig.json"), chunk_final.with_suffix(chunk_final.suffix + ".sig.json"))
             print(f"Reuse upscaled chunk from compatible cache: {reusable}", flush=True)
-            normalized_chunks.append(chunk_final)
-            continue
-        runner(args, chunk_input, chunk_raw, output_width, output_height)
+            normalized_chunks[index] = chunk_final
+            return
+        runner(place, chunk_input, chunk_raw, output_width, output_height)
         normalize_chunk(ffmpeg, chunk_raw, chunk_final, output_width, output_height, trim_start, keep_frames, fps)
         write_signature(chunk_final, chunk_sig)
         print(f"Wrote upscaled chunk: {chunk_final}", flush=True)
         chunk_raw.unlink(missing_ok=True)
-        normalized_chunks.append(chunk_final)
+        normalized_chunks[index] = chunk_final
+
+    # Set by upscale_job.py: the same settings with the address of another ComfyUI. The signatures above
+    # keep the main address, so a section is found again wherever it was made.
+    guests = getattr(args, "guests", [])
+    comfy_pool.share(len(ranges), args, guests, upscale_chunk, getattr(args, "guest_left", lambda _place, _error: None))
     if output.exists():
         output.unlink()
     stitch_chunks(ffmpeg, normalized_chunks, audio_source, output, int(info["frames"]))
